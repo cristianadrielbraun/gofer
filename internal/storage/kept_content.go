@@ -220,6 +220,16 @@ func migrateV170ToV171(db *sql.DB) error {
 	if version >= 171 {
 		return nil
 	}
+	if err := addOpenedMailTx(tx); err != nil {
+		return err
+	}
+	if err := markSchemaVersion(tx, 171); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func addOpenedMailTx(tx *sql.Tx) error {
 	accounts, err := tableExistsTx(tx, "accounts")
 	if err != nil {
 		return err
@@ -245,14 +255,9 @@ func migrateV170ToV171(db *sql.DB) error {
 				return err
 			}
 		}
-		if err := dateOpenedMessagesTx(tx, time.Now()); err != nil {
-			return err
-		}
+		return dateOpenedMessagesTx(tx, time.Now())
 	}
-	if err := markSchemaVersion(tx, 171); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // dateOpenedMessagesTx dates the mail on disk that the person opened before

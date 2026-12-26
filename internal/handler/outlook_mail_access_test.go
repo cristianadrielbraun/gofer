@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const graphSMTPSend = "https://graph.microsoft.com/SMTP.Send"
@@ -58,7 +59,7 @@ func (p *outlookConsentFixture) serveMicrosoft(w http.ResponseWriter, r *http.Re
 		_, _ = w.Write([]byte(`{"device_code":"device-secret","user_code":"WXYZ-9876","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":5}`))
 		return true
 	case r.URL.Path == "/token" && r.FormValue("device_code") != "":
-		claims, _ := json.Marshal(map[string]any{"sub": "same-subject", "email": "shared@mail.test", "name": "Device Person", "aud": "client", "exp": time.Now().Add(time.Hour).Unix()})
+		claims, _ := json.Marshal(map[string]any{"sub": "same-subject", "tid": "2ed118eb-711b-44ed-b74e-783b72ab1bfc", "email": "shared@mail.test", "name": "Device Person", "aud": "client", "exp": time.Now().Add(time.Hour).Unix()})
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "device-access", "refresh_token": "device-refresh", "token_type": "Bearer", "expires_in": 3600, "scope": p.lastAsked(), "id_token": "header." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"})
 		return true
 	}
@@ -241,5 +242,48 @@ func TestOutlookMailAccessNoteOnlyWithDeviceSignIn(t *testing.T) {
 	assertOAuthSuccess(t, f.callback("alice", "outlook", f.start(t, "alice", "outlook", "add"), "alice-grant"))
 	if page := settingsAccounts(t, f); strings.Contains(page, "data-mail-access") {
 		t.Fatalf("redirect sign-in shows the mail access note:\n%s", page)
+	}
+}
+
+func TestOutlookSharedReconnectPreservesSeparateConsent(t *testing.T) {
+	p := newOutlookConsentFixture(t)
+	if strings.Contains(p.added, ".Shared") {
+		t.Fatal("shared scopes on account creation")
+	}
+	state, asked := p.authorize(t, url.Values{"provider": {"outlook"}, "flow_action": {"reconnect"}, "account_id": {p.id}, "email_address": {"shared@mail.test"}, "shared_mail": {"true"}})
+	if !strings.Contains(asked, "Mail.ReadWrite.Shared") || !strings.Contains(asked, "Mail.Send.Shared") || strings.Contains(asked, "SMTP.Send") {
+		t.Fatalf("shared opt-in: %s", asked)
+	}
+	p.finish(t, state)
+	state, asked = p.reconnect(t, true)
+	if !strings.Contains(asked, "Mail.ReadWrite.Shared") || !strings.Contains(asked, "Mail.Send.Shared") || !strings.Contains(asked, "SMTP.Send") {
+		t.Fatalf("lost shared consent on SMTP upgrade: %s", asked)
+	}
+	p.finish(t, state)
+	if p.needsConsent(t) {
+		t.Fatal("lost SMTP grant")
+	}
+	const box = "sales@example.com"
+	if err := p.h.userStorage.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		return db.AddOutlookMailbox(t.Context(), p.id, "same-subject", box)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, asked = p.authorize(t, url.Values{"provider": {"outlook"}, "flow_action": {"reconnect"}, "account_id": {p.id}, "email_address": {"shared@mail.test"}, "shared_mail": {"false"}})
+	if strings.Contains(asked, ".Shared") {
+		t.Fatal("personal reconnect still asks for shared permission")
+	}
+	p.finish(t, state)
+	_, asked = p.reconnect(t, false)
+	if strings.Contains(asked, ".Shared") {
+		t.Fatal("opt-out was not saved")
+	}
+	if err := p.h.userStorage.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		if _, err := db.OutlookSenderMailbox(t.Context(), p.id, box); err != storage.ErrOutlookConsent {
+			t.Errorf("opt-out did not stop the sender immediately: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

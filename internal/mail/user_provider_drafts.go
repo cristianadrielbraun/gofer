@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -68,6 +69,39 @@ func (d UserProviderDraft) BelongsTo(key, revision string) bool {
 	return d.InternetMessageID == key || (d.untagged && revision != "" && d.RevisionToken == revision)
 }
 
+// ForOutlookDraft returns a session for one draft operation. Its lookup,
+// creation and cleanup all use the same mailbox, including after a retry.
+func (p *UserProviderMail) ForOutlookDraft(ctx context.Context, folder string) (*UserProviderMail, error) {
+	scoped := *p
+	err := p.scope.call(ctx, func(db *storage.DB) error {
+		var id, stored string
+		if err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(provider_remote_id,''),shared_mailbox FROM folders
+			WHERE id=? AND account_id=? AND discovery_state='active' AND selectable=1
+			  AND ((shared_mailbox='' AND role='drafts') OR (shared_mailbox<>'' AND shared_role='drafts'))`, folder, p.scope.id).Scan(&id, &stored); err != nil {
+			return err
+		}
+		box, _ := providers.GraphObject(id)
+		if box != stored {
+			return errors.New("Outlook draft folder identity changed")
+		}
+		if box != "" {
+			active, err := db.OutlookSenderMailbox(ctx, p.scope.id, box)
+			if err != nil || active != box {
+				return errors.New("shared draft mailbox unavailable")
+			}
+		}
+		scoped.draftMailbox = box
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if scoped.draftMailbox != "" && !sharedGraphEnabled(ctx, p.scope.tokens, p.scope.id) {
+		return nil, errSharedGraphAccess
+	}
+	return &scoped, nil
+}
+
 type userDraftRequest func(string, string, string, []byte, any) (bool, error)
 
 func (p *UserProviderMail) draftSession(ctx context.Context) (context.Context, context.CancelFunc, userDraftRequest, error) {
@@ -113,6 +147,9 @@ func (p *UserProviderMail) draftSession(ctx context.Context) (context.Context, c
 			}
 			headers := map[string]string(nil)
 			if scope.config.Provider == "outlook" {
+				if p.draftMailbox != "" && !sharedGraphEnabled(ctx, scope.tokens, scope.id) {
+					return errSharedGraphAccess
+				}
 				if err := validateUserGraphEndpoint(endpoint); err != nil {
 					return err
 				}
@@ -120,6 +157,9 @@ func (p *UserProviderMail) draftSession(ctx context.Context) (context.Context, c
 			}
 			attempted = true
 			accepted, wireErr = providerMailRaw(ctx, method, endpoint, access, contentType, headers, body, out)
+			if p.draftMailbox != "" {
+				return outlookDelegatedError(wireErr)
+			}
 			return wireErr
 		})
 		if err != nil && attempted && method != http.MethodGet {
@@ -200,13 +240,17 @@ func (p *UserProviderMail) getDraft(id string, request userDraftRequest) (UserPr
 		d = reply.draft()
 	} else {
 		var reply userGraphDraftResponse
-		_, err := request(http.MethodGet, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id)+"?$select=id,internetMessageId,isDraft,internetMessageHeaders", "", nil, &reply)
+		if box, _ := providers.GraphObject(id); box != p.draftMailbox {
+			return d, errors.New("Outlook draft mailbox changed")
+		}
+		_, err := request(http.MethodGet, outlookGraphBaseURL+providers.GraphMessagePath(id)+"?$select=id,internetMessageId,isDraft,internetMessageHeaders", "", nil, &reply)
 		if err != nil {
 			return d, err
 		}
 		if !reply.IsDraft {
 			return d, errors.New("provider message is no longer a draft")
 		}
+		reply.ID = providers.GraphID(p.draftMailbox, reply.ID)
 		d = reply.draft()
 	}
 	if d.ID != id || d.MessageID == "" || d.InternetMessageID == "" {
@@ -247,7 +291,7 @@ func (p *UserProviderMail) FindDrafts(ctx context.Context, internetID string, sa
 		values.Set("$filter", "internetMessageId eq '"+strings.ReplaceAll(internetID, "'", "''")+"' and isDraft eq true")
 		values.Set("$select", "id")
 		values.Set("$top", "25")
-		return p.searchDrafts(request, outlookGraphBaseURL+"/me/mailFolders/drafts/messages", values, internetID, true, map[string]bool{}, nil)
+		return p.searchDrafts(request, outlookGraphBaseURL+providers.GraphRoot(p.draftMailbox)+"/mailFolders/drafts/messages", values, internetID, true, map[string]bool{}, nil)
 	}
 	values.Set("q", "rfc822msgid:"+internetID)
 	values.Set("maxResults", "25")
@@ -287,8 +331,14 @@ func (p *UserProviderMail) searchDrafts(request userDraftRequest, base string, v
 		ids := result.Drafts
 		if p.scope.config.Provider == "outlook" {
 			ids = result.Value
+			if result.NextLink != "" && p.draftMailbox != "" {
+				if err := validateGraphContinuation(result.NextLink, base); err != nil {
+					return nil, err
+				}
+			}
 		}
 		for _, item := range ids {
+			item.ID = providers.GraphID(p.draftMailbox, item.ID)
 			if item.ID == "" || listed[item.ID] || len(listed) >= 100 {
 				return nil, errors.New("provider draft search returned invalid identities")
 			}
@@ -387,9 +437,16 @@ func (p *UserProviderMail) SaveDraft(ctx context.Context, id string, mime []byte
 			return d, errors.New("Graph MIME draft replacement requires a new revision")
 		}
 		var reply userGraphDraftResponse
-		if _, err := request(http.MethodPost, outlookGraphBaseURL+"/me/messages", "text/plain", []byte(base64.StdEncoding.EncodeToString(mime)), &reply); err != nil {
+		if p.draftMailbox != "" {
+			from, err := providers.GraphMIMEFrom(mime)
+			if err != nil || !strings.EqualFold(from, p.draftMailbox) {
+				return d, errors.New("Outlook draft sender changed")
+			}
+		}
+		if _, err := request(http.MethodPost, outlookGraphBaseURL+providers.GraphRoot(p.draftMailbox)+"/messages", "text/plain", []byte(base64.StdEncoding.EncodeToString(mime)), &reply); err != nil {
 			return d, err
 		}
+		reply.ID = providers.GraphID(p.draftMailbox, reply.ID)
 		d = reply.draft()
 	}
 	if strings.TrimSpace(d.ID) == "" || strings.TrimSpace(d.MessageID) == "" {
@@ -417,7 +474,7 @@ func (p *UserProviderMail) DeleteDraft(ctx context.Context, draft UserProviderDr
 	}
 	endpoint := gmailAPIBaseURL + "/users/me/drafts/" + url.PathEscape(draft.ID)
 	if p.scope.config.Provider == "outlook" {
-		endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(draft.ID)
+		endpoint = outlookGraphBaseURL + providers.GraphMessagePath(draft.ID)
 	}
 	_, err = request(http.MethodDelete, endpoint, "", nil, nil)
 	if status, ok := providerAPIStatus(err); ok && status == http.StatusNotFound {

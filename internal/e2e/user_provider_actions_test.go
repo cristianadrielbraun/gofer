@@ -144,7 +144,7 @@ func (a *providerActionAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case r.Method == "POST" && (r.URL.Path == "/users/me/messages/send" || r.URL.Path == "/me/sendMail"):
+	case r.Method == "POST" && (r.URL.Path == "/users/me/messages/send" || r.URL.Path == "/me/sendMail" || r.URL.Path == "/users/sales@example.com/sendMail"):
 		if a.sendStatus != 0 {
 			http.Error(w, "synthetic send rejection", a.sendStatus)
 			return

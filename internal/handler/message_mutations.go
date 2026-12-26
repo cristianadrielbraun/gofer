@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -298,7 +297,7 @@ func (h *Handler) applyOutlookMessageMutation(ctx context.Context, mutation stor
 	if h.mailCredentials() == nil {
 		return fmt.Errorf("Outlook authentication is not available")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	token, err := h.outlookMailboxToken(ctx, info.AccountID, info.GraphMailbox)
 	if err != nil {
 		return fmt.Errorf("get Outlook token: %w", err)
 	}
@@ -315,7 +314,7 @@ func (h *Handler) applyOutlookMessageMutation(ctx context.Context, mutation stor
 	if providerMessageID == "" {
 		return fmt.Errorf("Outlook message identity is unavailable")
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID)
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID)
 	switch mutation.Kind {
 	case storage.MessageMutationDelete:
 		err := h.doOutlookJSON(ctx, http.MethodDelete, endpoint, token, nil, nil)
@@ -332,19 +331,24 @@ func (h *Handler) applyOutlookMessageMutation(ctx context.Context, mutation stor
 		if destinationProviderID == "" {
 			return fmt.Errorf("Outlook destination has no provider identity")
 		}
+		destinationProviderID, err = providers.GraphDestination(providerMessageID, destinationProviderID)
+		if err != nil {
+			return err
+		}
 		var moved outlookMessageMoveResponse
 		err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": destinationProviderID}, &moved)
-		if outlookAPIStatus(err, http.StatusNotFound) {
+		box, _ := providers.GraphObject(providerMessageID)
+		if box == "" && outlookAPIStatus(err, http.StatusNotFound) {
 			providerMessageID, err = h.resolveOutlookMessageID(ctx, token, mutation.MessageID, info)
 			if err == nil {
-				endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID)
+				endpoint = outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID)
 				err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": destinationProviderID}, &moved)
 			}
 		}
 		if err != nil {
 			return err
 		}
-		movedID := strings.TrimSpace(moved.ID)
+		movedID := providers.GraphID(box, strings.TrimSpace(moved.ID))
 		if movedID == "" {
 			movedID = providerMessageID
 		}
@@ -536,12 +540,17 @@ func (h *Handler) applyProviderFolderCopies(ctx context.Context, mutation storag
 				err = nil
 			}
 		} else {
-			endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(id)
+			endpoint := outlookGraphBaseURL + providers.GraphMessagePath(id)
 			switch mutation.Kind {
 			case storage.MessageMutationDelete:
 				err = h.doOutlookJSON(ctx, http.MethodDelete, endpoint, token, nil, nil)
 			case storage.MessageMutationMove:
-				err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": outlookDestination}, nil)
+				var dest string
+				dest, err = providers.GraphDestination(id, outlookDestination)
+				if err != nil {
+					return err
+				}
+				err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": dest}, nil)
 			default:
 				err = h.doOutlookJSON(ctx, http.MethodPatch, endpoint, token, outlookFlagPayload(mutation), nil)
 			}

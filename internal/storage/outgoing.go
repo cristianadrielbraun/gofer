@@ -156,7 +156,9 @@ func (db *DB) QueueOutgoingSend(ctx context.Context, input QueueOutgoingSendInpu
 			sent_copy_uid = 0,
 			sent_copy_uid_validity = 0,
 			updated_at = CURRENT_TIMESTAMP
-		WHERE outgoing_sends.status != ?`,
+		WHERE outgoing_sends.status != ?
+          AND (outgoing_sends.status NOT IN ('sent','ambiguous') OR NOT EXISTS(
+            SELECT 1 FROM accounts WHERE id=excluded.account_id AND provider='outlook'))`,
 		input.ID, input.AccountID, messageID, input.DraftID, input.Transport, input.EnvelopeFrom,
 		string(recipientsJSON), input.MIMEData, string(input.MessageJSON), input.SendAfter, time.Now().UTC(), input.IsScheduled,
 		OutgoingSendPending, OutgoingSendSending)

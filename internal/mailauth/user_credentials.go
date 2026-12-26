@@ -306,7 +306,7 @@ func (s *UserCredentials) publish(ctx context.Context, record userCredentialReco
 			if record.Provider == providers.OAuthGoogle {
 				granted = scopes
 			} else {
-				granted = mergeKnownScopes(granted, scopes)
+				granted = mergeKnownScopes(granted, MicrosoftGrantScopes(scopes, sharedMailEnabled(granted)))
 			}
 		}
 		if strings.TrimSpace(scopes) == "" && record.Provider == providers.OAuthGoogle {
@@ -359,7 +359,7 @@ func (s *UserCredentials) mailboxAuthorizationFrom(ctx context.Context, owner, i
 		}
 		var scopes []string
 		if record.Provider == providers.OAuthMicrosoft {
-			scopes = microsoftGraphMailScopes()
+			scopes = withSharedMailScopes(microsoftGraphMailScopes(), sharedMailEnabled(record.grantedScopes))
 		}
 		if !force && record.AccessToken != "" && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) && ownedGraphHasScopes(record.Scopes, scopes...) {
 			authorization = s.authorizationFor(record, userCredentialMailbox, record.AccessToken)
@@ -374,7 +374,10 @@ func (s *UserCredentials) mailboxAuthorizationFrom(ctx context.Context, owner, i
 		}
 		var token *oauth2.Token
 		if record.Provider == providers.OAuthMicrosoft {
-			token, err = refreshTokenForScopes(ctx, cfg, record.RefreshToken, scopes)
+			token, err = refreshMicrosoftMail(ctx, cfg, record.RefreshToken, scopes)
+			if lostSharedMailGrant(scopes, token) {
+				record.grantedScopes = MicrosoftGrantScopes(record.grantedScopes, false)
+			}
 		} else {
 			token, err = cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: record.RefreshToken, TokenType: "Bearer"}).Token()
 			var response *oauth2.RetrieveError

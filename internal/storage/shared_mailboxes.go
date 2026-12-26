@@ -20,7 +20,9 @@ import (
 // shared_mailbox_identities says of it (models.Identity.SharedMailbox and
 // the fields after it), empty for any other identity.
 const sharedIdentityColumns = `COALESCE((SELECT s.mailbox_email FROM shared_mailbox_identities s WHERE s.identity_id = i.id AND s.state != 'deleted'), ''),
-	COALESCE((SELECT CASE WHEN EXISTS (SELECT 1 FROM shared_mailboxes m WHERE m.account_id = s.account_id AND m.email = s.mailbox_email AND m.enabled = 0) THEN '` + SharedIdentityMailboxOff + `' ELSE s.state END
+	COALESCE((SELECT CASE WHEN EXISTS (SELECT 1 FROM shared_mailboxes m WHERE m.account_id = s.account_id AND m.email = s.mailbox_email AND m.enabled = 0) THEN '` + SharedIdentityMailboxOff + `'
+		WHEN EXISTS (SELECT 1 FROM label_sync_state l WHERE l.account_id=s.account_id AND l.scope=s.mailbox_email
+			AND l.provider_type='` + outlookSharedSyncProvider + `' AND l.last_error='` + outlookConsentMissing + `') THEN '` + SharedIdentityInactive + `' ELSE s.state END
 		FROM shared_mailbox_identities s WHERE s.identity_id = i.id AND s.state != 'deleted'), ''),
 	COALESCE((SELECT s.sender_check FROM shared_mailbox_identities s WHERE s.identity_id = i.id AND s.state != 'deleted'), ''),
 	COALESCE((SELECT s.sender_check_message FROM shared_mailbox_identities s WHERE s.identity_id = i.id AND s.state != 'deleted'), '')`
@@ -56,6 +58,11 @@ type SharedMailbox struct {
 	State     string
 	// Enabled is false while the user has the mailbox turned off.
 	Enabled bool
+	// SyncStale stays set until a full poll succeeds. RetryAt is zero
+	// unless the mailbox asked the client to wait before polling again.
+	SyncStale bool
+	RetryAt   time.Time
+	NextPoll  time.Time
 	// ServerName is the server's name for the mailbox, CustomName the
 	// user's; Name what Gofer calls it (sharedmailbox.MailboxName).
 	ServerName   string
@@ -206,8 +213,11 @@ func withSharedMailboxWrites[T any](ctx context.Context, db *DB, sync func(share
 // removed, by address.
 func (db *DB) ListSharedMailboxes(ctx context.Context, accountID string) ([]SharedMailbox, error) {
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT account_id, email, state, enabled, server_name, custom_name, discovered_at, last_seen_at
-		FROM shared_mailboxes WHERE account_id = ? ORDER BY email`, accountID)
+		SELECT sm.account_id, email, state, enabled, server_name, custom_name, discovered_at, last_seen_at,
+		       COALESCE(mailbox_status.last_error, '') != '', COALESCE(mailbox_status.cursor, ''), COALESCE((SELECT cursor FROM label_sync_state
+            WHERE account_id=sm.account_id AND scope=sm.email AND provider_type='outlook-poll'),'')
+		FROM shared_mailboxes sm `+outlookMailboxStatusSQL("sm.account_id", "sm.email")+`
+		WHERE sm.account_id = ? ORDER BY email`, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -215,8 +225,13 @@ func (db *DB) ListSharedMailboxes(ctx context.Context, accountID string) ([]Shar
 	var out []SharedMailbox
 	for rows.Next() {
 		var m SharedMailbox
-		if err := rows.Scan(&m.AccountID, &m.Email, &m.State, &m.Enabled, &m.ServerName, &m.CustomName, &m.DiscoveredAt, &m.LastSeenAt); err != nil {
+		var resume, next string
+		if err := rows.Scan(&m.AccountID, &m.Email, &m.State, &m.Enabled, &m.ServerName, &m.CustomName, &m.DiscoveredAt, &m.LastSeenAt, &m.SyncStale, &resume, &next); err != nil {
 			return nil, err
+		}
+		m.NextPoll, _ = time.Parse(time.RFC3339Nano, next)
+		if m.SyncStale && resume != "" {
+			m.RetryAt, _ = time.Parse(time.RFC3339Nano, resume)
 		}
 		m.Name = sharedmailbox.MailboxName(m.Email, m.ServerName, m.CustomName)
 		out = append(out, m)
@@ -229,11 +244,16 @@ func (db *DB) ListSharedMailboxes(ctx context.Context, accountID string) ([]Shar
 // it (SPECIAL-USE) or its name, never by a fixed name. ok is false when the
 // mailbox has no such folder.
 func (db *DB) SharedMailboxFolder(ctx context.Context, accountID, mailbox, role string) (folderID, remoteID string, ok bool, err error) {
+	var ambiguous bool
 	err = db.Read().QueryRowContext(ctx, `
-		SELECT id, COALESCE(remote_id, '') FROM folders
-		WHERE account_id = ? AND shared_mailbox = ? AND shared_role = ?
-		  AND COALESCE(discovery_state, 'active') = 'active' AND COALESCE(selectable, 1) = 1
-		ORDER BY sort_order, id LIMIT 1`, accountID, strings.ToLower(strings.TrimSpace(mailbox)), role).Scan(&folderID, &remoteID)
+		SELECT f.id, COALESCE(f.remote_id, ''), a.provider = 'outlook' AND COUNT(*) OVER () > 1
+		FROM folders f JOIN accounts a ON a.id = f.account_id
+		WHERE f.account_id = ? AND f.shared_mailbox = ? AND f.shared_role = ?
+		  AND COALESCE(f.discovery_state, 'active') = 'active' AND COALESCE(f.selectable, 1) = 1
+		ORDER BY f.sort_order, f.id LIMIT 1`, accountID, strings.ToLower(strings.TrimSpace(mailbox)), role).Scan(&folderID, &remoteID, &ambiguous)
+	if ambiguous {
+		return "", "", false, errors.New("ambiguous shared Outlook folder")
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -267,6 +287,8 @@ func (db *DB) FolderSharedMailbox(ctx context.Context, folderID string) (string,
 
 // SharedIdentityOptions are what SyncSharedMailboxIdentities follows.
 type SharedIdentityOptions struct {
+	// onlyMailbox limits a manual addition to the address Graph verified.
+	onlyMailbox string
 	// Create makes an identity for a shared mailbox that has none.
 	Create bool
 	// DisableRemoved puts aside the identity of a removed mailbox.
@@ -329,7 +351,9 @@ func syncSharedMailboxIdentities(ctx context.Context, tx sharedMailboxStore, acc
 			rows.Close()
 			return changes, err
 		}
-		mailboxes[email] = state
+		if opts.onlyMailbox == "" || opts.onlyMailbox == email {
+			mailboxes[email] = state
+		}
 	}
 	rows.Close()
 
@@ -784,11 +808,19 @@ func (db *DB) DraftsFolderFor(ctx context.Context, accountID, address string) (f
 func (db *DB) sharedOrOwnFolder(ctx context.Context, accountID, address, role string) (string, string, error) {
 	address = strings.ToLower(strings.TrimSpace(address))
 	if address != "" {
-		var active int
-		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shared_mailboxes WHERE account_id = ? AND email = ? AND state = 'active' AND enabled = 1`, accountID, address).Scan(&active); err != nil {
+		var provider string
+		var active bool
+		if err := db.Read().QueryRowContext(ctx, `SELECT provider, EXISTS(SELECT 1 FROM shared_mailboxes WHERE account_id = a.id AND email = ? AND state = 'active' AND enabled = 1) FROM accounts a WHERE a.id=?`, address, accountID).Scan(&provider, &active); err != nil {
 			return "", "", err
 		}
-		if active > 0 {
+		if provider == "outlook" {
+			box, err := db.OutlookSenderMailbox(ctx, accountID, address)
+			if err != nil {
+				return "", "", err
+			}
+			active = box != ""
+		}
+		if active {
 			folderID, remoteID, ok, err := db.SharedMailboxFolder(ctx, accountID, address, role)
 			if err != nil {
 				return "", "", err
@@ -975,7 +1007,7 @@ func (db *DB) DisabledSharedMailboxes(ctx context.Context, accountID string) (ma
 // sharedMailboxOnSQL is a condition true for a folder (alias) unless it is
 // in a shared mailbox the user turned off.
 func sharedMailboxOnSQL(alias string) string {
-	return `NOT EXISTS (SELECT 1 FROM shared_mailboxes off_mailbox WHERE off_mailbox.account_id = ` + alias + `.account_id AND off_mailbox.email = ` + alias + `.shared_mailbox AND ` + alias + `.shared_mailbox != '' AND off_mailbox.enabled = 0)`
+	return `NOT EXISTS (SELECT 1 FROM shared_mailboxes off_mailbox WHERE off_mailbox.account_id = ` + alias + `.account_id AND off_mailbox.email = ` + alias + `.shared_mailbox AND ` + alias + `.shared_mailbox != '' AND (off_mailbox.enabled = 0 OR (off_mailbox.state='removed' AND EXISTS (SELECT 1 FROM accounts a_box WHERE a_box.id=off_mailbox.account_id AND a_box.provider='outlook'))))`
 }
 
 // SetSharedMailboxServerNames records the names the server gives an

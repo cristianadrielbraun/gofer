@@ -160,6 +160,8 @@ type Folder struct {
 	// SharedMailboxName is the shared mailbox's name as the user or the
 	// server gave it, "" when neither did.
 	SharedMailboxName string
+	// SharedMailboxStale reports an incomplete poll of this mailbox.
+	SharedMailboxStale bool
 }
 
 // SharedRoleIsSpecial says whether a folder's role in its shared mailbox

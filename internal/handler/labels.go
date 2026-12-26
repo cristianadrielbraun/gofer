@@ -553,7 +553,7 @@ func (h *Handler) applyOutlookMessageLabel(ctx context.Context, messageID int64,
 	if h.mailCredentials() == nil {
 		return storage.LabelInput{}, fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	token, err := h.outlookMailboxToken(ctx, info.AccountID, info.GraphMailbox)
 	if err != nil {
 		return storage.LabelInput{}, err
 	}
@@ -564,8 +564,10 @@ func (h *Handler) applyOutlookMessageLabel(ctx context.Context, messageID int64,
 			return storage.LabelInput{}, err
 		}
 	}
-	if err := h.ensureOutlookCategory(ctx, token, labelName); err != nil {
-		return storage.LabelInput{}, err
+	if info.GraphMailbox == "" {
+		if err := h.ensureOutlookCategory(ctx, token, labelName); err != nil {
+			return storage.LabelInput{}, err
+		}
 	}
 
 	if err := h.setOutlookCopyCategories(ctx, token, info.LabelCopyIDs(providerMessageID), labelName, true); err != nil {
@@ -597,7 +599,7 @@ func (h *Handler) ensureOutlookCategory(ctx context.Context, token, labelName st
 
 func (h *Handler) getOutlookMessageCategories(ctx context.Context, token, providerMessageID string) ([]string, error) {
 	var state outlookMessageCategoryState
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "?$select=id,categories"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "?$select=id,categories"
 	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint, token, nil, &state); err != nil {
 		return nil, err
 	}
@@ -608,7 +610,7 @@ func (h *Handler) removeOutlookMessageLabel(ctx context.Context, messageID int64
 	if h.mailCredentials() == nil {
 		return storage.LabelInput{}, fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	token, err := h.outlookMailboxToken(ctx, info.AccountID, info.GraphMailbox)
 	if err != nil {
 		return storage.LabelInput{}, err
 	}
@@ -677,7 +679,7 @@ func (h *Handler) setOutlookMessageCategory(ctx context.Context, token, provider
 			return nil
 		}
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID)
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID)
 	return h.doOutlookJSON(ctx, http.MethodPatch, endpoint, token, map[string][]string{"categories": categories}, nil)
 }
 

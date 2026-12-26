@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	gomail "github.com/emersion/go-message/mail"
 )
@@ -32,6 +33,14 @@ func (a *providerActionAPI) serveDraftLocked(w http.ResponseWriter, r *http.Requ
 	base := "/users/me/drafts"
 	if a.provider == "outlook" {
 		base = "/me/messages"
+		for _, box := range []string{"sales@example.com", "help@example.com"} {
+			if path, ok := strings.CutPrefix(r.URL.Path, "/users/"+box+"/"); ok {
+				owner += "/" + box
+				r = r.Clone(r.Context())
+				r.URL.Path = "/me/" + path
+				break
+			}
+		}
 	}
 	creating := r.Method == "POST" && r.URL.Path == base
 	updating := a.provider == "gmail" && r.Method == "PUT" && strings.HasPrefix(r.URL.Path, base+"/")
@@ -872,5 +881,256 @@ func TestUserProviderDraftSendRemovesDraftWhoseBodySyncDropped(t *testing.T) {
 				t.Fatalf("sent draft kept after sync dropped its body: %d, %d left in %s", rec.Code, api.draftCount("alice"), provider)
 			}
 		})
+	}
+}
+
+// newOutlookSharedDraftFixture has two shared mailboxes with a Drafts folder,
+// and returns the identity made for each.
+func newOutlookSharedDraftFixture(t *testing.T) (*Fixture, *providerActionAPI, map[string]string) {
+	t.Helper()
+	f, api := newProviderDraftFixture(t, "outlook")
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes(userOutlookHTTPScopes+" Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.credentials.UpsertForUser(ctx, "alice", account, "microsoft", "same-subject", "alice-access", "alice-refresh", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if err := db.SetSetting(ctx, "alice", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=1 WHERE id=?", account); err != nil {
+			return err
+		}
+		for _, box := range []string{"sales@example.com", "help@example.com"} {
+			if err := db.AddOutlookMailbox(ctx, account, "same-subject", box); err != nil {
+				return err
+			}
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: box, AccountID: account, RemoteID: box + "/Drafts", ProviderRemoteID: box + ":DRAFT", Name: "Drafts", Role: "custom", SharedMailbox: box, SharedRole: "drafts", Selectable: true}}); err != nil {
+				return err
+			}
+			var identity string
+			if err := db.Read().QueryRow("SELECT identity_id FROM shared_mailbox_identities WHERE account_id=? AND mailbox_email=?", account, box).Scan(&identity); err != nil {
+				return err
+			}
+			ids[box] = identity
+		}
+		_, err := db.Write().Exec("UPDATE accounts SET email_sync_enabled=0 WHERE id=?", account)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return f, api, ids
+}
+
+func TestUserOutlookSharedMoveScheduledDraft(t *testing.T) {
+	f, api, ids := newOutlookSharedDraftFixture(t)
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	const sales = "sales@example.com"
+	const help = "help@example.com"
+	at := time.Now().Add(time.Hour).UTC().Truncate(5 * time.Minute)
+	form := url.Values{"account_id": {account}, "draft_id": {"<switch@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}, "schedule_at": {at.Format(time.RFC3339)}}
+	f.compose(t, "alice", "/compose/schedule", form)
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	var sendID string
+	for _, box := range []string{sales, help, ""} {
+		if box == help {
+			// Opening Custom From clears the menu's identity before an
+			// address has been supplied. It must not change a waiting send.
+			form.Del("identity_id")
+			form.Set("from_changed", "true")
+			for _, active := range []string{"1", ""} {
+				form.Set("one_time_from", active)
+				for _, path := range []string{"/compose/draft", "/compose/schedule", "/compose"} {
+					if rec := f.request("alice", http.MethodPost, path, form.Encode()); rec.Code != http.StatusBadRequest {
+						t.Fatalf("incomplete sender at %s returned HTTP %d", path, rec.Code)
+					}
+				}
+			}
+			form.Del("one_time_from")
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				var ok bool
+				err := db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM outgoing_sends o JOIN messages m ON m.id=o.message_id
+					WHERE o.id=? AND o.status='pending' AND o.envelope_from=? AND m.graph_mailbox=? AND o.is_scheduled=1)`, sendID, sales, sales).Scan(&ok)
+				if err != nil || !ok {
+					return fmt.Errorf("scheduled sender changed: %v", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		form.Set("identity_id", ids[box])
+		form.Set("from_changed", "true")
+		if box == "" {
+			form.Set("from_changed", "account")
+		}
+		if box == help {
+			// A provider operation in flight may refuse a move temporarily.
+			// It is safe to retry the same editor once that operation ends.
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				_, err := db.Write().Exec(`INSERT INTO gofer_provider_draft_operations(account_id,draft_key,kind,status)
+					VALUES(?,?,'upsert','syncing')`, account, form.Get("draft_id"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if rec := f.request("alice", http.MethodPost, "/compose/draft", form.Encode()); rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("temporary refusal returned HTTP %d", rec.Code)
+			}
+			if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+				_, err := db.Write().Exec("DELETE FROM gofer_provider_draft_operations WHERE account_id=? AND draft_key=? AND status='syncing'", account, form.Get("draft_id"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.compose(t, "alice", "/compose/draft", form)
+		waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+			var id, from, mailbox string
+			var total int
+			if err := db.Read().QueryRow(`SELECT o.id,o.envelope_from,m.graph_mailbox,COUNT(*) OVER() FROM outgoing_sends o JOIN messages m ON m.id=o.message_id WHERE o.status='pending'`).Scan(&id, &from, &mailbox, &total); err != nil {
+				return err
+			}
+			if total != 1 || (sendID != "" && id != sendID) || mailbox != box || (box != "" && from != box) {
+				return fmt.Errorf("queue changed on switch to %q: %s %s %d", box, from, mailbox, total)
+			}
+			sendID = id
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range []string{"", sales, help} {
+			owner := "alice"
+			if b != "" {
+				owner += "/" + b
+			}
+			if n := api.draftCount(owner); (b == box && n != 1) || (b != box && n != 0) {
+				t.Fatalf("after switch to %q, %d drafts in %q", box, n, b)
+			}
+		}
+		if api.acceptedCount("alice") != 0 {
+			t.Fatal("scheduled draft sent early")
+		}
+	}
+}
+
+// A draft whose From moves it out of a shared mailbox the user has since
+// turned off is saved in its new mailbox. Gofer no longer reaches into the
+// turned-off mailbox, so the old copy stays there.
+func TestUserOutlookSharedMoveOutOfATurnedOffMailbox(t *testing.T) {
+	f, api, ids := newOutlookSharedDraftFixture(t)
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	const sales = "sales@example.com"
+	const help = "help@example.com"
+	form := url.Values{"account_id": {account}, "draft_id": {"<switch-off@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}, "identity_id": {ids[sales]}}
+	f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	if n := api.draftCount("alice/" + sales); n != 1 {
+		t.Fatalf("%d drafts in the first mailbox", n)
+	}
+	// The move waits on Outlook, and meanwhile the mailbox is turned off.
+	api.mu.Lock()
+	api.throttle = true
+	api.mu.Unlock()
+	form.Set("identity_id", ids[help])
+	form.Set("from_changed", "true")
+	f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool {
+		// Claiming the operation increments the counter before the request.
+		// Keep the fake throttled until the worker has recorded the failure.
+		var failed bool
+		if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM gofer_provider_draft_operations WHERE attempt_count>0 AND status IN ('failed','ambiguous'))`).Scan(&failed)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return failed
+	})
+	api.mu.Lock()
+	api.throttle = false
+	api.mu.Unlock()
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if err := db.SetSharedMailboxEnabled(ctx, account, sales, false); err != nil {
+			return err
+		}
+		if err := db.SetOutlookMailboxStale(ctx, account, help, false, time.Time{}); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`UPDATE gofer_provider_draft_operations SET next_attempt_at=CURRENT_TIMESTAMP`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.system.Write().Exec(`UPDATE gofer_account_provider_retry SET retry_until_ms=0 WHERE account_id=?`, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.imap.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	if n := api.draftCount("alice/" + help); n != 1 {
+		t.Fatalf("%d drafts in the new mailbox", n)
+	}
+	if n := api.draftCount("alice/" + sales); n != 1 {
+		t.Fatalf("%d drafts left in the turned-off mailbox", n)
+	}
+}
+
+// Changing From and pressing Send right away saves the draft in its new
+// mailbox first. It is removed there after sending, whatever was changed last,
+// and a window behind another one's save doesn't move the draft.
+func TestUserOutlookSharedFromChangeAndDraftVersions(t *testing.T) {
+	f, api, ids := newOutlookSharedDraftFixture(t)
+	const sales = "sales@example.com"
+	account := f.accounts["alice"].ID
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		return db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{{ID: "sales-sent", AccountID: account, RemoteID: sales + "/Sent Items", ProviderRemoteID: sales + ":SENT", Name: "Sent Items", Role: "custom", SharedMailbox: sales, SharedRole: "sent", Selectable: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	counts := func(personal, shared int) {
+		t.Helper()
+		waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+		if a, b := api.draftCount("alice"), api.draftCount("alice/"+sales); a != personal || b != shared {
+			t.Fatalf("%d personal and %d shared drafts, want %d and %d", a, b, personal, shared)
+		}
+	}
+	form := url.Values{"account_id": {account}, "draft_id": {"<versions@example.com>"}, "to": {"alex@example.com"}, "subject": {"Lunch"}, "body": {"Noon?"}}
+	older, _ := f.compose(t, "alice", "/compose/draft", form)["draft_version"].(string)
+	form.Set("body", "Dinner instead?")
+	newer, _ := f.compose(t, "alice", "/compose/draft", form)["draft_version"].(string)
+	counts(1, 0)
+
+	form.Set("identity_id", ids[sales])
+	form.Set("from_changed", "true")
+	form.Set("body", "Noon?")
+	form.Set("draft_version", older)
+	form.Set("schedule_at", time.Now().Add(time.Hour).UTC().Truncate(5*time.Minute).Format(time.RFC3339))
+	for _, path := range []string{"/compose/draft", "/compose/schedule", "/compose"} {
+		if rec := f.request("alice", http.MethodPost, path, form.Encode()); rec.Code != http.StatusConflict {
+			t.Fatalf("%s from a window that is behind: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	counts(1, 0)
+	if api.acceptedCount("alice") != 0 {
+		t.Fatal("sent from a window that is behind")
+	}
+
+	form.Set("draft_version", newer)
+	form.Set("subject", "Dinner")
+	result := f.compose(t, "alice", "/compose", form)
+	waitUserIMAP(t, func() bool {
+		_, copy, _ := f.providerSendStatus(t, "alice", result["send_id"].(string))
+		return copy == "complete"
+	})
+	counts(0, 0)
+	if api.acceptedCount("alice") != 1 {
+		t.Fatalf("sent %d messages", api.acceptedCount("alice"))
 	}
 }

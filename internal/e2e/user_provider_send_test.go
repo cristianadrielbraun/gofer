@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mailauth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -117,6 +118,149 @@ func TestUserProviderSendHTTPAndSentCacheOwnedEvents(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUserOutlookSharedSentItems(t *testing.T) {
+	f, api := newProviderSendFixture(t, "outlook")
+	ctx := t.Context()
+	account := f.accounts["alice"].ID
+	expires := time.Now().Add(time.Hour)
+	const box = "sales@example.com"
+	scopes := mailauth.MicrosoftGrantScopes(userOutlookHTTPScopes+" Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.credentials.UpsertForUser(ctx, "alice", account, "microsoft", "same-subject", "alice-access", "alice-refresh", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	var identity string
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		// The fixture only runs delivery workers. Enable incoming mail
+		// while registering the verified mailbox, then resume delivery only.
+		if _, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled=1 WHERE id=?`, account); err != nil {
+			return err
+		}
+		if err := db.SetSetting(ctx, "alice", "ui_settings", `{"shared_mailboxes_auto_identities":"true"}`); err != nil {
+			return err
+		}
+		if err := db.AddOutlookMailbox(ctx, account, "same-subject", box); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled=0 WHERE id=?`, account); err != nil {
+			return err
+		}
+		if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "sales-sent", AccountID: account, RemoteID: box + "/Sent Items", ProviderRemoteID: box + ":SENT", Name: "Sent Items", Role: "custom", SharedMailbox: box, SharedRole: "sent", Selectable: true}}); err != nil {
+			return err
+		}
+		return db.Read().QueryRow(`SELECT identity_id FROM shared_mailbox_identities WHERE account_id=? AND mailbox_email=?`, account, box).Scan(&identity)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue := func(subject string) string {
+		t.Helper()
+		form := url.Values{"account_id": {account}, "identity_id": {identity}, "shared_from": {box}, "to": {"recipient@example.test"}, "subject": {subject}, "body": {"Hello"}}
+		rec := f.request("alice", "POST", "/compose", form.Encode())
+		var result struct {
+			ID string `json:"send_id"`
+		}
+		if rec.Code != 202 || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.ID == "" {
+			t.Fatalf("shared compose: %d %s", rec.Code, rec.Body.String())
+		}
+		return result.ID
+	}
+	// Fail only publication of the accepted MIME. Retrying that work must
+	// use the persisted acceptance receipt without submitting again.
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		_, err := db.Write().Exec(`CREATE TRIGGER fail_shared_sent BEFORE UPDATE OF body_text_path ON messages WHEN NEW.graph_mailbox='sales@example.com' BEGIN SELECT RAISE(ABORT,'synthetic cache failure'); END`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	id := queue("Shared delivery")
+	waitUserIMAP(t, func() bool {
+		status, copy, _ := f.providerSendStatus(t, "alice", id)
+		return status == "sent" && copy == "ambiguous"
+	})
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		if _, err := db.Write().Exec(`DROP TRIGGER fail_shared_sent`); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`UPDATE outgoing_sends SET sent_copy_next_attempt_at='2000-01-01' WHERE id=?`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.imap.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	if status, copy, attempt := f.providerSendStatus(t, "alice", id); status != "sent" || copy != "complete" || attempt != 1 {
+		t.Fatalf("publication retry: %s %s %d", status, copy, attempt)
+	}
+	api.mu.Lock()
+	shared, personal := api.calls["alice|POST|/users/"+box+"/sendMail"], api.calls["alice|POST|/me/sendMail"]
+	api.mu.Unlock()
+	if shared != 1 || personal != 0 || api.acceptedCount("alice") != 1 {
+		t.Fatalf("Graph requests shared=%d personal=%d", shared, personal)
+	}
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		var folder, mailbox, from string
+		err := db.Read().QueryRow(`SELECT s.folder_id,m.graph_mailbox,m.from_email FROM messages m JOIN message_folder_state s ON s.message_id=m.id WHERE m.subject='Shared delivery'`).Scan(&folder, &mailbox, &from)
+		if err == nil && (folder != "sales-sent" || mailbox != box || from != box) {
+			t.Errorf("Sent copy: %q %q %q", folder, mailbox, from)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.sendStatus = http.StatusForbidden
+	api.mu.Unlock()
+	denied := queue("Send As denied")
+	waitUserIMAP(t, func() bool { status, _, _ := f.providerSendStatus(t, "alice", denied); return status == "failed" })
+	api.mu.Lock()
+	api.sendStatus, api.loseSendAck = 0, true
+	api.mu.Unlock()
+	lost := queue("Lost response")
+	waitUserIMAP(t, func() bool { status, _, _ := f.providerSendStatus(t, "alice", lost); return status == "ambiguous" })
+	if err := f.imap.Sync(ctx, "alice", account); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	shared, personal = api.calls["alice|POST|/users/"+box+"/sendMail"], api.calls["alice|POST|/me/sendMail"]
+	api.mu.Unlock()
+	if shared != 3 || personal != 0 || api.acceptedCount("alice") != 2 {
+		t.Fatalf("retried a failed or uncertain send: delegated=%d personal=%d", shared, personal)
+	}
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		var rows int
+		if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state s JOIN folders f ON f.id=s.folder_id WHERE f.role='sent' OR f.shared_role='sent'`).Scan(&rows); err != nil {
+			return err
+		}
+		if rows != 1 {
+			t.Errorf("Sent rows=%d, want one confirmed delivery", rows)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	api.loseSendAck, api.throttle = false, true
+	api.mu.Unlock()
+	busy := queue("Busy shared sender")
+	waitUserIMAP(t, func() bool {
+		status, _, attempt := f.providerSendStatus(t, "alice", busy)
+		return status == "pending" && attempt == 1
+	})
+	until, err := f.routing.ProviderRetryUntil(ctx, "alice", account)
+	if err != nil || until.After(time.Now()) {
+		t.Errorf("shared send paused the account: %v", err)
+	}
+	if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+		send, err := db.GetOutgoingSend(ctx, busy)
+		if err == nil && !send.NextAttemptAt.After(time.Now().Add(time.Minute)) {
+			t.Error("shared send ignored Retry-After")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

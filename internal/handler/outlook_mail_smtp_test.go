@@ -38,10 +38,11 @@ type outlookSMTPCall struct {
 // Microsoft grant is scopes, with Microsoft's token endpoint and Graph
 // faked and its SMTP server answered by smtp.
 type outlookSMTPFixture struct {
-	db         *storage.DB
-	h          *Handler
-	graphSends int
-	smtpCalls  []outlookSMTPCall
+	db                        *storage.DB
+	h                         *Handler
+	graphSends                int
+	sharedSends, sharedStatus int
+	smtpCalls                 []outlookSMTPCall
 }
 
 func newOutlookSMTPFixture(t *testing.T, scopes string, smtp func() (models.SendResult, bool, error)) *outlookSMTPFixture {
@@ -69,6 +70,11 @@ func newOutlookSMTPFixture(t *testing.T, scopes string, smtp func() (models.Send
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"access_token":"` + token + `","refresh_token":"refresh-token","token_type":"Bearer","expires_in":3600}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/users/sales@example.com/sendMail":
+			f.sharedSends++
+			w.WriteHeader(f.sharedStatus)
+		case r.Method == http.MethodGet && r.URL.Path == "/users/sales@example.com/mailFolders/sentitems/messages":
+			_, _ = w.Write([]byte(`{"value":[{"id":"sent"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/me/sendMail":
 			f.graphSends++
 			w.WriteHeader(http.StatusAccepted)
@@ -108,10 +114,14 @@ func newOutlookSMTPFixture(t *testing.T, scopes string, smtp func() (models.Send
 // send queues a message from the account and runs the outgoing worker once.
 func (f *outlookSMTPFixture) send(t *testing.T) storage.OutgoingSend {
 	t.Helper()
+	return f.sendFrom(t, "alex@example.com")
+}
+func (f *outlookSMTPFixture) sendFrom(t *testing.T, from string) storage.OutgoingSend {
+	t.Helper()
 	ctx := context.Background()
 	to, _ := message.ParseAddressList("sam@example.com")
 	msg := &message.OutgoingMessage{
-		FromEmail: "alex@example.com", To: to, Subject: "Lunch on Friday?", TextBody: "Noon works for me.",
+		FromEmail: from, To: to, Subject: "Lunch on Friday?", TextBody: "Noon works for me.",
 		MessageID: "<lunch@example.com>", Date: time.Now().UTC(),
 	}
 	queued, err := f.h.queueOutgoingMessage(ctx, "acc", 0, "", msg, time.Now().Add(-time.Second), false)
@@ -220,5 +230,77 @@ func TestOutlookMailAccessNoteOutsideManagedMode(t *testing.T) {
 		if err != nil || asks != tc.want {
 			t.Errorf("%s: asks for SMTP = %t, %v; want %t", tc.name, asks, err, tc.want)
 		}
+	}
+}
+
+func TestOutlookSharedQueueBypassesSMTP(t *testing.T) {
+	const box = "sales@example.com"
+	for _, tc := range []struct {
+		name          string
+		status        int
+		granted       bool
+		wantStatus    string
+		sends, copies int
+	}{
+		{"accepted", 202, true, storage.OutgoingSendSent, 1, 1},
+		{"Send As denied", 403, true, storage.OutgoingSendFailed, 1, 0},
+		{"grant withdrawn", 403, false, storage.OutgoingSendFailed, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			scopes := testGraphMailScopes + " " + testGraphSMTPScope
+			if tc.granted {
+				scopes = mailauth.MicrosoftGrantScopes(scopes+" https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+			}
+			f := newOutlookSMTPFixture(t, scopes, func() (models.SendResult, bool, error) { return models.SendSuccess, true, nil })
+			f.sharedStatus = tc.status
+			if _, err := f.db.SyncSharedMailboxes(ctx, "acc", []string{box}, false, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "sales", AccountID: "acc", RemoteID: box + "/Sent", ProviderRemoteID: box + ":s", Name: "Sent", Role: "custom", SharedMailbox: box, SharedRole: "sent", Selectable: true}}); err != nil {
+				t.Fatal(err)
+			}
+			// A personal copy with the same RFC Message-ID must not receive the
+			// delegated provider ID, body or attachments.
+			if err := f.db.UpsertFolders(ctx, []storage.UpsertFolderInput{{ID: "mine", AccountID: "acc", RemoteID: "Sent", ProviderRemoteID: "s", Name: "Sent", Role: "sent", Selectable: true}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: "acc", FolderID: "mine", MessageID: "<lunch@example.com>", Subject: "Personal"}}); err != nil {
+				t.Fatal(err)
+			}
+			send := f.sendFrom(t, box)
+			f.h.runDueOutgoingSends(ctx)
+			var copies int
+			if err := f.db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state WHERE folder_id='sales'`).Scan(&copies); err != nil {
+				t.Fatal(err)
+			}
+			if tc.copies > 0 {
+				var linked int
+				if err := f.db.Read().QueryRow(`SELECT COUNT(*) FROM messages m JOIN message_folder_state s ON s.message_id=m.id
+                    WHERE (s.folder_id='sales' AND s.remote_message_id='sales@example.com:sent' AND m.raw_path!='')
+                       OR (s.folder_id='mine' AND COALESCE(s.remote_message_id,'')='' AND COALESCE(m.raw_path,'')='')`).Scan(&linked); err != nil || linked != 2 {
+					t.Errorf("Sent message linked to wrong mailbox: %d %v", linked, err)
+				}
+			}
+			if send.Status != tc.wantStatus || len(f.smtpCalls) != 0 || f.graphSends != 0 || f.sharedSends != tc.sends || copies != tc.copies {
+				t.Fatalf("status=%s (%s), SMTP=%d personal=%d delegated=%d copies=%d", send.Status, send.LastError, len(f.smtpCalls), f.graphSends, f.sharedSends, copies)
+			}
+		})
+	}
+}
+
+func TestOutlookSharedSenderLookupRetries(t *testing.T) {
+	f := newOutlookSMTPFixture(t, testGraphMailScopes, func() (models.SendResult, bool, error) {
+		t.Fatal("unexpected SMTP")
+		return models.SendFailed, false, nil
+	})
+	// The account and the shared mailbox are readable, but the query checking
+	// sender history fails. No provider submission has been attempted.
+	if _, err := f.db.Write().Exec("ALTER TABLE shared_mailbox_identities RENAME TO unavailable_identities"); err != nil {
+		t.Fatal(err)
+	}
+	send := f.sendFrom(t, "sales@example.com")
+	if send.Status != storage.OutgoingSendPending || f.graphSends != 0 || f.sharedSends != 0 {
+		t.Errorf("lookup failure: %s (%s)", send.Status, send.LastError)
 	}
 }

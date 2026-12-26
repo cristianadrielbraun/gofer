@@ -48,6 +48,16 @@ func migrateV171ToV172(db *sql.DB) error {
 	if version >= 172 {
 		return nil
 	}
+	if err := addMailRuleAgesTx(tx); err != nil {
+		return err
+	}
+	if err := markSchemaVersion(tx, 172); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func addMailRuleAgesTx(tx *sql.Tx) error {
 	accounts, err := tableExistsTx(tx, "accounts")
 	if err != nil {
 		return err
@@ -81,10 +91,7 @@ func migrateV171ToV172(db *sql.DB) error {
 			}
 		}
 	}
-	if err := markSchemaVersion(tx, 172); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // mailRuleAgeSQL holds for a rule in the table named rule with an age

@@ -20,6 +20,9 @@ type messageCopy struct {
 	subject   string
 	date      time.Time
 	hasDate   bool
+	// box is the shared Outlook mailbox the copy belongs to, empty for the
+	// account's own mail: each mailbox stores its own messages.
+	box string
 }
 
 // messageIDTakenTx reports whether the account already stores a different
@@ -39,8 +42,8 @@ func messageIDTakenTx(ctx context.Context, tx *sql.Tx, c messageCopy) (bool, err
 		SELECT COALESCE(m.from_email, ''), COALESCE(m.subject, ''), m.date_sent,
 		       EXISTS(SELECT 1 FROM message_folder_state s WHERE s.message_id = m.id AND s.is_draft = 1)
 		       OR NOT EXISTS(SELECT 1 FROM message_folder_state s WHERE s.message_id = m.id)
-		FROM messages m WHERE m.account_id = ? AND m.internet_message_id = ?`,
-		c.accountID, c.messageID).Scan(&fromEmail, &subject, &date, &draftOrUnfiled)
+		FROM messages m WHERE m.account_id = ? AND m.internet_message_id = ? AND m.graph_mailbox = ?`,
+		c.accountID, c.messageID, c.box).Scan(&fromEmail, &subject, &date, &draftOrUnfiled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

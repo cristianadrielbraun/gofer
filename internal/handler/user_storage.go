@@ -365,6 +365,8 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("GET /api/accounts/{id}/edit", routed.handleUserEditAccount)
 		private("GET /api/accounts/{id}/shared-mailboxes", routed.handleSharedMailboxesPanel)
 		private("GET /api/accounts/{id}/shared-mailboxes/manage", routed.handleManageSharedMailboxes)
+		private("POST /api/accounts/{id}/shared-mailboxes/add", routed.handleAddOutlookSharedMailbox)
+		private("POST /api/accounts/{id}/shared-mailboxes/remove", routed.handleRemoveOutlookSharedMailbox)
 		private("POST /api/accounts/{id}/shared-mailboxes/discover", routed.handleDiscoverSharedMailboxes)
 		private("POST /api/accounts/{id}/shared-mailboxes/enabled", routed.handleSetSharedMailboxEnabled)
 		private("POST /api/accounts/{id}/shared-mailboxes/name", routed.handleSetSharedMailboxName)

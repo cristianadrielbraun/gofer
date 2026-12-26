@@ -298,3 +298,18 @@ func TestForUserPrefersTheLastPageThenTheSavedChoice(t *testing.T) {
 		t.Fatalf("last page's language: %q", got)
 	}
 }
+
+func TestOutlookSharedMailUsesFamiliarNames(t *testing.T) {
+	for _, locale := range Locales() {
+		ctx := WithLocale(t.Context(), locale)
+		for _, key := range []string{
+			"settings.add_account.outlook_note", "settings.wizard.outlook_api_description",
+			"settings.shared_mailboxes.outlook", "server.msg.microsoft_graph_auth_is_not_configured",
+			"server.msg.microsoft_graph_mail", "server.msg.microsoft_graph_mail_access_successful",
+		} {
+			if strings.Contains(T(ctx, key), "Graph") {
+				t.Errorf("%s still uses the API name in %s", locale, key)
+			}
+		}
+	}
+}

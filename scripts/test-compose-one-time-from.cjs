@@ -81,6 +81,8 @@ assert.equal(display.textContent, 'Robin <robin+tag@example.org>')
 // A JMAP server takes only its catch-all domains.
 context.setComposeOneTimeRoute(form, 'jmap', '')
 assert.equal(context.composeOneTimeFromError(form), 'This server sends only from addresses at example.net, shop.example.net.')
+// The address itself is fine, so the draft can be saved with it.
+assert.equal(context.composeOneTimeAddressError(form), '')
 parts['[data-compose-one-time-email]'].value = 'Robin@Shop.Example.net'
 assert.equal(context.composeOneTimeFromError(form), '')
 context._renderComposeOneTimeNote(form, true)
@@ -96,13 +98,25 @@ assert.equal(parts['[data-compose-one-time-note]'].textContent, 'Enter a valid a
 assert.ok(parts['[data-compose-one-time-note]'].classList.contains('text-destructive'))
 assert.ok(!parts['[data-compose-one-time-note]'].classList.contains('compose-one-time-warning'))
 assert.equal(parts['[data-compose-one-time-email]'].attributes['aria-invalid'], 'true')
+assert.equal(context.composeOneTimeAddressError(form), 'Enter a valid address to send from.')
+
+// An autosave that waits for the address says so in the same place, until the
+// address is one that can be saved.
+context._renderComposeOneTimeNote(form, true, 'Enter a valid address to save this draft.')
+assert.equal(parts['[data-compose-one-time-note]'].textContent, 'Enter a valid address to save this draft.')
+parts['[data-compose-one-time-email]'].value = 'robin@example.org'
+context._renderComposeOneTimeNote(form, false)
+assert.equal(parts['[data-compose-one-time-note]'].textContent, 'may refuse')
+assert.equal(parts['[data-compose-one-time-email]'].attributes['aria-invalid'], undefined)
 
 assert.equal(context._composeSkipsField(form, {name: 'from_email'}), false)
 
 // Off, nothing stands in the way, and the row's fields, emptied only once
 // it has closed, are left out of what the form sends.
 parts['[data-compose-one-time-active]'].value = ''
+parts['[data-compose-one-time-email]'].value = 'nope'
 assert.equal(context.composeOneTimeFromError(form), '')
+assert.equal(context.composeOneTimeAddressError(form), '')
 for (const name of ['one_time_from', 'from_name', 'from_email', 'send_via']) assert.equal(context._composeSkipsField(form, {name}), true)
 assert.equal(context._composeSkipsField(form, {name: 'to'}), false)
 

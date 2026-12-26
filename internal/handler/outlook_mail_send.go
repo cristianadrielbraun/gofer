@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -31,42 +30,61 @@ func (h *Handler) saveOutlookGraphDraft(ctx context.Context, accountID string, l
 	if h.mailCredentials() == nil {
 		return "", fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
+	box, err := h.db.OutlookSenderMailbox(ctx, accountID, msg.FromEmail)
 	if err != nil {
 		return "", err
 	}
-	if existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID); err == nil && existing != nil {
+	token, err := h.outlookMailboxToken(ctx, accountID, box)
+	if err != nil {
+		return "", err
+	}
+	existing, err := h.db.GetDraftProviderInfoInternal(ctx, accountID, msg.MessageID)
+	if err != nil {
+		return "", err
+	}
+	var previousID string
+	if existing != nil {
+		source, err := h.db.FolderSharedMailbox(ctx, existing.FolderID)
+		if err != nil || source != box || existing.MessageID != localMessageID {
+			return "", fmt.Errorf("Outlook draft mailbox changed")
+		}
 		if providerID := strings.TrimSpace(existing.ProviderMessageID); providerID != "" {
-			if err := h.deleteOutlookGraphMessage(ctx, token, providerID); err != nil && !outlookAPIStatus(err, http.StatusNotFound) {
-				return "", err
+			if previous, _ := providers.GraphObject(providerID); previous != box {
+				return "", fmt.Errorf("Outlook draft identity changed")
 			}
+			previousID = providerID
 		}
 	}
 
-	raw, err := message.BuildMIMEMessageForGraph(msg)
+	createdID, err := h.createOutlookDraft(ctx, token, box, msg)
 	if err != nil {
 		return "", err
 	}
-	var created outlookGraphDraftResponse
-	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+"/me/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
+	if err := h.db.SetMessageProviderMessageID(ctx, localMessageID, createdID); err != nil {
 		return "", err
 	}
-	providerID := strings.TrimSpace(created.ID)
-	if providerID == "" {
-		return "", fmt.Errorf("graph draft response missing id")
+	if previousID != "" && previousID != createdID {
+		h.retireOutlookDraft(ctx, accountID, previousID)
 	}
-	return providerID, h.db.SetMessageProviderMessageID(ctx, localMessageID, providerID)
+	return createdID, nil
 }
 
 func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.AccountConfig, msg *message.OutgoingMessage, draftID string) (bool, string, string) {
 	if cfg == nil || strings.TrimSpace(cfg.Provider) != providers.ProviderOutlook {
 		return false, "", ""
 	}
+	if h.mailCredentials() == nil {
+		return true, "failed", "microsoft oauth not configured"
+	}
 	raw, err := message.BuildMIMEMessageForGraph(msg)
 	if err != nil {
 		return true, "failed", sanitizeOutgoingErrorText(err.Error())
 	}
-	token, err := h.sendOutlookGraphRaw(ctx, cfg, raw)
+	box, err := h.db.OutlookDeliveryMailbox(ctx, cfg.AccountID, msg.FromEmail, raw)
+	if err != nil {
+		return true, "failed", sanitizeOutgoingErrorText(err.Error())
+	}
+	token, err := h.sendOutlookGraphRaw(ctx, cfg, box, raw)
 	if err != nil {
 		return true, "failed", sanitizeOutgoingErrorText(err.Error())
 	}
@@ -79,26 +97,27 @@ func (h *Handler) sendOutlookGraphMessage(ctx context.Context, cfg *models.Accou
 			h.publishMutation(cfg.AccountID, folderID)
 		}
 		if draftProvider != nil {
-			if err := h.deleteOutlookGraphDraft(ctx, cfg.AccountID, draftProvider.ProviderMessageID); err != nil {
-				log.Printf("outlook draft delete after send account=%s draft=%s: %v", cfg.AccountID, draftID, err)
-			}
+			h.retireOutlookDraft(ctx, cfg.AccountID, draftProvider.ProviderMessageID)
 		}
 	}
 	return true, "sent", ""
 }
 
-func (h *Handler) sendOutlookGraphRaw(ctx context.Context, cfg *models.AccountConfig, raw []byte) (string, error) {
+func (h *Handler) sendOutlookGraphRaw(ctx context.Context, cfg *models.AccountConfig, box string, raw []byte) (string, error) {
 	if h.mailCredentials() == nil {
 		return "", fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, cfg.AccountID)
+	token, err := h.outlookMailboxToken(ctx, cfg.AccountID, box)
+	if err == errComposeSharedMailboxOff || err == storage.ErrOutlookConsent {
+		return "", err
+	}
 	if err != nil {
 		if isPermanentOAuthError(err) {
 			return "", markOutgoingSendReconnect(err)
 		}
 		return "", markOutgoingSendRetryable(err)
 	}
-	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+"/me/sendMail", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), nil); err != nil {
+	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+providers.GraphRoot(box)+"/sendMail", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), nil); err != nil {
 		if apiErr, definitive := err.(outlookAPIError); definitive && providerSendStatusRetryable(apiErr.Status) {
 			err = markOutgoingSendRetryable(err)
 		} else if !definitive {
@@ -110,47 +129,22 @@ func (h *Handler) sendOutlookGraphRaw(ctx context.Context, cfg *models.AccountCo
 }
 
 func (h *Handler) cacheOutlookSentMessageID(ctx context.Context, accountID string, msg *message.OutgoingMessage, token string) {
-	localID, err := h.db.GetMessageLocalIDByInternetIDInternal(ctx, accountID, msg.MessageID)
-	if err != nil || localID == 0 {
+	folder, _, err := h.db.SentFolderFor(ctx, accountID, msg.FromEmail)
+	if err != nil || folder == "" {
 		return
 	}
-	info := storageMessageMutationInfo(accountID, msg.MessageID)
-	providerID, err := h.resolveOutlookMessageID(ctx, token, localID, info)
+	localID, err := h.db.SentMessageID(ctx, accountID, msg.MessageID, folder)
 	if err != nil {
+		return
+	}
+	box, err := h.db.FolderSharedMailbox(ctx, folder)
+	if err != nil {
+		return
+	}
+	info := storage.MessageMutationInfo{AccountID: accountID, AccountProvider: providers.ProviderOutlook, InternetMessageID: msg.MessageID, GraphMailbox: box, FolderRole: "sent", FolderID: folder}
+	if _, err := h.resolveOutlookMessageID(ctx, token, localID, info); err != nil {
 		log.Printf("outlook sent reconcile account=%s message=%d: %v", accountID, localID, err)
-		return
 	}
-	if providerID != "" {
-		_ = h.db.SetMessageProviderMessageID(ctx, localID, providerID)
-	}
-}
-
-func storageMessageMutationInfo(accountID, internetMessageID string) storage.MessageMutationInfo {
-	return storage.MessageMutationInfo{
-		AccountID:         accountID,
-		AccountProvider:   providers.ProviderOutlook,
-		InternetMessageID: internetMessageID,
-	}
-}
-
-func (h *Handler) deleteOutlookGraphDraft(ctx context.Context, accountID, providerMessageID string) error {
-	providerMessageID = strings.TrimSpace(providerMessageID)
-	if providerMessageID == "" || h.mailCredentials() == nil {
-		return nil
-	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
-	if err != nil {
-		return err
-	}
-	if err := h.deleteOutlookGraphMessage(ctx, token, providerMessageID); err != nil && !outlookAPIStatus(err, http.StatusNotFound) {
-		return err
-	}
-	return nil
-}
-
-func (h *Handler) deleteOutlookGraphMessage(ctx context.Context, token, providerMessageID string) error {
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(strings.TrimSpace(providerMessageID))
-	return h.doOutlookJSON(ctx, http.MethodDelete, endpoint, token, nil, nil)
 }
 
 func outlookAPIStatus(err error, status int) bool {
@@ -194,4 +188,19 @@ func (h *Handler) doOutlookRaw(ctx context.Context, method, endpoint, accessToke
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+func (h *Handler) createOutlookDraft(ctx context.Context, token, box string, msg *message.OutgoingMessage) (string, error) {
+	raw, err := message.BuildMIMEMessageForGraph(msg)
+	if err != nil {
+		return "", err
+	}
+	var created outlookGraphDraftResponse
+	if err := h.doOutlookRaw(ctx, http.MethodPost, outlookGraphBaseURL+providers.GraphRoot(box)+"/messages", token, "text/plain", []byte(base64.StdEncoding.EncodeToString(raw)), &created); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(created.ID) == "" {
+		return "", fmt.Errorf("graph draft response missing id")
+	}
+	return providers.GraphID(box, strings.TrimSpace(created.ID)), nil
 }

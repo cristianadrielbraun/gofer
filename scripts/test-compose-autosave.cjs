@@ -39,7 +39,7 @@ function compose(format) {
   }
   const pending = new Map()
   const requests = []
-  const counts = { bodyReads: 0, serializations: 0 }
+  const counts = { bodyReads: 0, serializations: 0, closed: 0 }
   const settings = {}
   let timerId = 0
   let inputHandler
@@ -75,7 +75,10 @@ function compose(format) {
     readComposeAttachments: () => [],
     readComposeInlineImages: () => [],
     _composeSkipsField: () => false,
-    composeOneTimeFromError: () => '',
+    composeOneTimeAddressError: () => '',
+    chooseComposeDialogCloseAction: async () => 'keep',
+    resetComposeForm() { counts.closed++ },
+    _updateComposeBtn() {},
     setTimeout(fn, delay) {
       assert.equal(delay, 5000)
       const id = ++timerId
@@ -98,6 +101,7 @@ function compose(format) {
     slice('function composeChanged(', 'function _setComposeEditorValue('),
     slice('function _composeHasDraftContent(', 'function _composeSendButton('),
     slice('function saveComposeDraft(', 'function saveActiveComposeDraft('),
+    slice('function discardComposeDialog(', 'document.addEventListener('),
     slice('function estimateComposeEncodedSize(', 'function validateComposeUploadFile('),
     slice('document.addEventListener("input", function (event) {\n  var form = event.target', 'window.addEventListener("beforeunload"'),
   ].join('\n'), context)
@@ -115,6 +119,7 @@ function compose(format) {
       }
     },
     save: () => context.saveComposeDraft(false, false),
+    keepAndClose: () => context.discardComposeDialog(),
     replaceDraft() {
       context.resetComposeDraftSave(form)
       draft.value = 'draft-2'
@@ -129,7 +134,7 @@ async function main() {
     const c = compose(format)
     for (let i = 1; i <= 35; i++) c.editBody('x'.repeat(i))
     c.editSubject('Hello')
-    assert.deepEqual(c.counts, { bodyReads: 0, serializations: 0 }, format + ' typing defers reading or serializing the body')
+    assert.deepEqual(c.counts, { bodyReads: 0, serializations: 0, closed: 0 }, format + ' typing defers reading or serializing the body')
     assert.equal(c.pending.size, 1)
     assert.equal(c.requests.length, 0)
     c.elapse()
@@ -186,6 +191,17 @@ async function main() {
   again.requests[1].finish()
   assert.equal(await second, true)
   assert.equal(again.form.dataset.composeDirty, 'false')
+
+  for (const typing of [false, true]) {
+    const kept = compose('plain')
+    kept.editBody('first')
+    kept.keepAndClose()
+    await new Promise(setImmediate)
+    if (typing) kept.editBody('first second')
+    kept.requests[0].finish()
+    await new Promise(setImmediate)
+    assert.equal(kept.counts.closed, typing ? 0 : 1, 'keeping the draft closes the window only once all its text is saved')
+  }
 
   const moved = compose('plain')
   moved.editBody('an old draft')

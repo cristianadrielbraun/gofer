@@ -109,6 +109,13 @@ func (f *providerDrafts) serve(t *testing.T, w http.ResponseWriter, r *http.Requ
 		}
 		id := save(raw)
 		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "message": map[string]string{"id": id}})
+	case f.provider == providers.ProviderOutlook && r.Method == http.MethodGet && strings.HasPrefix(path, messages) && r.URL.Query().Get("$select") == "isDraft,changeKey,lastModifiedDateTime":
+		id := strings.TrimPrefix(path, messages)
+		if _, ok := f.copies[id]; !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "isDraft": true, "changeKey": id})
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, messages):
 		delete(f.copies, strings.TrimPrefix(path, messages))
 		w.WriteHeader(http.StatusNoContent)

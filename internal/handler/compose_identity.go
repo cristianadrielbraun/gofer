@@ -11,11 +11,14 @@ import (
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
+
+var errComposeSenderIncomplete = errors.New("incomplete sender choice")
 
 var errComposeIdentityNotFound = errors.New("identity not found")
 
@@ -26,6 +29,8 @@ type composeSender struct {
 	Email      string
 	ReplyTo    []*mail.Address
 	IdentityID string
+	// GraphMailbox is empty for personal senders, including aliases.
+	GraphMailbox string
 	// OwnSMTP is set for an identity that sends through its own server.
 	OwnSMTP bool
 }
@@ -63,15 +68,21 @@ var errComposeSharedMailboxOff = errors.New("That shared mailbox is turned off, 
 
 // composeSenderError is the status and message a compose request refused for
 // err, an error of composeSenderFor, gets.
-func composeSenderError(err error) (int, string) {
+func composeSenderError(ctx context.Context, err error) (int, string) {
 	var invalid composeFromAddressError
 	switch {
+	case errors.Is(err, errComposeSenderIncomplete):
+		return http.StatusBadRequest, i18n.T(ctx, "js.compose.from.need_address")
 	case errors.Is(err, errComposeIdentityNotFound):
-		return http.StatusNotFound, "identity not found"
+		return http.StatusNotFound, i18n.T(ctx, "compose.outlook.identity")
+	case errors.Is(err, storage.ErrOutlookConsent):
+		return 409, i18n.T(ctx, "compose.outlook.consent")
+	case errors.Is(err, storage.ErrOutlookUnavailable):
+		return 409, i18n.T(ctx, "compose.outlook.off")
 	case errors.As(err, &invalid), errors.Is(err, errComposeFromNotAllowed), errors.Is(err, errComposeSendViaUnavailable), errors.Is(err, errComposeSharedMailboxOff):
 		return http.StatusBadRequest, err.Error()
 	}
-	return http.StatusInternalServerError, "failed to load identity"
+	return http.StatusInternalServerError, i18n.T(ctx, "compose.outlook.lookup")
 }
 
 // composeFromAddressError is a one-time From that is not an email address.
@@ -81,6 +92,11 @@ func (e composeFromAddressError) Error() string {
 	return fmt.Sprintf("%q is not an email address.", e.email)
 }
 
+func composeFromChanged(r *http.Request) bool {
+	changed := r.FormValue("from_changed")
+	return changed == "true" || changed == "account"
+}
+
 // composeSenderFor returns who a compose form sends as: a one-time From
 // typed into it (from_name, from_email), the identity named by identity_id,
 // which must be one of the account's, or else the account. Only a message
@@ -88,9 +104,43 @@ func (e composeFromAddressError) Error() string {
 // draft may keep an address that can't be sent yet. Nothing is sent from a
 // shared mailbox that is turned off.
 func (h *Handler) composeSenderFor(ctx context.Context, account *models.Account, r *http.Request, sending bool) (composeSender, error) {
+	// Older editors dropped the empty custom fields on autosave but
+	// still posted from_changed=true. Only an explicit account choice
+	// may switch a shared draft back to its personal sender.
+	changed := r.FormValue("from_changed")
+	custom := strings.TrimSpace(r.FormValue("from_email")) != ""
+	identity := strings.TrimSpace(r.FormValue("identity_id")) != ""
+	if (!custom && (r.FormValue("one_time_from") != "" || r.FormValue("send_via") != "" || r.FormValue("from_name") != "")) ||
+		(changed == "true" && !identity && !custom) ||
+		(changed == "account" && (identity || custom)) ||
+		(changed != "" && r.FormValue("account_id") == "") {
+		return composeSender{}, errComposeSenderIncomplete
+	}
 	sender, err := h.chosenComposeSender(ctx, account, r, sending)
-	if err != nil || !sending {
+	if err != nil {
 		return sender, err
+	}
+	// A reply or reopened draft can outlive the From menu that opened it.
+	// Only an explicit change of sender clears its expected mailbox.
+	expected := strings.TrimSpace(r.FormValue("shared_from"))
+	if expected != "" && (account.Provider != providers.ProviderOutlook || sender.IdentityID == "" || !strings.EqualFold(expected, sender.Email)) {
+		return composeSender{}, errComposeIdentityNotFound
+	}
+	if account.Provider == providers.ProviderOutlook {
+		box, err := h.db.OutlookSenderMailbox(ctx, account.ID, sender.Email)
+		if err != nil {
+			return composeSender{}, err
+		}
+		if expected != "" && !strings.EqualFold(box, expected) {
+			return composeSender{}, errComposeSharedMailboxOff
+		}
+		if box != "" {
+			sender.GraphMailbox = box
+			sender.OwnSMTP = false
+		}
+	}
+	if !sending {
+		return sender, nil
 	}
 	off, err := h.db.SharedMailboxOff(ctx, account.ID, sender.Email)
 	if err != nil {
@@ -116,6 +166,17 @@ func (h *Handler) chosenComposeSender(ctx context.Context, account *models.Accou
 	}
 	if err != nil {
 		return composeSender{}, err
+	}
+	if account.Provider == providers.ProviderOutlook && identity.SharedMailbox != "" {
+		if !strings.EqualFold(identity.SharedMailbox, identity.Email) {
+			return composeSender{}, errComposeIdentityNotFound
+		}
+		if !identity.Usable() {
+			if _, err := h.db.OutlookSenderMailbox(ctx, account.ID, identity.Email); err != nil {
+				return composeSender{}, err
+			}
+			return composeSender{}, errComposeIdentityNotFound
+		}
 	}
 	return identityComposeSender(identity), nil
 }
@@ -276,7 +337,23 @@ func replyFrom(account *models.Account, identities []models.Identity, email *mod
 	}
 	from := replySender{CatchAll: catchAllRecipients(email, catchAllDomains)}
 	identities = slices.DeleteFunc(slices.Clone(identities), func(identity models.Identity) bool { return !identity.Usable() })
-	if folderMailbox = strings.TrimSpace(folderMailbox); folderMailbox != "" {
+	folderMailbox = strings.TrimSpace(folderMailbox)
+	// An Outlook shared folder must never fall back to a recipient's
+	// identity or a catch-all address, even when its sender is unavailable.
+	if account.Provider == providers.ProviderOutlook && folderMailbox != "" {
+		var match models.Identity
+		for _, identity := range identities {
+			if strings.EqualFold(identity.Email, folderMailbox) && (identity.SharedMailbox == "" || strings.EqualFold(identity.SharedMailbox, folderMailbox)) {
+				if match.ID != "" {
+					return from
+				}
+				match = identity
+			}
+		}
+		from.Identity = match
+		return from
+	}
+	if folderMailbox != "" {
 		for _, identity := range identities {
 			if strings.EqualFold(identity.SharedMailbox, folderMailbox) {
 				from.Identity = identity

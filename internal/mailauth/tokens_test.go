@@ -448,3 +448,138 @@ func TestMicrosoftGraphContactsTokenRejectsNonOutlookAccount(t *testing.T) {
 		t.Fatalf("error = %v, want non-Outlook account rejection", err)
 	}
 }
+
+func TestMicrosoftSharedConsentRefreshRefusal(t *testing.T) {
+	ctx := t.Context()
+	ordinary := strings.Join(microsoftGraphMailScopes(), " ")
+	shared := strings.Join(withSharedMailScopes(microsoftGraphMailScopes(), true), " ")
+	if MicrosoftGrantScopes(shared, false) != ordinary {
+		t.Fatal("ordinary sign-in kept a prior shared grant")
+	}
+	for _, managed := range []bool{false, true} {
+		var requests []string
+		endpoint := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope := r.FormValue("scope")
+			requests = append(requests, scope)
+			w.Header().Set("Content-Type", "application/json")
+			if scope == shared {
+				http.Error(w, `{"error":"invalid_scope"}`, 400)
+				return
+			}
+			if scope != ordinary {
+				t.Error("wrong Graph token request")
+			}
+			_, _ = w.Write([]byte(`{"access_token":"personal","expires_in":3600,"scope":"` + ordinary + `"}`))
+		})
+		var grant interface {
+			GetMicrosoftGraphMailTokenForAccount(context.Context, string) (string, error)
+			MicrosoftSharedEnabled(context.Context, string) bool
+		}
+		id := "acc"
+		if managed {
+			f := newUserCredentialFixture(t, endpoint)
+			f.grant(t, "outlook", "old", "refresh", true, MicrosoftGrantScopes(shared, true))
+			id = f.ids["outlook"]
+			grant = f.service.Account("alice", id)
+		} else {
+			db, err := storage.New(filepath.Join(t.TempDir(), "mail.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.Write().Exec(`INSERT OR IGNORE INTO users(id,username,username_normalized) VALUES('default','default','default');
+		INSERT INTO accounts(id,user_id,provider,provider_account_id,email_address) VALUES('acc','default','outlook','subject','alex@example.com')`); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(endpoint)
+			t.Cleanup(server.Close)
+			m := NewManager(&Config{MicrosoftClient: &oauth2.Config{Endpoint: oauth2.Endpoint{TokenURL: server.URL}}}, db, testMailboxCredentialKey)
+			expired := time.Now().Add(-time.Hour)
+			if err := m.UpsertOAuthAccount(ctx, id, providers.OAuthMicrosoft, "subject", "old", "refresh", "Bearer", &expired, MicrosoftGrantScopes(shared, true)); err != nil {
+				t.Fatal(err)
+			}
+			grant = m
+		}
+		if !grant.MicrosoftSharedEnabled(ctx, id) {
+			t.Fatal("missing initial shared consent")
+		}
+		token, err := grant.GetMicrosoftGraphMailTokenForAccount(ctx, id)
+		if err != nil || token != "personal" || len(requests) != 2 || requests[0] != shared || requests[1] != ordinary {
+			t.Fatalf("managed=%v personal refresh failed: %v %v", managed, requests, err)
+		}
+		if grant.MicrosoftSharedEnabled(ctx, id) {
+			t.Errorf("managed=%v retained refused grant", managed)
+		}
+	}
+}
+
+// A tenant can return previously granted permissions on unrelated token
+// refreshes. Neither a service refresh nor a stale account may opt in.
+func TestMicrosoftSharedGrantRequiresAccountOptIn(t *testing.T) {
+	ctx := t.Context()
+	ordinary := strings.Join(microsoftGraphMailScopes(), " ") + " " + microsoftGraphSMTPScope
+	extra := ordinary + " Mail.ReadWrite.Shared Mail.Send.Shared"
+	token := (&oauth2.Token{AccessToken: "refreshed"}).WithExtra(map[string]any{"scope": extra})
+	t.Run("managed service", func(t *testing.T) {
+		f := newUserCredentialFixture(t, http.NotFoundHandler())
+		// Pre-upgrade sign-ins stored the provider response verbatim.
+		f.grant(t, "outlook", "account", "refresh", false, extra)
+		id := f.ids["outlook"]
+		if f.service.MicrosoftSharedEnabled(ctx, "alice", id) {
+			t.Error("legacy grant enabled shared mail")
+		}
+		record, err := f.service.load(ctx, "alice", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.service.publishServiceRefresh(ctx, record, token); err != nil {
+			t.Fatal(err)
+		}
+		if f.service.MicrosoftSharedEnabled(ctx, "alice", id) {
+			t.Fatal("service refresh enabled shared mail")
+		}
+		if needed, err := f.service.MicrosoftNeedsSMTPConsentForUser(ctx, "alice", id); err != nil || needed {
+			t.Fatalf("SMTP grant lost: %v", err)
+		}
+	})
+	t.Run("shared database", func(t *testing.T) {
+		db, err := storage.New(filepath.Join(t.TempDir(), "mail.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close() })
+		if _, err := db.Write().Exec(`INSERT OR IGNORE INTO users(id,username,username_normalized) VALUES('default','default','default');
+          INSERT INTO accounts(id,user_id,provider,provider_account_id,email_address) VALUES('acc','default','outlook','subject','alex@example.com')`); err != nil {
+			t.Fatal(err)
+		}
+		m := NewManager(&Config{}, db, testMailboxCredentialKey)
+		save := func(scopes string) {
+			t.Helper()
+			if err := m.UpsertOAuthAccount(ctx, "acc", providers.OAuthMicrosoft, "subject", "account", "refresh", "Bearer", nil, scopes); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save(extra)
+		if m.MicrosoftSharedEnabled(ctx, "acc") {
+			t.Error("legacy grant enabled shared mail")
+		}
+		save(ordinary)
+		record, err := m.oauthTokenForAccount(ctx, "acc", providers.OAuthMicrosoft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.storeOAuthAccessToken(ctx, record.ID, token); err != nil {
+			t.Fatal(err)
+		}
+		if m.MicrosoftSharedEnabled(ctx, "acc") {
+			t.Error("ordinary refresh enabled shared mail")
+		}
+		save(MicrosoftGrantScopes(extra, true))
+		if _, err := db.Write().Exec(`UPDATE accounts SET provider_account_id='other' WHERE id='acc'`); err != nil {
+			t.Fatal(err)
+		}
+		if m.MicrosoftSharedEnabled(ctx, "acc") {
+			t.Error("access followed another subject")
+		}
+	})
+}

@@ -526,7 +526,8 @@ func TestMailTableAccountDisabledSharedMailbox(t *testing.T) {
 	}{
 		{"/mail/folder/child/items?view=table", false, "en", "Shared mailbox"},
 		{"/mail/folder/child/items?view=table&subject=reply", false, "de", "Freigegebenes Postfach"},
-		{"/mail/folder/starred/items?view=table", false, "en", "Shared mailbox"},
+		// Like the unified Inbox, Starred leaves out a mailbox that is off.
+		{"/mail/folder/starred/items?view=table", false, "en", ""},
 		{"/mail/folder/root/items?view=table", true, "en", "Multiple mailboxes"},
 		{"/mail/thread/conversation/subitems?folder=root", true, "en", "Shared mailbox"},
 		{"/mail/search/items?view=table", true, "en", "Owner"},
@@ -546,6 +547,12 @@ func TestMailTableAccountDisabledSharedMailbox(t *testing.T) {
 			if strings.Contains(body, hidden) {
 				t.Errorf("%s: exposed disabled mailbox %q", tt.path, hidden)
 			}
+		}
+		if tt.want == "" {
+			if strings.Contains(body, `data-email-id="2"`) {
+				t.Errorf("%s: lists mail of a disabled mailbox", tt.path)
+			}
+			continue
 		}
 		if strings.Contains(tt.path, "/subitems") {
 			_, row, found := strings.Cut(body, `data-sub-email-id="2"`)

@@ -11,8 +11,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 )
 
-func TestMigrateV171ToV172RecordsDailyChecks(t *testing.T) {
-	db := sharedMigrationFixture(t)
+func useSchemaBeforeMailRuleAges(t *testing.T, db *DB) {
+	t.Helper()
 	migrationFixtureSQL(t, db, `DROP TABLE mail_rule_age_checks`)
 	migrationFixtureSQL(t, db, `DROP TABLE mail_rule_runs`)
 	migrationFixtureSQL(t, db, `CREATE TABLE mail_rule_runs (
@@ -30,6 +30,11 @@ func TestMigrateV171ToV172RecordsDailyChecks(t *testing.T) {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`)
 	migrationFixtureSQL(t, db, `CREATE INDEX idx_mail_rule_runs_user ON mail_rule_runs(user_id, id)`)
+}
+
+func TestMigrateV171ToV172RecordsDailyChecks(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	useSchemaBeforeMailRuleAges(t, db)
 	migrationFixtureSQL(t, db, `INSERT INTO mail_rule_runs (id, user_id, rule_id, rule_name, account_id, message_id, subject, from_email, source, status, detail, created_at)
 		VALUES (7, 'alice', 'rul_1', 'Bakery', 'alice-mail', 101, 'Rye is back', 'news@harbor-bakery.example', 'arrival', 'applied', 'archived', '2026-11-02 08:00:00'),
 			(9, 'bob', 'rul_2', 'Clinic', 'bob-mail', 0, '', '', 'manual', 'skipped', 'nothing', '2026-11-03 08:00:00')`)

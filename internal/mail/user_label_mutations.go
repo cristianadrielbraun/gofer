@@ -180,7 +180,7 @@ func (s *UserIMAP) applyUserLabelMutation(ctx context.Context, scope *userIMAPSc
 			return err
 		}
 	} else {
-		request, err := userProviderMutationRequest(ctx, scope)
+		request, err := userProviderMutationRequest(ctx, scope, info.GraphMailbox)
 		if err != nil {
 			return err
 		}
@@ -209,7 +209,7 @@ func (s *UserIMAP) applyUserLabelMutation(ctx context.Context, scope *userIMAPSc
 				}
 			}
 		} else {
-			if entry.Operation == storage.LabelMutationAdd {
+			if entry.Operation == storage.LabelMutationAdd && info.GraphMailbox == "" {
 				if err := userOutlookCategory(entry.LabelName, request); err != nil {
 					return err
 				}
@@ -268,10 +268,11 @@ func userOutlookCategory(name string, request userMutationRequest) error {
 // userOutlookMessageCategory adds a category to a message, or removes it.
 func userOutlookMessageCategory(id, name string, add bool, request userMutationRequest) error {
 	var state outlookMessageState
-	if err := request(http.MethodGet, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id)+"?$select=id,categories", nil, &state); err != nil {
+	if err := request(http.MethodGet, outlookGraphBaseURL+providers.GraphMessagePath(id)+"?$select=id,categories", nil, &state); err != nil {
 		return err
 	}
-	if state.ID == "" || state.ID != id {
+	_, rawID := providers.GraphObject(id)
+	if state.ID == "" || state.ID != rawID {
 		return errors.New("Graph returned a different label message")
 	}
 	categories := append([]string(nil), state.Categories...)
@@ -281,7 +282,7 @@ func userOutlookMessageCategory(id, name string, add bool, request userMutationR
 	} else {
 		categories, _ = removeFold(categories, name)
 	}
-	return request(http.MethodPatch, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id), map[string][]string{"categories": categories}, nil)
+	return request(http.MethodPatch, outlookGraphBaseURL+providers.GraphMessagePath(id), map[string][]string{"categories": categories}, nil)
 }
 
 // otherCopyGone lets a label change skip a further copy of the message, the

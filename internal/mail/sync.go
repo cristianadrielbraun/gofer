@@ -145,6 +145,7 @@ type SyncOrchestrator struct {
 	imapScope           *userIMAPScope
 	userGraphToken      string
 	userGraphRetryErr   error
+	outlookSharedRuns   sync.Map // account ID -> completion of the current delegated read
 	outlookRetryUntil   sync.Map // shared mode: account ID -> time.Time
 	db                  *storage.DB
 	accountStore        *config.AccountStore
