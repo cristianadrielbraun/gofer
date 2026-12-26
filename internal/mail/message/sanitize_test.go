@@ -57,6 +57,24 @@ var sanitizerRemoteLoads = map[string]string{
 	"font face":       `<style>@font-face{font-family:x;src:url(https://track.example/f.woff)}</style>`,
 	"uppercase http":  `<img src="HTTPS://track.example/p.gif">`,
 	"whitespace host": "<img src=\" \thttps://track.example/p.gif\">",
+
+	"escaped url":           `<div style="background:u\72l(https://track.example/p.gif)">x</div>`,
+	"escaped address":       `<div style="background:\75 \52 \6c('\68 ttps\3a//track.example/p.gif')">x</div>`,
+	"image-set":             `<div style="background:image-set('https://track.example/p.gif' 1x)">x</div>`,
+	"prefixed image-set":    `<div style="background:-webkit-image-set(&quot;https://track.example/p.gif&quot; 1x)">x</div>`,
+	"escaped image-set":     `<style>p{background:image\2dset("https://track.example/p.gif" type("image/png") 1x)}</style>`,
+	"src function":          `<style>p{background:src("https://track.example/p.gif")}</style>`,
+	"url with options":      `<style>p{background:url("https://track.example/p.gif" crossorigin(anonymous))}</style>`,
+	"unclosed url":          `<style>p{background:url(https://track.example/p.gif</style>`,
+	"unclosed quoted url":   `<style>p{background:url("https://track.example/p.gif</style>`,
+	"import without space":  `<style>@import"https://track.example/a.css";</style>`,
+	"import after comment":  `<style>@import/* a */"https://track.example/a.css";</style>`,
+	"escaped import":        `<style>@\69mport 'https://track.example/a.css';</style>`,
+	"url after quoted text": `<style>p::after{content:"a) url(b";background:url(https://track.example/p.gif)}</style>`,
+	"url after comment":     `<style>p{/* url( " */background:url(https://track.example/p.gif)}</style>`,
+	"comment in svg style":  `<svg><style>p{background:u<!-- a -->rl(https://track.example/p.gif)}</style></svg>`,
+	"element in svg style":  `<svg><style>p{background:u<g></g>rl(https://track.example/p.gif)}</style></svg>`,
+	"mark in the message":   `<div style="background:url(gofer-remote:https://track.example/p.gif)">x</div>`,
 }
 
 // assertInert parses the output the way a browser would and fails on anything
@@ -177,6 +195,76 @@ func TestSanitizeHTMLKeepsOrdinaryMail(t *testing.T) {
 	}
 }
 
+// CSS that can't be marked as remote content is dropped, and allowing remote
+// content doesn't bring it back.
+func TestSanitizeHTMLDropsCSSItCannotMark(t *testing.T) {
+	relay := func(remoteURL string) string { return "/relay" }
+	for _, tc := range []struct{ name, input, want, allowed string }{
+		{"mark on another address", `<p style="background:url(gofer-remote:javascript:x)">x</p>`,
+			`<p style="background:url(&#34;&#34;)">x</p>`, `<p style="background: ">x</p>`},
+		{"mark on an inline part", `<p style="background:url('gofer-remote:cid:a')">x</p>`,
+			`<p style="background:url(&#34;&#34;)">x</p>`, `<p style="background: ">x</p>`},
+		{"mark in text", `<style>p{content:"gofer-remote:https://track.example/"}</style>`,
+			`<style>p{content:""}</style>`, `<style>p{content:""}</style>`},
+		{"image-set with a variable", `<p style="--a:'https://track.example/p.gif';background:image-set(var(--a) 1x)">x</p>`,
+			`<p style="--a:&#39;https://track.example/p.gif&#39;;background:url(&#34;&#34;)">x</p>`, `<p style="--a:&#39;https://track.example/p.gif&#39;;background: ">x</p>`},
+		{"address with a quote", `<style>p{background:url(https://track.example/\22)}</style>`,
+			`<style>p{background:url("")}</style>`, `<style>p{background: }</style>`},
+		{"address with a line break", `<style>p{background:url("https://track.example/\c url(https://track.example/p.gif)")}</style>`,
+			`<style>p{background:url("")}</style>`, `<style>p{background: }</style>`},
+		{"address that ends the style", `<style>p{background:url("https://track.example/\3c/style>")}</style>`,
+			`<style data-gofer-remote="">p{background:url("gofer-remote:https://track.example/%3C/style>")}</style>`, `<style>p{background:url("/relay")}</style>`},
+		{"svg attribute", `<svg><rect mask="url(https://track.example/p.svg#a)" fill="u\72l(https://track.example/p.svg#b)" stroke="url(#c)"></rect></svg>`,
+			`<svg><rect stroke="url(&#34;#c&#34;)"></rect></svg>`, `<svg><rect stroke="url(&#34;#c&#34;)"></rect></svg>`},
+		{"address joined by a dropped one", `<p style="background:uurl('')rl(https://track.example/p.gif)">x</p><p style="background:uurl(&quot;&quot;)rl(https://track.example/p.gif)">x</p>`,
+			`<p style="background:uurl(&#39;&#39;)rl(https://track.example/p.gif)">x</p><p style="background:uurl(&#34;&#34;)rl(https://track.example/p.gif)">x</p>`,
+			`<p style="background:uurl(&#39;&#39;)rl(https://track.example/p.gif)">x</p><p style="background:u rl(https://track.example/p.gif)">x</p>`},
+	} {
+		out := SanitizeHTML([]byte(tc.input))
+		if string(out) != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, out, tc.want)
+		}
+		if again := SanitizeHTML(out); !bytes.Equal(again, out) {
+			t.Errorf("%s: second pass changed %q to %q", tc.name, out, again)
+		}
+		allowed := strings.ReplaceAll(string(RestoreRemoteContent(out, relay)), ` data-gofer-remote=""`, "")
+		if allowed != tc.allowed {
+			t.Errorf("%s, with remote content:\n got %q\nwant %q", tc.name, allowed, tc.allowed)
+		}
+	}
+}
+
+func TestSanitizeHTMLKeepsOrdinaryCSS(t *testing.T) {
+	for _, css := range []string{
+		`p{font-family:'Segoe UI',"Helvetica Neue",sans-serif;width:calc(100% - (2 * 10px))}`,
+		`.md\:w-1\/2{width:50%}.\31 0{color:#fff}`,
+		`li::before{content:"\201C \"a\" \\"}q{quotes:'\'' "'"}`,
+		`@media only screen and (max-width:600px){.col{width:100%!important}}`,
+		`u + .body a[href^="tel:"],a:not([class*='btn']){color:inherit}`,
+		`@font-face{font-family:x;src:local("x"),url("cid:font@example") format("woff");unicode-range:U+0000-00FF,U+26}`,
+		`p{background:url("data:image/png;base64,iVBORw0KGgo=") no-repeat,linear-gradient(red,blue)}`,
+		`p{background:image-set(url("cid:a@example") 1x,url("cid:b@example") 2x)}`,
+		`@namespace "http://www.w3.org/1999/xhtml";p{color:red}`,
+	} {
+		want := `<style>` + css + `</style>`
+		if got := string(SanitizeHTML([]byte(want))); got != want {
+			t.Errorf("changed ordinary CSS:\n got %s\nwant %s", got, want)
+		}
+	}
+	// Text that reads like a function stays the same text, written as escapes.
+	got := string(SanitizeHTML([]byte(`<style>/* a */a::after{content:"(\(@" attr(href) ")"}</style>`)))
+	if want := `<style>/**/a::after{content:"\28 \28 \40 " attr(href) ")"}</style>`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestSanitizeHTMLCutsEndlessCSSNesting(t *testing.T) {
+	out := SanitizeHTML([]byte(`<style>p{color:red}` + strings.Repeat("(", 1<<20) + `</style><p>x</p>`))
+	if len(out) > 1000 || !bytes.Contains(out, []byte(`p{color:red}`)) || !bytes.HasSuffix(out, []byte(`<p>x</p>`)) {
+		t.Fatalf("got %d bytes: %.200q", len(out), out)
+	}
+}
+
 func TestSanitizeHTMLKeepsDocumentShape(t *testing.T) {
 	fragment := string(SanitizeHTML([]byte(`<p>Hi</p>`)))
 	if strings.Contains(fragment, "<html") || strings.Contains(fragment, "<body") {
@@ -240,6 +328,9 @@ func TestSanitizeOutgoingHTMLKeepsRemoteImages(t *testing.T) {
 	}
 	if !strings.Contains(got, `src="cid:part1@example.com"`) {
 		t.Fatalf("inline part reference not kept: %s", got)
+	}
+	if css := string(SanitizeOutgoingHTML([]byte(`<style>p{background:url(https://example.com/a.png)}b{background:image-set("https://example.com/b.png" 2x)}</style>`))); !strings.Contains(css, `url("https://example.com/a.png")`) || !strings.Contains(css, `image-set(url("https://example.com/b.png") 2x)`) {
+		t.Fatalf("remote images in CSS not kept: %s", css)
 	}
 	if strings.Contains(got, "onerror") || strings.Contains(got, "<script") {
 		t.Fatalf("unsafe markup kept: %s", got)
