@@ -7525,10 +7525,9 @@ func (h *Handler) resolveOwnedMessageTargets(ctx context.Context, targets []mess
 			IsRead:              info.IsRead,
 			IsStarred:           info.IsStarred,
 		}}
-		if target.Thread {
-			if strings.TrimSpace(info.ThreadID) == "" {
-				return nil, errMessageTargetNotFound
-			}
+		// A new draft belongs to no conversation until its account has synced
+		// it, so until then the draft alone is the conversation.
+		if target.Thread && strings.TrimSpace(info.ThreadID) != "" {
 			if wholeThread {
 				infos, err = h.db.GetThreadMutationInfosForUser(ctx, info.AccountID, info.ThreadID, userID)
 			} else {
