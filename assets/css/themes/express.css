@@ -688,14 +688,23 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
   background: var(--xp-title) top / 100% var(--xp-caption-strip) no-repeat local, var(--background);
 }
 
-/* A calendar dialog, a data dialog, the theme builder and the rule dialog cap
-   their panel at the screen's height; the strip above it takes part of that,
-   or the footer would end below the screen. */
+/* A calendar dialog, a data dialog, the theme builder, the rule dialog, the
+   rules' activity and the contact sync setup cap their panel at the screen's
+   height; the strip above it takes part of that, or the footer would end below
+   the screen. */
 [data-theme="express"] [data-slot="dialog-content"].calendar-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].custom-theme-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] #mail-rule-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] #mail-rule-activity-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] #contact-sync-setup-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem - var(--xp-caption-strip));
+}
+
+/* The dialogs that choose folders, such as Move, stop at 80% of the screen's
+   height, so the strip comes off that. */
+[data-theme="express"] [data-slot="dialog-content"].folder-picker-dialog > [data-slot="dialog-panel"] {
+  max-height: calc(80dvh - var(--xp-caption-strip));
 }
 
 /* The title of a dialog with a scrolling part sits in the strip, so that part
