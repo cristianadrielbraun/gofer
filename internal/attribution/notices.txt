@@ -1675,7 +1675,7 @@ SOFTWARE.
 
 
 ================================================================================
-github.com/emersion/go-smtp v0.25.0
+github.com/emersion/go-smtp v0.25.1
 License: MIT
 https://pkg.go.dev/github.com/emersion/go-smtp
 
