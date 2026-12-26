@@ -28,7 +28,7 @@ Gofer is pre-1.0. Security fixes go into the latest release only, so please upgr
 
 ## what Gofer doesn't protect against
 
-- **Open mode has no login.** The default `GOFER_AUTH_MODE=open` is meant for local use only. Anyone who can reach the port can read your mail. Use `personal` or `managed` mode for anything reachable from another machine.
+- **Open mode has no login.** Gofer runs in `personal` mode by default, which asks you to sign in. Open mode only applies if you set `GOFER_AUTH_MODE=open`, or the older `GOFER_AUTH_ENABLED=false` without a `GOFER_AUTH_MODE`. It's meant for local use only: anyone who can reach the port can read your mail. Use `personal` or `managed` mode for anything reachable from another machine.
 - **Access to the data directory.** By default, `secret.key` sits next to the databases. Anyone who can read `data/` can decrypt your stored credentials. Set `GOFER_SECRET_KEY` to keep the key out of that directory, and protect your backups as carefully as the server.
 - **A compromised server.** Gofer needs to decrypt your credentials to sync mail, so someone with control of the running process or host can get them too.
 - **Plain HTTP.** Serve Gofer over HTTPS through a reverse proxy. `GOFER_ALLOW_INSECURE_LAN=true` sends session cookies unencrypted on your local network. Only use it if you trust that network.
