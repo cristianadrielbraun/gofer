@@ -2261,6 +2261,7 @@ templ ContactsContextMenu(trash bool) {
 					@contactsContextItem("delete-forever", i18n.T(ctx, "contacts.action.delete_forever_menu"), "text-destructive "+menuDestructiveClass) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
+					@contactsContextSelectItems()
 				} else {
 				<div data-contacts-context-group="email">
 					@contactsContextItem("compose", i18n.T(ctx, "compose.new_message"), "") {
@@ -2286,10 +2287,22 @@ templ ContactsContextMenu(trash bool) {
 						@icon.Trash2(icon.Props{Class: "size-4"})
 					}
 				</div>
+				@contactsContextSelectItems()
 				}
 			}
 		}
 	</div>
+}
+
+// app.js shows one of the two.
+templ contactsContextSelectItems() {
+	@dropdownmenu.Separator()
+	@contactsContextItem("select", i18n.T(ctx, "common.select"), "") {
+		@icon.Check(icon.Props{Class: "size-4"})
+	}
+	@contactsContextItem("deselect", i18n.T(ctx, "common.deselect"), "") {
+		@icon.Minus(icon.Props{Class: "size-4"})
+	}
 }
 
 templ contactsContextItem(action string, label string, class string) {

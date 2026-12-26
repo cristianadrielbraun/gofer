@@ -3156,7 +3156,13 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         e.preventDefault()
         var id = row.dataset.emailId
+        // Read before the right-click changes the selection: Deselect is only
+        // for a message the user ticked, and Select adds to the ticked ones.
+        var picking = mailSelectionModeActive()
+        var ticked = picking && mailThreadSelectionState(id) === "all"
+        var dropped = null
         if (!selectedMailIds.has(id)) {
+          if (picking) dropped = { ids: Array.from(selectedMailIds), threads: Array.from(selectedMailThreads) }
           selectedMailIds.clear()
           selectedMailThreads.clear()
           setMailSelected(id, true)
@@ -3164,6 +3170,9 @@ document.addEventListener("DOMContentLoaded", function () {
           syncMailSelectionControls()
         }
         fillMailContextMenu(root, row)
+        root._mailContextTarget.dropped = dropped
+        showMailContextItem(root, "select", !ticked)
+        showMailContextItem(root, "deselect", ticked)
         closeMailContextMenu()
         placePointPopover(root, e.clientX, e.clientY)
         window.templ.popover.open("mail-context-menu")
@@ -3269,6 +3278,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function runMailContextAction(action, target) {
+      if (action === "select" || action === "deselect") {
+        if (target) pickListMessage(target, action === "select")
+        return
+      }
       if (action === "reply" || action === "reply-all" || action === "forward") {
         if (!target || typeof handleReply !== "function") return
         // handleReply reads the message from a reply bar's data; the server
@@ -3309,6 +3322,20 @@ document.addEventListener("DOMContentLoaded", function () {
       // The rest are the toolbar's actions, which follow its read and star state.
       var button = document.querySelector('.mail-list-toolbar button[data-mail-selection-action="' + action + '"]')
       performMailSelectionAction(button ? mailSelectionActionName(button) : action, target ? mailRowById(target.id) : null)
+    }
+
+    // Ticks or unticks a message from its context menu and keeps the rest of
+    // the ticked ones, those the right-click dropped included.
+    function pickListMessage(target, picked) {
+      if (target.dropped) {
+        target.dropped.ids.forEach(function (id) { selectedMailIds.add(id) })
+        target.dropped.threads.forEach(function (entry) { selectedMailThreads.set(entry[0], entry[1]) })
+      }
+      dropMailThreadSubs(target.id)
+      setMailSelected(target.id, picked)
+      lastSelectedMailId = target.id
+      if (selectedMailIds.size > 0) setMailSelectionMode(true)
+      syncMailSelectionControls()
     }
 
     // A card's action buttons (mailCardActionButtons) act on the selection
@@ -4255,6 +4282,11 @@ document.addEventListener("DOMContentLoaded", function () {
         // On a selected contact of several, the menu acts on all of them; any
         // other contact becomes the selection first, as in the mail list.
         target.multiple = selectedContactIds.has(target.id) && selectedContactIds.size > 1
+        // As in the mail list: Deselect is only for a ticked contact, and
+        // Select adds to the ticked ones the right-click drops.
+        var picking = mailSelectionModeActive()
+        var ticked = picking && selectedContactIds.has(target.id)
+        if (picking && !ticked) target.dropped = Array.from(selectedContactInfo.values())
         if (!target.multiple) {
           selectedContactIds.clear()
           selectedContactInfo.clear()
@@ -4271,6 +4303,8 @@ document.addEventListener("DOMContentLoaded", function () {
         root.querySelectorAll("[data-contacts-context-action]").forEach(function (item) {
           item.hidden = target.multiple && !!single[item.getAttribute("data-contacts-context-action")]
         })
+        root.querySelector('[data-contacts-context-action="select"]').hidden = ticked
+        root.querySelector('[data-contacts-context-action="deselect"]').hidden = !ticked
 
         close()
         placePointPopover(root, e.clientX, e.clientY)
@@ -4461,7 +4495,13 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function runContactsContextAction(action, target) {
-      if (target.multiple && action === "compose") {
+      if (action === "select" || action === "deselect") {
+        if (target.dropped) target.dropped.forEach(function (info) { setContactSelected(info, true) })
+        setContactSelected(target, action === "select")
+        lastSelectedContactId = target.id
+        if (selectedContactIds.size > 0) setMailSelectionMode(true)
+        syncContactSelection()
+      } else if (target.multiple && action === "compose") {
         composeToSelectedContacts()
       } else if (target.multiple && action === "export") {
         exportSelectedContacts(Array.from(selectedContactIds))

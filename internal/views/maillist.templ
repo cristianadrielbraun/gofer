@@ -119,6 +119,14 @@ templ MailListContextMenu() {
 				@mailContextItem("delete", i18n.T(ctx, "shortcuts.delete")) {
 					@icon.Trash2(icon.Props{Class: "size-4"})
 				}
+				@dropdownmenu.Separator()
+				// app.js shows one of the two.
+				@mailContextItem("select", i18n.T(ctx, "common.select")) {
+					@icon.Check(icon.Props{Class: "size-4"})
+				}
+				@mailContextItem("deselect", i18n.T(ctx, "common.deselect")) {
+					@icon.Minus(icon.Props{Class: "size-4"})
+				}
 				<div data-mail-context-group="more">
 					@dropdownmenu.Separator()
 					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "mail-context-more"}) {
