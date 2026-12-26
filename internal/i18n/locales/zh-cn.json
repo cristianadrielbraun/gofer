@@ -2816,7 +2816,6 @@
   "contacts.avatar.contact_alt": "联系人头像",
   "contacts.avatar.ready": "新头像已就绪",
   "contacts.avatar.remove": "移除头像",
-  "contacts.avatar.title": "头像",
   "contacts.avatar.view": "查看头像",
   "contacts.card.created_on": "创建于 {date}",
   "contacts.card.edited_on": "编辑于 {date}",

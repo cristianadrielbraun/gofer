@@ -1,7 +1,9 @@
 package i18n
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -151,6 +153,36 @@ func TestCatalogsMatchEnglish(t *testing.T) {
 			if _, ok := messages[key]; !ok {
 				t.Errorf("%s: %s is missing", locale, key)
 			}
+		}
+	}
+}
+
+// Of two messages with the same key, reading the catalog keeps the last one
+// and says nothing about the other, even when they differ.
+func TestCatalogsHaveEachMessageOnce(t *testing.T) {
+	for _, locale := range Locales() {
+		data, err := localeFiles.ReadFile("locales/" + string(locale) + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		if _, err := decoder.Token(); err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		seen := map[string]bool{}
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				t.Fatalf("%s: %v", locale, err)
+			}
+			var message string
+			if err := decoder.Decode(&message); err != nil {
+				t.Fatalf("%s: %v: %v", locale, key, err)
+			}
+			if seen[key.(string)] {
+				t.Errorf("%s: %s is there more than once", locale, key)
+			}
+			seen[key.(string)] = true
 		}
 	}
 }
