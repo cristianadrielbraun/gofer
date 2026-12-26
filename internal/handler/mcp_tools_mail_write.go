@@ -503,8 +503,8 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if err != nil {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
-				if err := mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom); err != nil {
-					return nil, mcpChangeOut{}, err
+				if mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom) != nil {
+					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
 			}
 			if in.Cancel {

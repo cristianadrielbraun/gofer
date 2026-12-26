@@ -17,7 +17,8 @@ import (
 // An MCP token can be limited to some of the user's mailboxes: an account's
 // own mail, and each shared mailbox it opens. A mailbox not allowed does not
 // exist for the token: its folders, messages, unread mail and From addresses
-// are left out everywhere, and nothing in it can be changed or sent from it.
+// are left out everywhere, nothing in it can be changed or sent from it, and
+// an ID of something in it is answered like an ID of nothing.
 //
 // A token for every mailbox, the default, also reaches the ones added later;
 // a limited one only those chosen. A limited token cannot manage accounts or
@@ -73,19 +74,36 @@ func (p mcpMailboxPolicy) AllowsFolder(accountID, sharedMailbox string) bool {
 
 // AllowsAccount reports whether any mailbox of the account is allowed.
 func (p mcpMailboxPolicy) AllowsAccount(accountID string) bool {
-	if p.allowed == nil {
-		return true
+	return p.allowed == nil || len(p.mailboxesOf(accountID)) > 0
+}
+
+// AllowsWholeAccount reports whether every mailbox of the account is allowed.
+func (p mcpMailboxPolicy) AllowsWholeAccount(account models.Account) bool {
+	if !p.Allows(mcpOwnMailboxKey(account.ID)) {
+		return false
 	}
-	if p.allowed[mcpOwnMailboxKey(accountID)] {
-		return true
-	}
-	prefix := "shared:" + accountID + ":"
-	for key := range p.allowed {
-		if strings.HasPrefix(key, prefix) {
-			return true
+	for _, folder := range account.Folders {
+		if !p.AllowsFolder(account.ID, folder.SharedMailbox) {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// mailboxesOf are the account's mailboxes a limited token may reach, as
+// folders name them: "" for the account's own, else the shared mailbox's
+// address.
+func (p mcpMailboxPolicy) mailboxesOf(accountID string) []string {
+	var mailboxes []string
+	if p.allowed[mcpOwnMailboxKey(accountID)] {
+		mailboxes = append(mailboxes, "")
+	}
+	for key := range p.allowed {
+		if mailbox, ok := strings.CutPrefix(key, "shared:"+accountID+":"); ok {
+			mailboxes = append(mailboxes, mailbox)
+		}
+	}
+	return mailboxes
 }
 
 type mcpPolicyKey struct{}
@@ -99,7 +117,12 @@ func mcpPolicy(ctx context.Context) mcpMailboxPolicy {
 	return p
 }
 
-var errMCPMailboxNotAllowed = errors.New("this token is not allowed to reach that mailbox (Settings > Advanced > AI access)")
+// errMCPNotInMailboxes is a limited token's answer to an ID it can't use. It
+// is the same for something in another mailbox and for nothing at all, so the
+// token can't find out what the other mailboxes hold by trying IDs.
+func errMCPNotInMailboxes(what string) error {
+	return fmt.Errorf("no %s with that ID in the mailboxes this token may reach (Settings > Advanced > AI access)", what)
+}
 
 // errMCPLimitedToken is a tool that reaches every mailbox, refused to a token
 // limited to some.
@@ -129,11 +152,8 @@ func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) e
 	if err != nil {
 		return err
 	}
-	if folderAccount == "" {
-		return errors.New("no folder with that ID (see list_folders)")
-	}
-	if !p.AllowsFolder(folderAccount, mailbox) {
-		return errMCPMailboxNotAllowed
+	if folderAccount == "" || !p.AllowsFolder(folderAccount, mailbox) {
+		return errMCPNotInMailboxes("folder")
 	}
 	return nil
 }
@@ -188,13 +208,18 @@ func (h *Handler) mcpCheckMessage(ctx context.Context, userID string, id int64) 
 	if err != nil {
 		return err
 	}
-	if info == nil {
-		return errors.New("no message with that ID")
-	}
-	if !p.AllowsFolder(info.AccountID, mailbox) {
-		return errMCPMailboxNotAllowed
+	if info == nil || !p.AllowsFolder(info.AccountID, mailbox) {
+		return errMCPNotInMailboxes("message")
 	}
 	return nil
+}
+
+// mcpLimitedConversation counts, for a limited token, the messages of an
+// email's conversation in the mailboxes the token may reach, and says whether
+// all of those are read. Storage counts the account's whole conversation,
+// which can reach into other mailboxes.
+func mcpLimitedConversation(ctx context.Context, db *storage.DB, email models.Email) (count int, read bool, err error) {
+	return db.ConversationInMailboxes(ctx, email.AccountID, email.ThreadID, mcpPolicy(ctx).mailboxesOf(email.AccountID))
 }
 
 // mcpCheckSender refuses sending as an address of a mailbox the token may
@@ -224,14 +249,12 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 	if !mcpPolicy(ctx).Limited() {
 		return nil
 	}
+	var info *storage.DraftProviderInfo
 	var mailbox string
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
-		info, err := db.GetDraftProviderInfoInternal(ctx, accountID, draftID)
-		if err != nil {
+		var err error
+		if info, err = db.GetDraftProviderInfoInternal(ctx, accountID, draftID); err != nil || info == nil {
 			return err
-		}
-		if info == nil {
-			return errors.New("no draft with that ID in the account (save_draft gives a draft's ID)")
 		}
 		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
 		return err
@@ -239,8 +262,8 @@ func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) 
 	if err != nil {
 		return err
 	}
-	if !mcpPolicy(ctx).AllowsFolder(accountID, mailbox) {
-		return errMCPMailboxNotAllowed
+	if info == nil || !mcpPolicy(ctx).AllowsFolder(accountID, mailbox) {
+		return errMCPNotInMailboxes("draft")
 	}
 	return nil
 }

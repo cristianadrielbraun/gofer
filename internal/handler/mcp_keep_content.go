@@ -165,6 +165,10 @@ func (h *Handler) addMCPKeepMailTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}
+			// The numbers are the whole account's.
+			if !mcpPolicy(ctx).AllowsWholeAccount(account) {
+				return nil, mcpKeepMailOut{}, errors.New("this token is limited to some of the account's mailboxes, and how much mail is kept is counted for all of them: list_folders shows it for each folder the token may reach")
+			}
 			if err := mcpKeepsMail(account); err != nil {
 				return nil, mcpKeepMailOut{}, err
 			}

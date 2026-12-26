@@ -153,8 +153,8 @@ func mcpFlattenFolders(accountID string, folders []models.Folder, parentID, pare
 	}
 }
 
-// mcpAccounts returns the user's accounts, or one of them when accountID is
-// set (an unknown one is an error).
+// mcpAccounts returns the user's accounts the token may reach any mailbox of,
+// or one of them when accountID is set (an unknown one is an error).
 func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]models.Account, error) {
 	var accounts []models.Account
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
@@ -165,6 +165,8 @@ func (h *Handler) mcpAccounts(ctx context.Context, userID, accountID string) ([]
 	if err != nil {
 		return nil, err
 	}
+	policy := mcpPolicy(ctx)
+	accounts = slices.DeleteFunc(accounts, func(a models.Account) bool { return !policy.AllowsAccount(a.ID) })
 	if accountID = strings.TrimSpace(accountID); accountID == "" {
 		return accounts, nil
 	}
@@ -297,11 +299,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				return nil, mcpListAccountsOut{}, err
 			}
 			out := mcpListAccountsOut{Accounts: []mcpAccount{}}
-			policy := mcpPolicy(ctx)
 			for _, a := range accounts {
-				if !policy.AllowsAccount(a.ID) {
-					continue
-				}
 				out.Accounts = append(out.Accounts, h.mcpAccountDetails(ctx, userID, a))
 			}
 			return nil, out, nil
@@ -343,9 +341,6 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			out := mcpUnreadOut{Accounts: []mcpUnreadAccount{}}
 			for _, a := range accounts {
-				if !mcpPolicy(ctx).AllowsAccount(a.ID) {
-					continue
-				}
 				var folders []mcpFolder
 				mcpFlattenFolders(a.ID, a.Folders, "", "", &folders)
 				folders = mcpAllowedFolders(ctx, folders)
@@ -386,6 +381,9 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				return err
 			})
 			if errors.Is(err, sql.ErrNoRows) {
+				if mcpPolicy(ctx).Limited() {
+					return nil, mcpMessagePage{}, errMCPNotInMailboxes("folder")
+				}
 				return nil, mcpMessagePage{}, errors.New("no folder with that ID (see list_folders)")
 			}
 			if err != nil {
@@ -406,7 +404,18 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
 				var err error
 				page, err = db.GetEmailsRangeFilteredForUser(ctx, userID, folderID, offset, mcpLimit(in.Limit, 25, 100), filters)
-				return err
+				if err != nil || page == nil || !mcpPolicy(ctx).Limited() {
+					return err
+				}
+				for i := range page.Emails {
+					if page.Emails[i].ThreadCount <= 1 {
+						continue
+					}
+					if page.Emails[i].ThreadCount, _, err = mcpLimitedConversation(ctx, db, page.Emails[i]); err != nil {
+						return err
+					}
+				}
+				return nil
 			})
 			if err != nil {
 				return nil, mcpMessagePage{}, err
@@ -494,6 +503,11 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 				var err error
 				if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID); err != nil || email == nil {
 					return err
+				}
+				if mcpPolicy(ctx).Limited() && email.ThreadCount > 1 {
+					if email.ThreadCount, email.IsRead, err = mcpLimitedConversation(ctx, db, *email); err != nil {
+						return err
+					}
 				}
 				raw, err := db.GetEmailBodyForUser(ctx, email.ID, userID)
 				if err != nil {
@@ -614,7 +628,7 @@ func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []s
 		ids = append(ids, f.ID)
 	}
 	if len(ids) == 0 {
-		return nil, errMCPMailboxNotAllowed
+		return nil, errors.New("the mailboxes this token may reach have no folders to search (see list_folders)")
 	}
 	if len(ids) > storage.MaxMailSearchFolders {
 		return nil, errors.New("too many folders to search at once: give folder_ids")

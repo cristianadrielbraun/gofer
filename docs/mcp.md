@@ -151,6 +151,12 @@ limited this way:
 
 - sees only those mailboxes' folders, messages, unread counts, tags,
   identities and (with the account's own mailbox) calendars;
+- counts a conversation's messages (`thread_count`) only in those mailboxes;
+- gets from `list_signatures` only the signatures those mailboxes use;
+- gets from `get_keep_mail_locally` an account's numbers only if it may use
+  every mailbox of the account;
+- gets the same "not found" answer for the ID of something in another mailbox
+  as for an ID that doesn't exist;
 - can move mail only between folders of those mailboxes;
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
