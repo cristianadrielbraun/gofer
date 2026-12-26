@@ -12,6 +12,8 @@ tar xzf gofer-vX.Y.Z-linux-arm64.tar.gz
 mv gofer-vX.Y.Z-linux-arm64 gofer
 ```
 
+To check the archive before you unpack it, see [checking a download](./binary-updates.md#checking-a-download).
+
 `uname -m` should print `aarch64`. If you see `Exec format error`, you're on a 32-bit OS or downloaded the wrong build.
 
 ## choose how to reach it
