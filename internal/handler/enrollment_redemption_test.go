@@ -245,13 +245,7 @@ func TestGoogleInvitationEnrollmentCompletesThroughPublicHandlerWithoutCreatingM
 	startRequest.Header.Set("Origin", "https://gofer.example")
 	startRecorder := httptest.NewRecorder()
 	stack.ServeHTTP(startRecorder, startRequest)
-	if startRecorder.Code != http.StatusSeeOther {
-		t.Fatalf("Google invitation start = %d %q", startRecorder.Code, startRecorder.Body.String())
-	}
-	authorizationURL, err := url.Parse(startRecorder.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	authorizationURL := mustOutsideAddress(t, startRecorder)
 	state := authorizationURL.Query().Get("state")
 	verifier.nonce = authorizationURL.Query().Get("nonce")
 	if state == "" || verifier.nonce == "" || authorizationURL.Query().Get("scope") != "openid email profile" {
@@ -289,13 +283,7 @@ func TestGoogleInvitationEnrollmentCompletesThroughPublicHandlerWithoutCreatingM
 	startRequest.Header.Set("Origin", "https://gofer.example")
 	startRecorder = httptest.NewRecorder()
 	stack.ServeHTTP(startRecorder, startRequest)
-	if startRecorder.Code != http.StatusSeeOther {
-		t.Fatalf("restarted Google invitation = %d %q", startRecorder.Code, startRecorder.Body.String())
-	}
-	authorizationURL, err = url.Parse(startRecorder.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	authorizationURL = mustOutsideAddress(t, startRecorder)
 	state = authorizationURL.Query().Get("state")
 	verifier.nonce = authorizationURL.Query().Get("nonce")
 	preAuthCookie = nil

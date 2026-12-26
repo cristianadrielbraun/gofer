@@ -928,14 +928,14 @@ func mailContextItem(action string, label string) templ.Component {
 	})
 }
 
-func mailListFolderHeading(ctx context.Context, activeFolder string, filters models.EmailFilters) string {
+func mailListFolderHeading(ctx context.Context, accounts []models.Account, activeFolder string, filters models.EmailFilters) string {
 	if filters.SearchScope != nil {
 		return i18n.T(ctx, "mail.search.results")
 	}
 	if strings.TrimSpace(filters.Participant) != "" {
 		return i18n.T(ctx, "mail.all_mail")
 	}
-	return folderDisplayName(ctx, activeFolder)
+	return folderDisplayName(ctx, accounts, activeFolder)
 }
 
 func MailListHeader(accounts []models.Account, activeFolder string, totalCount int, filters models.EmailFilters) templ.Component {
@@ -960,9 +960,9 @@ func MailListHeader(accounts []models.Account, activeFolder string, totalCount i
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var37 string
-		templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(folderDisplayName(ctx, activeFolder)).Resolve(ctx)
+		templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(folderDisplayName(ctx, accounts, activeFolder)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 183, Col: 98}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 183, Col: 108}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
 		if templ_7745c5c3_Err != nil {
@@ -973,9 +973,9 @@ func MailListHeader(accounts []models.Account, activeFolder string, totalCount i
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var38 string
-		templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(mailListFolderHeading(ctx, activeFolder, filters))
+		templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(mailListFolderHeading(ctx, accounts, activeFolder, filters))
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 183, Col: 232}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/maillist.templ`, Line: 183, Col: 252}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
 		if templ_7745c5c3_Err != nil {

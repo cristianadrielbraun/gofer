@@ -15,16 +15,22 @@ type MCPConsentData struct {
 	RedirectTo string
 	// RedirectPlace is the host, or the app's own scheme, it leads to.
 	RedirectPlace string
+	// RedirectApp: that is an app's own scheme, which can look like a
+	// website's name.
+	RedirectApp bool
 	// NewApp: no app leading there was allowed before.
-	NewApp     bool
-	Scopes     []string
-	Mailboxes  []MCPMailboxChoice
-	Requested  map[string]bool
-	Hidden     map[string]string
-	CSRF       string
-	UserName   string
-	Error      string
-	FatalError string
+	NewApp    bool
+	Scopes    []string
+	Mailboxes []MCPMailboxChoice
+	Requested map[string]bool
+	// AskedAccounts: the app asked to manage accounts, which starts
+	// unticked all the same.
+	AskedAccounts bool
+	Hidden        map[string]string
+	CSRF          string
+	UserName      string
+	Error         string
+	FatalError    string
 	// VerifyURL, when set, is where the user must verify it's them before
 	// allowing the app; Allow waits until then.
 	VerifyURL string
@@ -69,6 +75,9 @@ templ MCPConsentPage(data MCPConsentData) {
 							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "mcp.consent.place_label") }</p>
 							<p class="text-base font-semibold break-all">{ data.RedirectPlace }</p>
 							<p class="text-xs text-muted-foreground break-all">{ data.RedirectTo }</p>
+							if data.RedirectApp {
+								<p class="mt-2 text-sm text-foreground" data-mcp-consent-app>{ i18n.T(ctx, "mcp.consent.place_app") }</p>
+							}
 						</div>
 						if data.NewApp {
 							<div role="alert" class={ "rounded-lg border px-4 py-3 text-sm mb-4 " + adminToneClass(adminToneWarning) } data-mcp-consent-new>
@@ -89,6 +98,9 @@ templ MCPConsentPage(data MCPConsentData) {
 											<span class="min-w-0">
 												<span class="font-medium">{ mcpScopeLabel(ctx, scope) }</span>
 												<span class="block text-xs text-muted-foreground">{ mcpScopeDescription(ctx, scope) }</span>
+												if scope == "accounts.manage" && data.AskedAccounts {
+													<span class="mt-1 block text-xs text-foreground" data-mcp-consent-accounts>{ i18n.T(ctx, "mcp.consent.accounts_note") }</span>
+												}
 											</span>
 										</label>
 									}

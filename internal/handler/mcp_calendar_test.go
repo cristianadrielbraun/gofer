@@ -93,8 +93,9 @@ func TestMCPCalendarReadsOnlyReachableEvents(t *testing.T) {
 	if none, r := mcpCall[mcpEventsOut](t, limited, "list_events", map[string]any{"from": "2026-10-01", "to": "2026-10-03"}); r.IsError || len(none.Events) != 0 {
 		t.Fatalf("limited token listed %+v %s", none.Events, mcpResultText(r))
 	}
-	if _, r := mcpCall[mcpEvent](t, limited, "read_event", map[string]any{"event_id": "edit-event"}); !r.IsError {
-		t.Fatal("limited token read an event of a mailbox it can't reach")
+	_, none := mcpCall[mcpEvent](t, limited, "read_event", map[string]any{"event_id": "no-such-event"})
+	if _, r := mcpCall[mcpEvent](t, limited, "read_event", map[string]any{"event_id": "edit-event"}); !r.IsError || mcpResultText(r) != mcpResultText(none) {
+		t.Fatalf("limited token read an event of a mailbox it can't reach: %s, want the answer to an ID of nothing, %s", mcpResultText(r), mcpResultText(none))
 	}
 }
 

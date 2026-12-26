@@ -234,6 +234,43 @@ func (h *Handler) mcpFolderAccount(ctx context.Context, userID, folderID string)
 	return accountID, nil
 }
 
+// mcpUsedSignatures are the signatures, by ID, that the mailboxes of a limited
+// token use: those of their From addresses and, with an account's own mailbox,
+// the account's for new messages, replies and forwards. It is nil for a token
+// that reaches every mailbox.
+func (h *Handler) mcpUsedSignatures(ctx context.Context, userID string) (map[string]bool, error) {
+	policy := mcpPolicy(ctx)
+	if !policy.Limited() {
+		return nil, nil
+	}
+	accounts, err := h.mcpAccounts(ctx, userID, "")
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		for _, a := range accounts {
+			for _, i := range a.Identities {
+				if policy.Allows(mcpIdentityMailboxKey(a.ID, i)) {
+					used[i.SignatureID] = true
+				}
+			}
+			if !policy.Allows(mcpOwnMailboxKey(a.ID)) {
+				continue
+			}
+			settings, err := db.GetAccountSignatureSettings(ctx, userID, a.ID)
+			if err != nil {
+				return fmt.Errorf("load an account's signatures: %w", err)
+			}
+			used[settings.NewSignatureID] = true
+			used[settings.ReplySignatureID] = true
+			used[settings.ForwardSignatureID] = true
+		}
+		return nil
+	})
+	return used, err
+}
+
 // mcpSettings are the caller's settings, as get_settings shows them.
 func (h *Handler) mcpSettings(ctx context.Context, userID string) (out mcpSettingsOut, err error) {
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
@@ -340,10 +377,10 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
+			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -361,10 +398,10 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
+			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/mark-read", PathValues: map[string]string{"id": in.FolderID}})
@@ -455,9 +492,6 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			accounts, err := h.mcpAccounts(ctx, userID, "")
 			out := mcpTagsOut{Tags: []mcpTag{}}
 			for _, a := range accounts {
-				if !mcpPolicy(ctx).AllowsAccount(a.ID) {
-					continue
-				}
 				for _, l := range a.Labels {
 					out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
 				}
@@ -579,9 +613,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 
 	// Signatures.
 	mcp.AddTool(server, &mcp.Tool{Name: "list_signatures", Title: "List signatures", Annotations: reads,
-		Description: "The user's signatures."},
+		Description: "The user's signatures. A token limited to some mailboxes gets the ones those mailboxes use."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ mcpListAccountsIn) (*mcp.CallToolResult, mcpSignaturesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailRead)
+			if err != nil {
+				return nil, mcpSignaturesOut{}, err
+			}
+			used, err := h.mcpUsedSignatures(ctx, userID)
 			if err != nil {
 				return nil, mcpSignaturesOut{}, err
 			}
@@ -593,6 +631,9 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			})
 			out := mcpSignaturesOut{Signatures: []mcpSignature{}}
 			for _, s := range signatures {
+				if mcpPolicy(ctx).Limited() && !used[s.ID] {
+					continue
+				}
 				out.Signatures = append(out.Signatures, mcpSignature{ID: s.ID, Name: s.Name, TextBody: s.TextBody, HTMLBody: s.HTMLBody})
 			}
 			return nil, out, err

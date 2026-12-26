@@ -1,6 +1,8 @@
 package views
 
 import (
+	"context"
+	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"strings"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/collapsible"
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/internal/attribution"
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/buildinfo"
 	"github.com/cristianadrielbraun/gofer/internal/updatecheck"
 )
@@ -150,15 +153,10 @@ templ AboutUpdateCheck(result *updatecheck.Result, errMsg string, action ...stri
 				}
 			</div>
 			@button.Button(button.Props{
-				Variant: button.VariantOutline,
-				Size:    button.SizeSm,
-				Class:   "shrink-0 group",
-				Attributes: templ.Attributes{
-					"hx-post":         aboutUpdateCheckAction(action),
-					"hx-target":       "#about-update-check",
-					"hx-swap":         "outerHTML",
-					"hx-disabled-elt": "this",
-				},
+				Variant:    button.VariantOutline,
+				Size:       button.SizeSm,
+				Class:      "shrink-0 group",
+				Attributes: aboutUpdateCheckAttributes(ctx, action),
 			}) {
 				@icon.RefreshCw(icon.Props{Class: "size-3.5 group-[.htmx-request]:animate-spin"})
 				if result == nil && errMsg == "" {
@@ -258,9 +256,19 @@ templ aboutField(label string) {
 // AboutUpdateCheckPath is where the About tab's button asks for updates.
 const AboutUpdateCheckPath = "/api/settings/about/update-check"
 
-func aboutUpdateCheckAction(action []string) string {
-	if len(action) > 0 && action[0] != "" {
-		return action[0]
+// aboutUpdateCheckAttributes make the button ask at action, the About
+// tab's address unless given. The admin console also wants proof that the
+// request came from its own page.
+func aboutUpdateCheckAttributes(ctx context.Context, action []string) templ.Attributes {
+	attributes := templ.Attributes{
+		"hx-post":         AboutUpdateCheckPath,
+		"hx-target":       "#about-update-check",
+		"hx-swap":         "outerHTML",
+		"hx-disabled-elt": "this",
 	}
-	return AboutUpdateCheckPath
+	if len(action) > 0 && action[0] != "" {
+		attributes["hx-post"] = action[0]
+		attributes["hx-vals"] = fmt.Sprintf(`{%q: %q}`, auth.CSRFFormFieldName, auth.CSRFToken(ctx, "POST", action[0]))
+	}
+	return attributes
 }

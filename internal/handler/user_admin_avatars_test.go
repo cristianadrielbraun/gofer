@@ -224,6 +224,19 @@ func TestOwnedAdminProviderAvatarsMatchSharedRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	f.admin.providerAvatarHTTPClient = photoAddressClient()
+	// photo is the web address of the photo a row shows.
+	photo := func(row models.AvatarSenderRow) string {
+		t.Helper()
+		if row.InUse.AvatarURL == "" {
+			return ""
+		}
+		response := f.request(row.InUse.AvatarURL)
+		if response.Code != 200 {
+			t.Fatal("contact photo", row.InUse.AvatarURL, response.Code, response.Body.String())
+		}
+		return response.Body.String()
+	}
 	check := func(stage string) {
 		t.Helper()
 		for _, owner := range []string{"", "alice", "bob", "unused"} {
@@ -262,7 +275,7 @@ func TestOwnedAdminProviderAvatarsMatchSharedRepository(t *testing.T) {
 				}
 				for _, row := range data.Items {
 					want := expected[row.Email]
-					if row.InUse.AvatarURL != want || (want != "" && row.InUse.Source != "provider_contact") || (want == "" && row.InUse.Source == "provider_contact") {
+					if photo(row) != want || (want != "" && row.InUse.Source != "provider_contact") || (want == "" && row.InUse.Source == "provider_contact") {
 						t.Fatal(stage, owner, row.Email, row.InUse, "wanted", want)
 					}
 				}

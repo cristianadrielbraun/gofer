@@ -1803,6 +1803,13 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 			var saved string
 			err := tx.QueryRowContext(ctx, `SELECT internet_message_id FROM messages WHERE account_id = ? AND internet_message_id = ? AND graph_mailbox=?`,
 				m.AccountID, "<"+m.MessageID+">", box).Scan(&saved)
+			if errors.Is(err, sql.ErrNoRows) && m.IsDraft {
+				// ResetFolderUIDState drops the message but not the record of
+				// the draft's upload. An editor still open on the draft saves
+				// and discards it under that name.
+				err = tx.QueryRowContext(ctx, `SELECT draft_key FROM imap_draft_states WHERE account_id = ? AND draft_key = ?`,
+					m.AccountID, "<"+m.MessageID+">").Scan(&saved)
+			}
 			if err == nil {
 				m.MessageID = saved
 			} else if !errors.Is(err, sql.ErrNoRows) {
@@ -9127,8 +9134,19 @@ func (db *DB) SetUISettings(ctx context.Context, userID string, settings map[str
 	return db.SetSetting(ctx, userID, "ui_settings", string(val))
 }
 
+// MaxUISettingsBytes is the most one person's UI settings may take, as stored.
+// It leaves plenty of room for a full list of Custom themes and columns and
+// collapsed folders of their own for many hundreds of folders.
+const MaxUISettingsBytes = 1 << 20
+
+// ErrUISettingsTooLarge is a change that would take someone's UI settings over
+// MaxUISettingsBytes. Every page loads them, so they can't grow without end.
+var ErrUISettingsTooLarge = errors.New("the settings are too large to save")
+
 // MergeUISettings serializes partial updates in the writer transaction so
 // simultaneous requests cannot overwrite each other's unrelated preferences.
+// One that would make the settings too large is ErrUISettingsTooLarge and
+// changes nothing.
 func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[string]string) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9170,6 +9188,10 @@ func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[st
 	payload, err := json.Marshal(current)
 	if err != nil {
 		return err
+	}
+	// Settings already over the limit can still be made smaller.
+	if len(payload) > MaxUISettingsBytes && len(payload) >= len(value) {
+		return ErrUISettingsTooLarge
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO app_settings (key, user_id, value, updated_at) VALUES ('ui_settings', ?, ?, CURRENT_TIMESTAMP)`, userID, string(payload)); err != nil {
 		return err
@@ -9719,6 +9741,27 @@ func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedU
 	return int(removed), nil
 }
 
+// keptOnUIDResetSQL matches the rows of message_folder_state that stay when
+// the server renumbers their folder: a move into the folder or a permanent
+// delete that still has to reach the server, and a message whose send isn't
+// finished. Dropping that last one would take the message away from its send,
+// which would then go out at its time without showing in Scheduled, where it
+// can be canceled.
+const keptOnUIDResetSQL = `(EXISTS (
+			SELECT 1 FROM message_mutations mm
+			WHERE mm.message_id = message_folder_state.message_id
+			  AND ((mm.kind = 'move' AND mm.destination_folder_id = message_folder_state.folder_id)
+			    OR (mm.kind = 'delete' AND mm.folder_id = message_folder_state.folder_id))
+		) OR (message_folder_state.is_deleted = 0 AND EXISTS (
+			SELECT 1 FROM outgoing_sends os
+			WHERE os.message_id = message_folder_state.message_id
+			  AND os.status IN ('pending', 'sending', 'failed', 'ambiguous')
+		)))`
+
+// ResetFolderUIDState starts a folder over after its UIDVALIDITY changed: the
+// UIDs stored for it no longer name the same messages, so its messages are
+// dropped and the next sync fetches them again. The rows keptOnUIDResetSQL
+// describes stay without a UID, and that sync gives them their new one.
 func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValidity uint32) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9736,35 +9779,34 @@ func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValid
 
 	_, err = tx.ExecContext(ctx, `
 		DELETE FROM message_folder_state
-		WHERE folder_id = ?
-		  AND NOT EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		  )`, folderID, folderID, folderID)
+		WHERE folder_id = ? AND NOT `+keptOnUIDResetSQL, folderID)
 	if err != nil {
 		return fmt.Errorf("delete states: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE message_folder_state SET remote_uid = NULL, remote_keywords = NULL, synced_at = CURRENT_TIMESTAMP
-		WHERE folder_id = ? AND EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		)`, folderID, folderID, folderID); err != nil {
-		return fmt.Errorf("reset pending location mutation UIDs: %w", err)
+		WHERE folder_id = ?`, folderID); err != nil {
+		return fmt.Errorf("reset kept message UIDs: %w", err)
 	}
 
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM folder_thread_state WHERE folder_id = ?`, folderID)
-	if err != nil {
-		return fmt.Errorf("delete thread states: %w", err)
+	// A draft saved in Gofer keeps its server copy's UID apart from the
+	// folder. Forgetting it here lets the next save or discard remove the copy
+	// under the UID the sync finds.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE imap_draft_states SET remote_uid = 0, uid_validity = 0, updated_at = CURRENT_TIMESTAMP
+		WHERE folder_id = ? AND uid_validity != ?`, folderID, uidValidity); err != nil {
+		return fmt.Errorf("reset draft copy UIDs: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,
 		`DELETE FROM messages WHERE id NOT IN (SELECT message_id FROM message_folder_state)`)
 	if err != nil {
 		return fmt.Errorf("cleanup orphaned: %w", err)
+	}
+
+	// The kept messages stay in the folder's list.
+	if err := rebuildFolderThreadStateTx(ctx, tx, folderID); err != nil {
+		return fmt.Errorf("rebuild thread states: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,

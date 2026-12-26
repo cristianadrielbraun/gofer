@@ -637,6 +637,9 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         initVirtualScroll()
       }
+      // The tab moved to the section that didn't load.
+      var sidebar = document.getElementById("sidebar-app-body")
+      if (sidebar) setSidebarAppNavMode(sidebar.dataset.sidebarAppBody)
       initializeCalendarDaySelection()
       endAppSwitching()
     },

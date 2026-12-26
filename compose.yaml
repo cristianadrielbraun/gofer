@@ -30,6 +30,22 @@ services:
     # env_file: .env
     volumes:
       - gofer-data:/data
+      # Temporary files, such as large uploads.
+      - gofer-tmp:/tmp
+    # Gofer writes only to the two volumes above and needs no special rights,
+    # so it gets none.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Keep the last 30 MB of logs. Docker keeps everything by default.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   gofer-data:
+  gofer-tmp:

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func csrfProofForSession(t *testing.T, manager *auth.Manager, sessionToken, action string) string {
@@ -44,6 +46,63 @@ func csrfProofFromForm(t *testing.T, body, action string) string {
 		t.Fatalf("rendered page omitted CSRF proof for %q", action)
 	}
 	return match[1]
+}
+
+// Every action of the admin console is refused without the proof that its
+// own page asked for it, whatever the administrator may do.
+func TestEveryConsoleActionNeedsItsCSRFProof(t *testing.T) {
+	_, _, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	wildcard := regexp.MustCompile(`\{[^}]*\}`)
+	actions := 0
+	for _, route := range consoleRoutes(t) {
+		method, path, _ := strings.Cut(route.pattern, " ")
+		if method == http.MethodGet {
+			continue
+		}
+		actions++
+		path = wildcard.ReplaceAllString(path, "sample")
+		request := httptest.NewRequest(method, path, nil)
+		request.AddCookie(sessionCookie)
+		response := httptest.NewRecorder()
+		stack.ServeHTTP(response, request)
+		if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "invalid CSRF token") {
+			t.Errorf("%s %s without a CSRF proof = %d %q", method, path, response.Code, response.Body.String())
+		}
+	}
+	if actions < 30 {
+		t.Fatalf("only %d console actions", actions)
+	}
+}
+
+// The diagnostics pages' buttons carry the proof the console asks for. An
+// owner's Settings show the same pages at addresses that don't ask.
+func TestConsoleDiagnosticsButtonsCarryTheirCSRFProof(t *testing.T) {
+	f := newOwnedAdminDiagnosticFixture(t)
+	for path, page := range map[string]string{
+		"/admin/avatar-backfill/recheck": views.AdminAvatarsPath,
+		"/admin/avatar-backfill/cancel":  views.AdminAvatarsPath,
+		"/admin/contacts/backfill":       views.AdminContactsPath,
+	} {
+		if got := csrfProofFromForm(t, f.request(page).Body.String(), path); got != sessionCSRFProof(f.session.Token, path) {
+			t.Errorf("%s: the proof for %s is another action's", page, path)
+		}
+	}
+	form := url.Values{auth.CSRFFormFieldName: {csrfProofFromForm(t, f.request(views.AdminAvatarsPath).Body.String(), "/admin/avatar-backfill/cancel")}}
+	request := httptest.NewRequest(http.MethodPost, "/admin/avatar-backfill/cancel", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(&http.Cookie{Name: "gofer_session", Value: f.session.Token})
+	response := httptest.NewRecorder()
+	f.http.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Errorf("stopping the avatar check from its page = %d %q", response.Code, response.Body.String())
+	}
+
+	// The update check asks through htmx, and its answer replaces the
+	// button, so each one brings the proof along.
+	health := html.UnescapeString(f.request(views.AdminSystemHealthPath).Body.String())
+	if want := `hx-vals="{"_csrf": "` + sessionCSRFProof(f.session.Token, views.AdminSystemHealthUpdateCheckPath) + `"}"`; !strings.Contains(health, want) {
+		t.Errorf("System health's update check is missing %s", want)
+	}
 }
 
 func TestAdminSecurityFormsRequireRenderedSessionCSRFProof(t *testing.T) {

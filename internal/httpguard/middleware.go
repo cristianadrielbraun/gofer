@@ -11,9 +11,17 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 )
 
+// strictTransportSecurity has browsers use only HTTPS for Gofer's host name,
+// even when a link or a typed address says http, until a year after the last
+// visit. It leaves subdomains alone, because they may not be Gofer's.
+const strictTransportSecurity = "max-age=31536000"
+
 func (c *Config) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
+		if c.wantsHTTPSOnly(r.Host) {
+			w.Header().Set("Strict-Transport-Security", strictTransportSecurity)
+		}
 		r = c.withClientAddress(r)
 
 		if !c.trustsHost(r.Host) && !(c.isOutlookWebhook(r.URL.Path) && c.trustsOutlookWebhookHost(r.Host)) {

@@ -231,7 +231,7 @@ func oauthRedirect(w http.ResponseWriter, r *http.Request, redirectURI string, p
 		}
 	}
 	u.RawQuery = query.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	redirectFormOutside(w, r, u.String(), http.StatusFound)
 }
 
 func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
@@ -244,6 +244,11 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		source = r.PostForm
 	}
 	q := oauthAuthorizeRequestFrom(source)
+	if r.Method == http.MethodPost {
+		// The form names each ticked permission on its own; all of them
+		// stay ticked when the page comes back with an error.
+		q.Scope = strings.Join(source["scope"], " ")
+	}
 	ctx := r.Context()
 	user := goferauth.GetCurrentUser(ctx)
 	page := views.MCPConsentData{Scopes: MCPScopes}
@@ -347,12 +352,19 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		// A client that asks for nothing in particular starts with reading.
 		requested[MCPScopeMailRead] = true
 	}
+	if r.Method != http.MethodPost && requested[MCPScopeAccounts] {
+		// Clients often ask for everything Gofer offers. Letting one add
+		// and remove accounts is for the user to tick, not to overlook.
+		requested[MCPScopeAccounts] = false
+		page.AskedAccounts = true
+	}
 	page.ClientName, page.Requested, page.Hidden = client.Name, requested, q.hidden()
 	if choices, err := h.mcpMailboxChoices(ctx, user.ID); err == nil {
 		page.Mailboxes = choices
 	}
 	if u, err := url.Parse(q.RedirectURI); err == nil {
 		page.RedirectTo = u.Scheme + "://" + u.Host
+		page.RedirectApp = u.Scheme != "https" && u.Scheme != "http"
 	}
 	// Anyone can register an app under any name, so the page shows where
 	// it really leads, and says so when no app from there was allowed yet.

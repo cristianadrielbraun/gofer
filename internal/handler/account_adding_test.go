@@ -199,6 +199,9 @@ func TestUserOAuthKeepsToAccountTypesAndMaximum(t *testing.T) {
 	db := f.h.mailAllowlistDB()
 	failure := func(rec *httptest.ResponseRecorder) string {
 		t.Helper()
+		if outsideAddress(t, rec) != nil {
+			return ""
+		}
 		if rec.Code != http.StatusSeeOther {
 			t.Fatalf("answered %d %q", rec.Code, rec.Body.String())
 		}

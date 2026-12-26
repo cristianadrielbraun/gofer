@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -225,6 +226,75 @@ func TestDraftDeletionKeepsUIDAndValidityTogether(t *testing.T) {
 	}
 	if claimed[0].State.RemoteUID != 10 || claimed[0].State.UIDValidity != 100 {
 		t.Fatalf("tracked UID relabeled with replacement mailbox validity: %+v", claimed[0].State)
+	}
+}
+
+// After the server renumbers Drafts, saving or discarding a draft works on
+// the copy under the UID the sync found, not under its old one.
+func TestDraftChangesUseTheNewUIDAfterReset(t *testing.T) {
+	stage := func(int64) (DraftPublication, error) {
+		return DraftPublication{Sync: QueueIMAPDraftUpsertInput{
+			State:         IMAPDraftState{AccountID: "acc", DraftKey: "<draft@example.com>", FolderID: "drafts", FolderRemoteName: "Drafts"},
+			RevisionToken: "revision-2", MIMEData: []byte("draft"),
+		}}, nil
+	}
+	for _, action := range []string{"save", "discard"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			db, _, state := seedIMAPDraftSyncTest(t)
+			if _, err := db.Write().Exec(`UPDATE folders SET uid_validity = 100 WHERE id = 'drafts'`); err != nil {
+				t.Fatal(err)
+			}
+			upload := queueDraftRevision(t, db, state, "revision-1", []byte("draft"))
+			if _, err := db.ClaimDueIMAPDraftOperationsForAccount(ctx, state.AccountID, time.Now().Add(time.Second), 1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.CompleteIMAPDraftUpsert(ctx, upload.ID, 10, 100); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := db.ResetFolderUIDState(ctx, "drafts", 90); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
+				AccountID: state.AccountID, FolderID: "drafts", RemoteUID: 3, MessageID: strings.Trim(state.DraftKey, "<>"),
+				Subject: "Lunch on Friday?", FromEmail: "user@example.com", DateSent: time.Now(), IsDraft: true,
+			}}); err != nil {
+				t.Fatal(err)
+			}
+
+			var err error
+			if action == "save" {
+				_, err = db.PublishDraft(ctx, DraftMessageInput{AccountID: state.AccountID, FolderID: "drafts", InternetMessageID: state.DraftKey, FromEmail: "user@example.com"}, stage)
+			} else {
+				_, err = db.DiscardIMAPDraft(ctx, state.AccountID, state.DraftKey)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := db.ClaimDueIMAPDraftOperationsForAccount(ctx, state.AccountID, time.Now().Add(time.Second), 1)
+			if err != nil || len(claimed) != 1 {
+				t.Fatalf("claimed %d operations, %v, want one", len(claimed), err)
+			}
+			if got := claimed[0].State; got.RemoteUID != 3 || got.UIDValidity != 90 {
+				t.Fatalf("the operation works on UID %d of UIDVALIDITY %d, want 3 of 90", got.RemoteUID, got.UIDValidity)
+			}
+		})
+	}
+}
+
+// An upload that finished under the new numbering before the folder was
+// reset keeps its UID.
+func TestResetFolderUIDStateKeepsNewerDraftUID(t *testing.T) {
+	db, _, state := seedIMAPDraftSyncTest(t)
+	state.RemoteUID, state.UIDValidity = 4, 200
+	queueDraftRevision(t, db, state, "revision", []byte("draft"))
+	if err := db.ResetFolderUIDState(t.Context(), "drafts", 200); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetIMAPDraftState(t.Context(), state.AccountID, state.DraftKey)
+	if err != nil || got == nil || got.RemoteUID != 4 || got.UIDValidity != 200 {
+		t.Fatalf("tracked copy = %+v, %v, want UID 4 of 200", got, err)
 	}
 }
 

@@ -66,13 +66,7 @@ func TestPasswordAuthenticatedUserCanStartMailboxAuthorization(t *testing.T) {
 
 	h.auth.Middleware(http.HandlerFunc(h.handleAccountOAuthAuthorize)).ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("status = %d body = %q, want redirect", rec.Code, rec.Body.String())
-	}
-	location, err := url.Parse(rec.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("parse redirect: %v", err)
-	}
+	location := mustOutsideAddress(t, rec)
 	state := location.Query().Get("state")
 	if state == "" {
 		t.Fatal("OAuth redirect is missing state")

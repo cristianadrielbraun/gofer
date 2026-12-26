@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -89,6 +90,12 @@ var resourceAttributes = map[string]bool{
 // Remote attributes that can be marked and restored. Others are removed.
 var restorableRemoteAttributes = map[string]bool{"src": true, "srcset": true, "background": true, "poster": true}
 
+// SVG attributes the browser reads as CSS, whose url() it fetches.
+var cssURLAttributes = map[string]bool{
+	"clip-path": true, "cursor": true, "fill": true, "filter": true, "marker": true,
+	"marker-start": true, "marker-mid": true, "marker-end": true, "mask": true, "stroke": true,
+}
+
 func sanitizeHTML(input []byte) []byte {
 	var out bytes.Buffer
 	if isFullDocument(input) {
@@ -145,20 +152,35 @@ func sanitizeChildren(parent *html.Node) {
 					c = after
 				}
 				parent.RemoveChild(n)
+			case name == "style":
+				sanitizeElement(n)
+				sanitizeStyle(n)
 			default:
 				sanitizeElement(n)
 				sanitizeChildren(n)
 			}
-		case html.TextNode:
-			if parent.Type == html.ElementNode && parent.Data == "style" {
-				css, remote := sanitizeCSS(n.Data)
-				n.Data = css
-				if remote {
-					markRemote(parent)
-				}
-			}
 		}
 		n = next
+	}
+}
+
+// sanitizeStyle cleans the stylesheet in a <style>. In SVG the text can have
+// comments and elements in between, which the browser skips. They are removed
+// and the text is read as one, so they can't split an address in two.
+func sanitizeStyle(n *html.Node) {
+	var text strings.Builder
+	for c := n.FirstChild; c != nil; c = n.FirstChild {
+		if c.Type == html.TextNode {
+			text.WriteString(c.Data)
+		}
+		n.RemoveChild(c)
+	}
+	css, remote := sanitizeCSS("src", text.String())
+	if css != "" {
+		n.AppendChild(&html.Node{Type: html.TextNode, Data: css})
+	}
+	if remote {
+		markRemote(n)
 	}
 }
 
@@ -191,9 +213,16 @@ func sanitizeElement(n *html.Node) {
 			// A named <img> shadows document properties the reader's scripts use.
 			continue
 		case key == "style":
-			css, found := sanitizeCSS(a.Val)
+			css, found := sanitizeCSS("src", a.Val)
 			a.Val = css
 			remote = remote || found
+		case cssURLAttributes[key]:
+			// As with other SVG images, a remote one is removed.
+			css, found := sanitizeCSS("href", a.Val)
+			if found {
+				continue
+			}
+			a.Val = css
 		case key == "href" && isSVGLink(n):
 			// An SVG link keeps only a place in the message: the reading
 			// pane can't open it in a new tab without the page it leads
@@ -363,41 +392,311 @@ func classifySrcset(value string) (string, resourceKind) {
 	return strings.TrimSpace(value), kind
 }
 
-var (
-	cssURL    = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]*))\s*\)`)
-	cssImport = regexp.MustCompile(`(?i)@import\s+(?:"([^"]*)"|'([^']*)')`)
+// What a CSS block does with the strings directly inside it.
+type cssBlockKind int
+
+const (
+	cssPlain   cssBlockKind = iota // Strings are text.
+	cssAddress                     // The first string is the function's address.
+	cssImages                      // Every string is an image's address.
 )
 
-// sanitizeCSS marks remote url()s and @imports, drops ones pointing anywhere
-// but an inline part or embedded image, and removes "<" so a stylesheet can't
-// close its own element in SVG content.
-func sanitizeCSS(css string) (string, bool) {
-	remote := false
-	rewrite := func(raw string) string {
-		value, kind := classifyResource("src", raw)
-		switch {
-		case kind == resourceRemote && !strings.ContainsAny(value, `"\`):
-			remote = true
-			return `url("` + remoteCSSURLPrefix + value + `")`
-		case kind == resourceLocal && value != "" && !strings.ContainsAny(value, `"\`):
-			return `url("` + value + `")`
+// CSS functions that load the addresses written in them.
+var cssResourceFunctions = map[string]cssBlockKind{
+	"url": cssAddress, "src": cssAddress,
+	"image-set": cssImages, "-webkit-image-set": cssImages, "image": cssImages,
+}
+
+// cssBlock is a CSS function or bracket that is still open.
+type cssBlock struct {
+	kind     cssBlockKind
+	closer   byte
+	start    int    // Where it starts in the output.
+	address  string // The address of a cssAddress.
+	indirect bool   // A cssImages that takes an address from elsewhere.
+}
+
+// maxCSSNesting is far deeper than any real stylesheet goes. One that goes
+// deeper is cut there, so a message can't make Gofer keep millions of open
+// brackets in memory.
+const maxCSSNesting = 256
+
+// sanitizeCSS marks the remote addresses in CSS, drops the ones that lead
+// anywhere but an inline part or embedded image, and removes "<" so a
+// stylesheet can't close its own element in SVG content. key is the attribute
+// whose rules the addresses follow; see classifyResource.
+//
+// It splits the CSS into the same pieces as a browser, so an address is found
+// however it is written, as with escapes or a comment in the middle. Browsers
+// don't agree on every odd case. So that none of them finds an address where
+// this saw only text, comments are emptied and strings can't hold anything
+// that reads like a function or an at-rule.
+func sanitizeCSS(key, css string) (string, bool) {
+	css = strings.ReplaceAll(css, "<", "")
+	out := make([]byte, 0, len(css))
+	blocks := []cssBlock{{}}
+	finish := func(b cssBlock) {
+		if b.kind == cssAddress {
+			out = append(out[:b.start], markCSSAddress(key, b.address)...)
+		} else if b.indirect {
+			out = append(out[:b.start], `url("")`...)
 		}
+	}
+	afterName, afterImport := false, false
+	for i := 0; i < len(css) && len(blocks) <= maxCSSNesting; {
+		if strings.HasPrefix(css[i:], "/*") {
+			out = append(out, "/**/"...)
+			if end := strings.Index(css[i+2:], "*/"); end >= 0 {
+				i += end + 4
+			} else {
+				i = len(css)
+			}
+			afterName = false
+			continue
+		}
+		if isCSSSpace(css[i]) {
+			out = append(out, css[i])
+			i++
+			afterName = false
+			continue
+		}
+		start, named, imported := i, afterName, afterImport
+		afterName, afterImport = false, false
+		block := &blocks[len(blocks)-1]
+		switch c := css[i]; {
+		case c == '"' || c == '\'':
+			var value string
+			value, i = readCSSString(css, i)
+			switch {
+			case imported || block.kind == cssImages:
+				if named {
+					// Without it, the name before the string would join "url".
+					out = append(out, "/**/"...)
+				}
+				out = append(out, markCSSAddress(key, value)...)
+			case block.kind == cssAddress && block.address == "":
+				block.address = value
+			case strings.HasPrefix(value, remoteCSSURLPrefix):
+				out = append(out, `""`...)
+			default:
+				out = append(out, plainCSSString(css[start:i])...)
+			}
+		case c == '@' || c == '#':
+			var name string
+			name, i = readCSSName(css, i+1)
+			out = append(out, css[start:i]...)
+			afterName = true
+			afterImport = c == '@' && strings.EqualFold(name, "import")
+		case isCSSNameByte(c) || isCSSEscape(css, i):
+			var name string
+			name, i = readCSSName(css, i)
+			if i == len(css) || css[i] != '(' {
+				out = append(out, css[start:i]...)
+				afterName = true
+				break
+			}
+			i++
+			name = strings.ToLower(name)
+			if name == "url" && !startsCSSString(css[i:]) {
+				var value string
+				value, i = readCSSURL(css, i)
+				out = append(out, markCSSAddress(key, value)...)
+				break
+			}
+			kind := cssResourceFunctions[name]
+			if block.kind == cssImages && kind == cssPlain && !isCSSImagePart(name) {
+				block.indirect = true
+			}
+			blocks = append(blocks, cssBlock{kind: kind, closer: ')', start: len(out)})
+			out = append(out, css[start:i]...)
+		default:
+			out = append(out, c)
+			i++
+			switch c {
+			case '(':
+				blocks = append(blocks, cssBlock{closer: ')'})
+			case '[':
+				blocks = append(blocks, cssBlock{closer: ']'})
+			case '{':
+				blocks = append(blocks, cssBlock{closer: '}'})
+			case block.closer:
+				finish(*block)
+				blocks = blocks[:len(blocks)-1]
+			}
+		}
+	}
+	// The browser closes what the CSS left open.
+	for _, b := range slices.Backward(blocks) {
+		finish(b)
+	}
+	return string(out), bytes.Contains(out, []byte(`url("`+remoteCSSURLPrefix))
+}
+
+// markCSSAddress returns the url() for an address in CSS: marked when it is
+// remote, and empty when it can't be used. An address that already has the
+// mark, as when a body is sanitized again, keeps it only if it is remote.
+func markCSSAddress(key, address string) string {
+	unmarked, marked := strings.CutPrefix(address, remoteCSSURLPrefix)
+	value, kind := classifyResource(key, unmarked)
+	unsafe := func(r rune) bool { return r < ' ' || r == 0x7f || r == '"' || r == '\\' }
+	if kind == resourceDropped || marked && kind != resourceRemote || strings.ContainsFunc(value, unsafe) {
 		return `url("")`
 	}
-	css = strings.ReplaceAll(css, "<", "")
-	css = cssImport.ReplaceAllStringFunc(css, func(match string) string {
-		m := cssImport.FindStringSubmatch(match)
-		return "@import " + rewrite(m[1]+m[2])
-	})
-	css = cssURL.ReplaceAllStringFunc(css, func(match string) string {
-		m := cssURL.FindStringSubmatch(match)
-		value := m[1] + m[2] + m[3]
-		if strings.HasPrefix(value, remoteCSSURLPrefix) || value == "" {
-			return match
+	value = strings.ReplaceAll(value, "<", "%3C")
+	if kind == resourceRemote {
+		value = remoteCSSURLPrefix + value
+	}
+	return `url("` + value + `")`
+}
+
+// isCSSImagePart reports whether a function in an image-set() is part of the
+// set itself. Any other, such as var(), stands for something written
+// elsewhere, which can be an address.
+func isCSSImagePart(name string) bool {
+	return name == "type" || name == "calc" || strings.HasSuffix(name, "gradient") || strings.HasSuffix(name, "cross-fade")
+}
+
+var cssStringParts = regexp.MustCompile(`(?s)\\.|[(@]`)
+
+// plainCSSString returns a CSS string with the same text, where "(" and "@"
+// are written as escapes.
+func plainCSSString(quoted string) string {
+	return cssStringParts.ReplaceAllStringFunc(quoted, func(part string) string {
+		switch part[len(part)-1] {
+		case '(':
+			return `\28 `
+		case '@':
+			return `\40 `
 		}
-		return rewrite(value)
+		return part
 	})
-	return css, remote
+}
+
+func isCSSNewline(c byte) bool {
+	return c == '\n' || c == '\r' || c == '\f'
+}
+
+func isCSSSpace(c byte) bool {
+	return c == ' ' || c == '\t' || isCSSNewline(c)
+}
+
+// isCSSNameByte reports whether c can be part of a name. Digits count even at
+// the start: "1url(" is a number and its unit, not a url(). So does a zero
+// byte, which browsers replace with a character that can be in a name.
+func isCSSNameByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+		c == '-' || c == '_' || c == 0 || c >= utf8.RuneSelf
+}
+
+// isCSSEscape reports whether an escape starts at i.
+func isCSSEscape(css string, i int) bool {
+	return css[i] == '\\' && (i+1 == len(css) || !isCSSNewline(css[i+1]))
+}
+
+func startsCSSString(css string) bool {
+	css = strings.TrimLeft(css, " \t\n\r\f")
+	return css != "" && (css[0] == '"' || css[0] == '\'')
+}
+
+// The readCSS functions below return what is written at i, with its escapes
+// decoded, and where the text after it starts.
+
+func readCSSEscape(css string, i int) (rune, int) {
+	i++
+	value, digits := rune(0), 0
+	for ; i < len(css) && digits < 6; i++ {
+		digit := strings.IndexByte("0123456789abcdef", css[i]|0x20)
+		if digit < 0 || css[i] < '0' {
+			break
+		}
+		value = value<<4 | rune(digit)
+		digits++
+	}
+	if digits == 0 {
+		r, size := utf8.DecodeRuneInString(css[i:])
+		return r, i + size
+	}
+	if strings.HasPrefix(css[i:], "\r\n") {
+		i += 2
+	} else if i < len(css) && isCSSSpace(css[i]) {
+		i++
+	}
+	if value == 0 || !utf8.ValidRune(value) {
+		value = utf8.RuneError
+	}
+	return value, i
+}
+
+func readCSSName(css string, i int) (string, int) {
+	var name strings.Builder
+	for i < len(css) {
+		if isCSSEscape(css, i) {
+			var r rune
+			r, i = readCSSEscape(css, i)
+			name.WriteRune(r)
+		} else if isCSSNameByte(css[i]) {
+			name.WriteByte(css[i])
+			i++
+		} else {
+			break
+		}
+	}
+	return name.String(), i
+}
+
+// A string ends at its quote, or before a line break that isn't escaped.
+func readCSSString(css string, i int) (string, int) {
+	quote := css[i]
+	var value strings.Builder
+	for i++; i < len(css) && !isCSSNewline(css[i]); {
+		switch {
+		case css[i] == quote:
+			return value.String(), i + 1
+		case isCSSEscape(css, i):
+			var r rune
+			r, i = readCSSEscape(css, i)
+			value.WriteRune(r)
+		case css[i] == '\\':
+			i++
+			if strings.HasPrefix(css[i:], "\r\n") {
+				i++
+			}
+			i++
+		default:
+			value.WriteByte(css[i])
+			i++
+		}
+	}
+	return value.String(), i
+}
+
+// readCSSURL reads an address without quotes, from after "url(" to after its
+// ")". One the browser wouldn't take, as with a space or quote in it, is
+// empty.
+func readCSSURL(css string, i int) (string, int) {
+	var value strings.Builder
+	valid, ended := true, false
+	for i < len(css) && css[i] != ')' {
+		switch c := css[i]; {
+		case isCSSSpace(c):
+			ended = value.Len() > 0
+			i++
+			continue
+		case isCSSEscape(css, i):
+			var r rune
+			r, i = readCSSEscape(css, i)
+			value.WriteRune(r)
+		default:
+			valid = valid && c != '"' && c != '\'' && c != '(' && c != '\\'
+			value.WriteByte(c)
+			i++
+		}
+		valid = valid && !ended
+	}
+	if !valid {
+		value.Reset()
+	}
+	return value.String(), min(i+1, len(css))
 }
 
 var restoreCSSURL = regexp.MustCompile(`url\("` + remoteCSSURLPrefix + `([^"]*)"\)`)
@@ -414,8 +713,10 @@ func RestoreRemoteContent(input []byte, load func(remoteURL string) string) []by
 		css = restoreCSSURL.ReplaceAllStringFunc(css, func(match string) string {
 			return `url("` + load(restoreCSSURL.FindStringSubmatch(match)[1]) + `")`
 		})
-		// Bodies sanitized before remote CSS was marked hold empty url()s.
-		return strings.ReplaceAll(css, `url("")`, ``)
+		// Dropped addresses, and remote ones in bodies sanitized before remote
+		// CSS was marked, are empty url()s. The space keeps the text on both
+		// sides from joining into something else, such as a url().
+		return strings.ReplaceAll(css, `url("")`, ` `)
 	}
 	restore := func(n *html.Node) {
 		switch n.Type {

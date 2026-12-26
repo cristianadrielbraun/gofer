@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func userContactEditError(w http.ResponseWriter, r *http.Request, err error) {
@@ -265,7 +266,7 @@ func (h *Handler) handleUserSaveContact(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Content-Type", "application/json")
 		response := map[string]any{"ok": true, "contact_id": saved.ID, "location": "/contacts?contact=" + saved.ID,
 			"contact_sync_queued": result.OperationID != "", "refresh_detail": previous != nil,
-			"avatar_hash": saved.AvatarHash, "avatar_url": saved.AvatarURL}
+			"avatar_hash": saved.AvatarHash, "avatar_url": views.ContactAvatarRenderURL(saved.AvatarURL)}
 		if removeFailed != "" {
 			response["contact_place_remove_failed"] = serverText(r.Context(), removeFailed)
 		}

@@ -1,0 +1,15 @@
+# The workflows name each action by its exact commit, so that nobody can change
+# what they run by moving a version tag. A pinned action doesn't get fixes on
+# its own, so Dependabot opens one pull request a month with the updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns:
+          - "*"
+    # Without this, Dependabot creates labels of its own in the repository.
+    labels: []

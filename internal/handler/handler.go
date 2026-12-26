@@ -1573,7 +1573,7 @@ func (h *Handler) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 			"contact_sync_queued": syncQueued,
 			"refresh_detail":      previous != nil,
 			"avatar_hash":         saved.AvatarHash,
-			"avatar_url":          saved.AvatarURL,
+			"avatar_url":          views.ContactAvatarRenderURL(saved.AvatarURL),
 		}
 		if setupRequired {
 			response["contact_sync_setup_url"] = "/api/contacts/" + url.PathEscape(saved.ID) + "/sync-setup"
@@ -4825,7 +4825,14 @@ func (h *Handler) handleGetUISettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	var updates map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
+	// The page sends all of someone's settings each time, so a request may be
+	// as large as what is stored.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, storage.MaxUISettingsBytes)).Decode(&updates); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
 		return
 	}
@@ -4839,7 +4846,10 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {
 		return db.MergeUISettings(r.Context(), userID, updates)
-	}); err != nil {
+	}); errors.Is(err, storage.ErrUISettingsTooLarge) {
+		http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+		return
+	} else if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.save_failed"), http.StatusInternalServerError)
 		return
 	}
@@ -5450,7 +5460,7 @@ func (h *Handler) handleAllowRemoteContent(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_body"), http.StatusBadRequest)
 		return
 	}
@@ -7633,10 +7643,9 @@ func (h *Handler) resolveOwnedMessageTargets(ctx context.Context, targets []mess
 			IsRead:              info.IsRead,
 			IsStarred:           info.IsStarred,
 		}}
-		if target.Thread {
-			if strings.TrimSpace(info.ThreadID) == "" {
-				return nil, errMessageTargetNotFound
-			}
+		// A new draft belongs to no conversation until its account has synced
+		// it, so until then the draft alone is the conversation.
+		if target.Thread && strings.TrimSpace(info.ThreadID) != "" {
 			if wholeThread {
 				infos, err = h.db.GetThreadMutationInfosForUser(ctx, info.AccountID, info.ThreadID, userID)
 			} else {
@@ -8816,7 +8825,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		}
 		authorizeURL = h.mailCredentials().MicrosoftAccountOAuthURL(state, shared)
 	}
-	http.Redirect(w, r, authorizeURL, http.StatusSeeOther)
+	redirectFormOutside(w, r, authorizeURL, http.StatusSeeOther)
 }
 
 func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Request) {

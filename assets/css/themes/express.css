@@ -688,14 +688,23 @@ html[data-theme="express"] :is(#calendar-agenda-list, [data-calendar-agenda-empt
   background: var(--xp-title) top / 100% var(--xp-caption-strip) no-repeat local, var(--background);
 }
 
-/* A calendar dialog, a data dialog, the theme builder and the rule dialog cap
-   their panel at the screen's height; the strip above it takes part of that,
-   or the footer would end below the screen. */
+/* A calendar dialog, a data dialog, the theme builder, the rule dialog, the
+   rules' activity and the contact sync setup cap their panel at the screen's
+   height; the strip above it takes part of that, or the footer would end below
+   the screen. */
 [data-theme="express"] [data-slot="dialog-content"].calendar-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].custom-theme-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] #mail-rule-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] #mail-rule-activity-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
+[data-theme="express"] #contact-sync-setup-dialog:not(.bg-transparent) > [data-slot="dialog-panel"],
 [data-theme="express"] [data-slot="dialog-content"].data-dialog:not(.bg-transparent) > [data-slot="dialog-panel"] {
   max-height: calc(100dvh - 2rem - var(--xp-caption-strip));
+}
+
+/* The dialogs that choose folders, such as Move, stop at 80% of the screen's
+   height, so the strip comes off that. */
+[data-theme="express"] [data-slot="dialog-content"].folder-picker-dialog > [data-slot="dialog-panel"] {
+  max-height: calc(80dvh - var(--xp-caption-strip));
 }
 
 /* The title of a dialog with a scrolling part sits in the strip, so that part
@@ -3973,8 +3982,12 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
   transition: background-color 60ms linear, color 60ms linear, border-color 60ms linear, box-shadow 60ms linear, margin-left 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-/* Keep the focused row's white text on blue over the phone card's pale selection. */
-[data-theme="express"] #mail-list .mail-list-item[data-mail-selected] > a.mail-list-card:focus,
+/* Open and selected rows are white on blue. The first two selectors outweigh
+   the pale tint that phones give such cards, the third the table's own
+   background for the messages of an expanded conversation (input.css). */
+[data-theme="express"] #mail-list[data-mail-list-view] .mail-list-item > a.mail-list-card.envelope-active,
+[data-theme="express"] #mail-list[data-mail-list-view] .mail-list-item[data-mail-selected] > a.mail-list-card,
+[data-theme="express"] #mail-list .thread-sub-item > a.envelope-active,
 [data-theme="express"] .envelope-active,
 [data-theme="express"] .mail-list-item[data-mail-selected] > a,
 [data-theme="express"] .mail-list-item > a[data-mail-selected],
@@ -3996,17 +4009,14 @@ html[data-theme="express"] #mail-list .thread-sub-item > .mail-row-check ~ a {
   box-shadow: none;
 }
 
-[data-theme="express"] .envelope-active :is(span, p, div, time, svg),
-[data-theme="express"] .mail-list-item[data-mail-selected] > a :is(span, p, div, time, svg),
-[data-theme="express"] .mail-list-item > a[data-mail-selected] :is(span, p, div, time, svg) {
+/* Their text turns white with them, a conversation's count included. What has
+   a light face of its own keeps its dark text: a sender's initials, a card's
+   account tag and a contact's location pill. The last two selectors outweigh
+   the accent color of unread table rows, the same blue as the row (input.css). */
+[data-theme="express"] .envelope-active :is(span, p, div, time, svg):not([data-avatar-fallback], .mail-list-card-account, [data-mail-card-field="home"]),
+[data-theme="express"] .mail-list-item > a:is(.envelope-active, [data-mail-selected]) :is(span, p, div, time, svg, [data-thread-toggle]):not([data-avatar-fallback], .mail-list-card-account, [data-mail-card-field="home"]),
+[data-theme="express"] .mail-list-item[data-mail-selected] > a :is(span, p, div, time, svg, [data-thread-toggle]):not([data-avatar-fallback], .mail-list-card-account, [data-mail-card-field="home"]) {
   color: inherit;
-}
-
-/* A contact's location pill keeps its own silver face, so its text stays
-   dark on a selected row instead of turning white with the rest. */
-[data-theme="express"] [data-contact-list-shell] .mail-list-item > a:is(.envelope-active, [data-mail-selected]) [data-mail-card-field="home"],
-[data-theme="express"] [data-contact-list-shell] .mail-list-item[data-mail-selected] > a [data-mail-card-field="home"] {
-  color: var(--muted-foreground);
 }
 
 [data-theme="express"] .mail-list-item > a.mail-list-card {

@@ -8,6 +8,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -46,6 +48,9 @@ type Config struct {
 	baseOrigin     requestOrigin
 	listenLoopback bool
 	baseLoopback   bool
+	// httpsOnly is set when browsers are told to use only HTTPS for
+	// GOFER_BASE_URL's host name (ownsHostName).
+	httpsOnly      bool
 	trustedOrigins map[requestOrigin]struct{}
 }
 
@@ -119,6 +124,7 @@ func newConfig(listenAddr, baseURL string, allowUnauthenticatedRemote bool) (*Co
 		baseOrigin:                 baseOrigin,
 		listenLoopback:             isLoopbackHost(listenHost),
 		baseLoopback:               isLoopbackHost(baseOrigin.host),
+		httpsOnly:                  ownsHostName(baseOrigin),
 		trustedOrigins:             map[requestOrigin]struct{}{baseOrigin: {}},
 	}
 	// Loopback names stay trusted when the base URL is a LAN address, so the
@@ -165,6 +171,36 @@ func (c *Config) WarnUnauthenticatedRemote(authEnabled bool) bool {
 
 func (c *Config) SecureCookies() bool {
 	return c.baseOrigin.scheme == "https"
+}
+
+// ownsHostName reports whether origin's host name can be expected to serve
+// nothing else over plain HTTP: https on the standard port, on a domain of
+// one's own. An address on another port shares its name with something else,
+// and a name from a local network, from Tailscale or from a dynamic DNS
+// service often stands for a whole machine with other services on it.
+func ownsHostName(origin requestOrigin) bool {
+	if origin.scheme != "https" || origin.port != "443" {
+		return false
+	}
+	if _, err := netip.ParseAddr(origin.host); err == nil {
+		return false
+	}
+	// The list names the endings anyone can register a domain under. Those
+	// of a company that hands out names, such as ts.net, are marked as not
+	// managed, and so are endings that don't exist, such as .local.
+	suffix, managed := publicsuffix.PublicSuffix(origin.host)
+	return managed && suffix != "home.arpa"
+}
+
+// wantsHTTPSOnly reports whether a response for rawHost tells the browser
+// to use only HTTPS from then on. Gofer's other addresses, such as
+// localhost or the Outlook webhook's, are left as they are.
+func (c *Config) wantsHTTPSOnly(rawHost string) bool {
+	if !c.httpsOnly {
+		return false
+	}
+	origin, err := originFromHost(rawHost, c.baseOrigin.scheme)
+	return err == nil && origin == c.baseOrigin
 }
 
 func (c *Config) hasRemoteExposure() bool {
