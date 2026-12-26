@@ -29,10 +29,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Helm
-        uses: azure/setup-helm@v5
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
 
@@ -47,8 +47,10 @@ jobs:
             helm template gofer "${CHART_DIR}" --namespace gofer --values "${values}" > "rendered/${name}.yaml"
           done
 
+      # Dependabot doesn't update container images named like this one, so its
+      # version and digest are changed by hand.
       - name: Validate rendered manifests
-        uses: docker://ghcr.io/yannh/kubeconform:v0.8.0
+        uses: docker://ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e
         with:
           entrypoint: /kubeconform
           # Gateway API CRDs are not in the default schema catalog, so skip them.
