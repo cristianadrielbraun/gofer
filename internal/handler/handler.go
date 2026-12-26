@@ -1571,7 +1571,7 @@ func (h *Handler) handleSaveContact(w http.ResponseWriter, r *http.Request) {
 			"contact_sync_queued": syncQueued,
 			"refresh_detail":      previous != nil,
 			"avatar_hash":         saved.AvatarHash,
-			"avatar_url":          saved.AvatarURL,
+			"avatar_url":          views.ContactAvatarRenderURL(saved.AvatarURL),
 		}
 		if setupRequired {
 			response["contact_sync_setup_url"] = "/api/contacts/" + url.PathEscape(saved.ID) + "/sync-setup"

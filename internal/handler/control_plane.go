@@ -181,6 +181,7 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	adminRoute("GET /api/admin/avatars/attempts", authz.DiagnosticsRead, h.handleAvatarAttempts)
 	adminRoute("GET /api/admin/avatars/senders", authz.DiagnosticsRead, h.handleAvatarSenders)
 	adminRoute("GET /api/admin/avatars/{hash}", authz.DiagnosticsRead, h.handleAdminAvatarImage)
+	adminRoute("GET /api/admin/avatars/contact-photo", authz.DiagnosticsRead, h.handleAdminContactPhoto)
 	adminRoute("POST /api/admin/avatars/senders/{hash}/recheck", authz.DiagnosticsOperate, h.handleRecheckAvatarSender)
 	adminRoute("POST /admin/avatar-backfill/recheck", authz.DiagnosticsOperate, h.handleForceAvatarBackfill)
 	adminRoute("POST /admin/avatar-backfill/cancel", authz.DiagnosticsOperate, h.handleCancelAvatarBackfill)

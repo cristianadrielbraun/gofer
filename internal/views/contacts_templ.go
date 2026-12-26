@@ -73,9 +73,9 @@ func contactEditAvatarRemoveClass(hasAvatar bool) string {
 }
 
 // contactAvatarPreviewURL is the address of the larger photo shown when a
-// contact's picture is opened. Google photos are fetched through Gofer, which
-// only fetches photos saved for one of the person's contacts, so the address
-// names the saved photo and asks Gofer for its large version.
+// contact's picture is opened. Gofer only fetches photos saved for one of the
+// person's contacts, so for a Google photo the address names the saved one and
+// asks Gofer for its large version.
 func contactAvatarPreviewURL(rawURL string) string {
 	rawURL = strings.TrimSpace(rawURL)
 	if _, ok := GoogleAvatarLargeURL(rawURL); ok {
@@ -10856,7 +10856,7 @@ func ContactEditorCoreFields(contact *models.Contact, accounts []models.Account)
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var454 string
-			templ_7745c5c3_Var454, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(contactAvatarRenderURL(contact.AvatarURL))).ResolveURL(ctx)
+			templ_7745c5c3_Var454, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(ContactAvatarRenderURL(contact.AvatarURL))).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/contacts.templ`, Line: 3308, Col: 69}
 			}
@@ -14867,7 +14867,7 @@ func ContactHeaderAvatar(contact models.Contact) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var651 string
-				templ_7745c5c3_Var651, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(contactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL)))).ResolveURL(ctx)
+				templ_7745c5c3_Var651, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(ContactAvatarRenderURL(contactAvatarPreviewURL(contact.AvatarURL)))).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/contacts.templ`, Line: 3973, Col: 113}
 				}
@@ -14981,7 +14981,7 @@ func ContactHeaderAvatar(contact models.Contact) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var657 string
-				templ_7745c5c3_Var657, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(contactAvatarRenderURL(contact.AvatarURL))).ResolveURL(ctx)
+				templ_7745c5c3_Var657, templ_7745c5c3_Err = templruntime.NewAttributeExpression(imageSrc(ContactAvatarRenderURL(contact.AvatarURL))).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/views/contacts.templ`, Line: 3978, Col: 62}
 				}

@@ -22,6 +22,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func TestOwnedAvatarWarmupSharesWorkerAndScopesEvents(t *testing.T) {
@@ -312,6 +313,90 @@ func TestOwnedProviderAvatarCentralProfileAndStaleResponse(t *testing.T) {
 				t.Fatal("stale provider photo exposed", r.Code, r.Body.String())
 			}
 		})
+	}
+}
+
+// A contact's photo can be on any server. Gofer downloads it, only when it is
+// saved on one of the person's contacts, and never passes on anything but an
+// image.
+func TestOwnedContactPhotoFromAnyServer(t *testing.T) {
+	f := newOwnedMessageContentFixture(t)
+	f.h.userStorageContext = t.Context()
+	png := "\x89PNG\r\n\x1a\nphoto"
+	save := func(id, photo string) {
+		t.Helper()
+		if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error {
+			_, err := db.SaveContact(t.Context(), "alice", models.Contact{ID: id, Name: id, Email: id + "@example.com", AvatarURL: photo})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, photo, header, body string
+		status                    int
+		fetch                     string
+		code                      int
+		contentType               string
+	}{
+		{"https", "https://photos.example/alex.png", "image/png", png, 200, "https://photos.example/alex.png", 200, "image/png"},
+		{"http", "http://photos.example/alex.png", "image/png", png, 200, "http://photos.example/alex.png", 200, "image/png"},
+		{"space in the address", "https://photos.example/photo?name=Alex Smith", "image/png", png, 200, "https://photos.example/photo?name=Alex%20Smith", 200, "image/png"},
+		{"type not named", "https://photos.example/untyped", "application/octet-stream", png, 200, "https://photos.example/untyped", 200, "image/png"},
+		{"old name of the type", "https://photos.example/alex.jpg", "image/jpg", "jpeg", 200, "https://photos.example/alex.jpg", 200, "image/jpeg"},
+		{"drawing", "https://photos.example/alex.svg", "image/svg+xml", "<svg/>", 200, "https://photos.example/alex.svg", 200, "image/svg+xml"},
+		{"page", "https://photos.example/page", "text/html", "<p>Sign in</p>", 200, "https://photos.example/page", 415, ""},
+		{"page named as an image", "https://photos.example/trick", "image/png, text/html", "<p>Sign in</p>", 200, "https://photos.example/trick", 415, ""},
+		{"sign-in needed", "https://photos.example/private", "text/plain", "no", 401, "https://photos.example/private", 502, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			save("photo-contact", tc.photo)
+			var fetched []string
+			f.h.providerAvatarHTTPClient = &http.Client{Transport: calendarActionTransportFunc(func(r *http.Request) (*http.Response, error) {
+				fetched = append(fetched, r.URL.String())
+				return &http.Response{StatusCode: tc.status, Header: http.Header{"Content-Type": []string{tc.header}}, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+			})}
+			r := httptest.NewRecorder()
+			f.h.handleProviderAvatarImage(r, ownedContentRequest("alice", views.ContactAvatarRenderURL(tc.photo), ""))
+			if r.Code != tc.code || len(fetched) != 1 || fetched[0] != tc.fetch {
+				t.Fatalf("photo = %d %q, fetched %v", r.Code, r.Body.String(), fetched)
+			}
+			if tc.code != 200 {
+				// The browser may remember this for a while.
+				if strings.Contains(r.Body.String(), tc.body) || r.Header().Get("Cache-Control") != "private, max-age=600" {
+					t.Fatalf("refused photo = %q, %v", r.Body.String(), r.Header())
+				}
+				return
+			}
+			if r.Body.String() != tc.body || r.Header().Get("Content-Type") != tc.contentType || r.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(r.Header().Get("Content-Security-Policy"), "sandbox") {
+				t.Fatalf("photo = %q, %v", r.Body.String(), r.Header())
+			}
+			// Another person can't have Gofer download it.
+			r = httptest.NewRecorder()
+			f.h.handleProviderAvatarImage(r, ownedContentRequest("bob", views.ContactAvatarRenderURL(tc.photo), ""))
+			if r.Code != 404 || len(fetched) != 1 {
+				t.Fatalf("photo of someone else's contact = %d, fetched %v", r.Code, fetched)
+			}
+		})
+	}
+
+	// A contact in Trash still shows its photo there.
+	photo := "https://photos.example/trashed.png"
+	save("photo-contact", photo)
+	if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error {
+		count, err := db.TrashContacts(t.Context(), "alice", []string{"photo-contact"})
+		if err == nil && count != 1 {
+			t.Fatalf("moved %d contacts to Trash, want 1", count)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.providerAvatarHTTPClient = photoAddressClient()
+	r := httptest.NewRecorder()
+	f.h.handleProviderAvatarImage(r, ownedContentRequest("alice", views.ContactAvatarRenderURL(photo), ""))
+	if r.Code != 200 || r.Body.String() != photo {
+		t.Fatalf("photo of a contact in Trash = %d %q", r.Code, r.Body.String())
 	}
 }
 

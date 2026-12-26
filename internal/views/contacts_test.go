@@ -333,19 +333,27 @@ func TestContactAvatarPreviewURLRequestsLargerGooglePhoto(t *testing.T) {
 	}
 }
 
-func TestContactAvatarRenderURLProxiesGoogleProviderPhotos(t *testing.T) {
-	raw := "https://lh3.googleusercontent.com/a-/ALV-UjV=s100"
-	got := contactAvatarRenderURL(raw)
-	if !strings.HasPrefix(got, "/api/provider-avatar?url=") || !strings.Contains(got, "lh3.googleusercontent.com") {
-		t.Fatalf("render URL = %q, want provider avatar proxy", got)
+// The browser never gets the web address of a contact's photo to load, not
+// even one that Gofer can't read.
+func TestContactAvatarRenderURLLoadsWebPhotosThroughGofer(t *testing.T) {
+	for _, raw := range []string{
+		"https://lh3.googleusercontent.com/a-/ALV-UjV=s100",
+		"https://photos.example/jane.jpg?size=50&v=2",
+		"http://photos.example/jane.jpg",
+		"HTTPS://photos.example/jane.jpg",
+		"https://photos.example/100%.jpg",
+	} {
+		if got, want := ContactAvatarRenderURL(raw), "/api/provider-avatar?url="+url.QueryEscape(raw); got != want {
+			t.Errorf("render URL = %q, want %q", got, want)
+		}
 	}
 
 	for _, raw := range []string{
+		"",
 		"/api/avatars/hash",
 		"data:image/png;base64,abc",
-		"https://photos.example/jane.jpg",
 	} {
-		if got := contactAvatarRenderURL(raw); got != raw {
+		if got := ContactAvatarRenderURL(raw); got != raw {
 			t.Fatalf("render URL = %q, want %q unchanged", got, raw)
 		}
 	}

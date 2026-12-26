@@ -20,7 +20,7 @@ Gofer is pre-1.0. Security fixes go into the latest release only, so please upgr
 
 **Gofer logins.** Passwords are hashed with Argon2id and checked against a list of common passwords. Login attempts are throttled. MFA is available with passkeys (WebAuthn) or TOTP, and in managed mode admins can require it. Session cookies are `HttpOnly` and `SameSite`, and state-changing requests are protected against CSRF.
 
-**Reading mail.** Message bodies are rendered in a sandboxed iframe under a strict Content Security Policy: scripts in the message don't run, forms can't submit, and nothing loads from outside Gofer. Remote images are blocked by default. When you allow them, Gofer downloads them on the server and serves them from its own address, so the sender doesn't see your browser. Links to attachments and inline images are signed and only work for their own message.
+**Reading mail.** Message bodies are rendered in a sandboxed iframe under a strict Content Security Policy: scripts in the message don't run, forms can't submit, and nothing loads from outside Gofer. Remote images are blocked by default. When you allow them, Gofer downloads them on the server and serves them from its own address, so the sender doesn't see your browser. Contact photos that are web addresses are loaded the same way. Links to attachments and inline images are signed and only work for their own message.
 
 **Outgoing connections.** Gofer refuses to connect to private network addresses unless an admin approves them. This stops a malicious account or calendar URL from reaching other services on your network.
 
