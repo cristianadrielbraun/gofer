@@ -1737,6 +1737,13 @@ func (db *DB) UpsertSyncMessages(ctx context.Context, msgs []SyncMessage) error 
 			var saved string
 			err := tx.QueryRowContext(ctx, `SELECT internet_message_id FROM messages WHERE account_id = ? AND internet_message_id = ?`,
 				m.AccountID, "<"+m.MessageID+">").Scan(&saved)
+			if errors.Is(err, sql.ErrNoRows) && m.IsDraft {
+				// ResetFolderUIDState drops the message but not the record of
+				// the draft's upload. An editor still open on the draft saves
+				// and discards it under that name.
+				err = tx.QueryRowContext(ctx, `SELECT draft_key FROM imap_draft_states WHERE account_id = ? AND draft_key = ?`,
+					m.AccountID, "<"+m.MessageID+">").Scan(&saved)
+			}
 			if err == nil {
 				m.MessageID = saved
 			} else if !errors.Is(err, sql.ErrNoRows) {
@@ -9652,6 +9659,15 @@ func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValid
 		UPDATE message_folder_state SET remote_uid = NULL, remote_keywords = NULL, synced_at = CURRENT_TIMESTAMP
 		WHERE folder_id = ?`, folderID); err != nil {
 		return fmt.Errorf("reset kept message UIDs: %w", err)
+	}
+
+	// A draft saved in Gofer keeps its server copy's UID apart from the
+	// folder. Forgetting it here lets the next save or discard remove the copy
+	// under the UID the sync finds.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE imap_draft_states SET remote_uid = 0, uid_validity = 0, updated_at = CURRENT_TIMESTAMP
+		WHERE folder_id = ? AND uid_validity != ?`, folderID, uidValidity); err != nil {
+		return fmt.Errorf("reset draft copy UIDs: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,

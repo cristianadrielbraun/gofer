@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,6 +65,19 @@ func TestUserDeletingScheduledMessageCancelsItsSend(t *testing.T) {
 	}
 }
 
+// renumber gives a mailbox's messages new UIDs under a new UIDVALIDITY.
+func (s *routedIMAPServer) renumber(owner, folder string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	box := s.mutationMailboxLocked(owner, folder)
+	renumbered := &routedMutationMailbox{validity: box.validity + 1, flags: map[uint32]map[string]bool{}, origins: map[uint32]uint32{}, raw: map[uint32]string{}}
+	for i, uid := range box.uids {
+		renumbered.uids = append(renumbered.uids, uint32(501+i))
+		renumbered.flags[uint32(501+i)], renumbered.raw[uint32(501+i)] = box.flags[uid], box.raw[uid]
+	}
+	*box = *renumbered
+}
+
 // A server that gives Drafts new UIDs, as after a restore, leaves a scheduled
 // message where it was: in Scheduled, where its send can be canceled.
 func TestUserScheduledMessageStaysWhenDraftsIsRenumbered(t *testing.T) {
@@ -105,16 +119,7 @@ func TestUserScheduledMessageStaysWhenDraftsIsRenumbered(t *testing.T) {
 		t.Fatalf("server holds %d drafts, want 2", copies)
 	}
 
-	server.mu.Lock()
-	box := server.mutationMailboxLocked("alice", "Drafts")
-	box.validity++
-	renumbered := &routedMutationMailbox{validity: box.validity, flags: map[uint32]map[string]bool{}, origins: map[uint32]uint32{}, raw: map[uint32]string{}}
-	for i, uid := range box.uids {
-		renumbered.uids = append(renumbered.uids, uint32(501+i))
-		renumbered.flags[uint32(501+i)], renumbered.raw[uint32(501+i)] = box.flags[uid], box.raw[uid]
-	}
-	*box = *renumbered
-	server.mu.Unlock()
+	server.renumber("alice", "Drafts")
 	sync()
 
 	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
@@ -154,5 +159,55 @@ func TestUserScheduledMessageStaysWhenDraftsIsRenumbered(t *testing.T) {
 	})
 	if status := f.sendStatus(t, "alice", canceledSend).Status; status != storage.OutgoingSendCanceled || smtp.count("alice") != 1 {
 		t.Fatalf("canceled send is %s after %d deliveries, want canceled after 1", status, smtp.count("alice"))
+	}
+}
+
+// Once the server has given Drafts new UIDs, saving a draft again still
+// replaces its copy on the server, and discarding it deletes the copy.
+func TestUserDraftCopiesAreRemovedAfterDraftsIsRenumbered(t *testing.T) {
+	f, server, _ := newUserComposeFixture(t)
+	account := f.accounts["alice"].ID
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled = 1 WHERE id = ?`, account)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sync := func() {
+		t.Helper()
+		if err := f.imap.Sync(t.Context(), "alice", account); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(draftID, body string) {
+		t.Helper()
+		f.compose(t, "alice", "/compose/draft", url.Values{"draft_id": {draftID}, "to": {"recipient@example.com"}, "subject": {"Lunch on Friday?"}, "body": {body}})
+	}
+	save("<discarded@example.com>", "Never mind")
+	save("<edited@example.com>", "Are you free?")
+	sync()
+	server.renumber("alice", "Drafts")
+	sync()
+
+	f.compose(t, "alice", "/compose/draft/discard", url.Values{"draft_id": {"<discarded@example.com>"}})
+	for _, body := range []string{"Are you free at noon?", "Are you free at one?"} {
+		save("<edited@example.com>", body)
+		sync()
+		copies := server.rawCopies("alice", "Drafts")
+		if len(copies) != 1 || !strings.Contains(copies[0], body) {
+			t.Fatalf("after saving %q the server holds %d drafts, want only that one:\n%s", body, len(copies), strings.Join(copies, "\n---\n"))
+		}
+	}
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		page, err := db.GetEmailsRangeForUser(t.Context(), "alice", "drafts", 0, 10)
+		if err != nil {
+			return err
+		}
+		if len(page.Emails) != 1 {
+			return fmt.Errorf("Drafts lists %d messages, want the edited draft", len(page.Emails))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

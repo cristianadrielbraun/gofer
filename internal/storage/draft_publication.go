@@ -76,16 +76,18 @@ func (db *DB) PublishDraft(ctx context.Context, draft DraftMessageInput, stage f
 		// Seed remote identity when editing a draft originally received by IMAP.
 		// Existing tracked state wins, including a revision completed just before
 		// this transaction; never overwrite it with a stale request snapshot.
+		// It has no UID when the server renumbered the folder since.
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(s.remote_uid,0),COALESCE(f.uid_validity,0) FROM message_folder_state s JOIN folders f ON f.id=s.folder_id WHERE s.message_id=? AND s.folder_id=?`, id, draft.FolderID).Scan(&c.Sync.State.RemoteUID, &c.Sync.State.UIDValidity); err != nil {
 			return 0, err
 		}
 		var trackedUID, trackedValidity uint32
 		trackedErr := tx.QueryRowContext(ctx, `SELECT remote_uid,uid_validity FROM imap_draft_states WHERE account_id=? AND draft_key=?`, draft.AccountID, draft.InternetMessageID).Scan(&trackedUID, &trackedValidity)
-		if trackedErr == nil {
+		if trackedErr != nil && trackedErr != sql.ErrNoRows {
+			return 0, trackedErr
+		}
+		if trackedUID > 0 {
 			c.Sync.State.RemoteUID = trackedUID
 			c.Sync.State.UIDValidity = trackedValidity
-		} else if trackedErr != sql.ErrNoRows {
-			return 0, trackedErr
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE messages SET body_text_path=?,body_html_path=?,body_html_original_path='',raw_path=?,has_attachments=? WHERE id=?`, c.TextPath, c.HTMLPath, c.RawPath, showsAttachments(c.Attachments), id); err != nil {
@@ -296,10 +298,11 @@ func (db *DB) discardDraft(ctx context.Context, accountID, draftKey string, deli
 	} else {
 		var trackedUID, trackedValidity uint32
 		trackedErr := tx.QueryRowContext(ctx, `SELECT remote_uid,uid_validity FROM imap_draft_states WHERE account_id=? AND draft_key=?`, accountID, draftKey).Scan(&trackedUID, &trackedValidity)
-		if trackedErr == nil {
-			uid, validity = trackedUID, trackedValidity
-		} else if trackedErr != sql.ErrNoRows {
+		if trackedErr != nil && trackedErr != sql.ErrNoRows {
 			return "", trackedErr
+		}
+		if trackedUID > 0 {
+			uid, validity = trackedUID, trackedValidity
 		}
 		if _, err := queueIMAPDraftDeleteTx(ctx, tx, IMAPDraftState{AccountID: accountID, DraftKey: draftKey, LocalMessageID: id, FolderID: folder, FolderRemoteName: remote, RemoteUID: uid, UIDValidity: validity}); err != nil {
 			return "", err
