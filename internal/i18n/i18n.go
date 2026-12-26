@@ -227,6 +227,21 @@ func format(message string, args []any) string {
 	return strings.NewReplacer(pairs...).Replace(message)
 }
 
+// TranslationTarget is the language mail is translated into: the chosen one,
+// or the interface's when chosen is empty or "auto".
+func TranslationTarget(ctx context.Context, chosen string) string {
+	chosen = strings.TrimSpace(chosen)
+	if chosen != "" && chosen != "auto" {
+		return chosen
+	}
+	locale := FromContext(ctx)
+	if locale == "zh-cn" {
+		return "zh-CN"
+	}
+	base, _, _ := strings.Cut(string(locale), "-")
+	return base
+}
+
 // LanguageName names a language, such as "de" or "zh-CN", in the context's
 // language: "German", "Alemán". Each name is a "language.name.<code>"
 // message; a language without one shows its code.

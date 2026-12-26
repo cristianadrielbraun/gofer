@@ -141,6 +141,9 @@ func calendarVisibleWindow(month views.CalendarMonthData) (time.Time, time.Time)
 }
 
 func calendarSourceNeedsRefresh(source storage.CalendarSource, start, end, now time.Time, interval time.Duration) bool {
+	if source.SyncPaused {
+		return false
+	}
 	if source.SyncState == "syncing" {
 		// A different period still needs a read after the active window finishes.
 		return source.WindowStart == nil || source.WindowEnd == nil || source.WindowStart.After(start) || source.WindowEnd.Before(end)
@@ -152,9 +155,21 @@ func calendarSourceNeedsRefresh(source storage.CalendarSource, start, end, now t
 		source.WindowStart.After(start) || source.WindowEnd.Before(end) || now.Sub(*source.LastSuccessAt) >= interval
 }
 
+// applyCalendarSyncSummary sums up how the calendars' sync is doing. Those of
+// paused accounts are left out, as their last sync only grows older, unless
+// all of them are paused.
 func applyCalendarSyncSummary(ctx context.Context, month *views.CalendarMonthData, sources []storage.CalendarSource) {
 	month.HasSources = len(sources) > 0
 	month.AllSourcesHidden = calendarSourcesAllHidden(sources)
+	syncing := make([]storage.CalendarSource, 0, len(sources))
+	for _, source := range sources {
+		if !source.SyncPaused {
+			syncing = append(syncing, source)
+		}
+	}
+	if month.SyncPaused = month.HasSources && len(syncing) == 0; !month.SyncPaused {
+		sources = syncing
+	}
 	failed := 0
 	statuses := make([]map[string]any, 0, len(sources))
 	for _, source := range sources {
@@ -162,7 +177,8 @@ func applyCalendarSyncSummary(ctx context.Context, month *views.CalendarMonthDat
 		if source.SyncState == "syncing" {
 			month.Syncing = true
 		}
-		if source.SyncState == "failed" {
+		// A paused sync isn't one that needs attention.
+		if source.SyncState == "failed" && !month.SyncPaused {
 			failed++
 		}
 		if source.LastSuccessAt == nil {

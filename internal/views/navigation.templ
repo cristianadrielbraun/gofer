@@ -23,7 +23,7 @@ templ AppNavigationDialogs() {
 // Only sender choices change as accounts are added or removed. Deliver them
 // inertly, so refreshing account metadata cannot overwrite an open draft.
 templ ComposeAccountData(accounts []models.Account) {
-	{{ accounts = sendingAccounts(accounts) }}
+	{{ accounts = SendingAccounts(accounts) }}
 	<template id="compose-account-data">
 		<div data-compose-default-account={ composeDefaultAccountID(accounts) } data-compose-default-name={ composeDefaultName(accounts) } data-compose-default-email={ composeDefaultEmail(accounts) } data-compose-default-identity={ composeDefaultIdentityID(accounts) }>
 			<div data-compose-from-options>

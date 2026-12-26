@@ -164,6 +164,7 @@
     "uploadComposeInlineImages",
     "window.templ.tooltip.open",
     "wizardGo",
+    "wizardNext",
     "wizardServiceNext",
     "wolfEmptyPaneClick",
   ]

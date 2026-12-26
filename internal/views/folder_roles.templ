@@ -11,7 +11,8 @@ import (
 )
 
 // FolderRolesDialog shows which folder an IMAP account uses for each role,
-// and lets a role be given to another folder. Saving swaps FolderRolesPanel.
+// and lets a role be given to another folder. For Local folders it chooses
+// which is the Inbox and which is for spam. Saving swaps FolderRolesPanel.
 templ FolderRolesDialog(data models.FolderRolesData) {
 	@dialog.Dialog(dialog.Props{ID: "folder-roles-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "mobile-page-dialog sm:max-w-xl"}) {
@@ -20,7 +21,11 @@ templ FolderRolesDialog(data models.FolderRolesData) {
 					{ i18n.T(ctx, "settings.account.folder_roles") }
 				}
 				@dialog.Description() {
-					{ i18n.T(ctx, "settings.folder_roles.description") }
+					if accountIsLocalFolders(data.Account) {
+						{ i18n.T(ctx, "settings.folder_roles.local_description") }
+					} else {
+						{ i18n.T(ctx, "settings.folder_roles.description") }
+					}
 				}
 			}
 			@FolderRolesPanel(data)
@@ -37,8 +42,19 @@ func folderRoleMissing(ctx context.Context, role string) string {
 	return ""
 }
 
+// localFolderRoleEffect says what a role does in Local folders.
+func localFolderRoleEffect(ctx context.Context, role string) string {
+	switch role {
+	case "inbox", "junk":
+		return i18n.T(ctx, "settings.folder_roles.local_"+role)
+	}
+	return ""
+}
+
 templ folderRoleIcon(role string) {
 	switch role {
+		case "inbox":
+			@icon.Inbox(icon.Props{Class: "size-4"})
 		case "sent":
 			@icon.Send(icon.Props{Class: "size-4"})
 		case "drafts":
@@ -54,8 +70,10 @@ templ folderRoleIcon(role string) {
 
 // FolderRolesPanel is the form inside the folder roles dialog. Right after
 // saving, or creating a folder for a role, it starts a sync of the account,
-// which moves the roles.
+// which moves the roles. Local folders have nothing to sync: their roles
+// have already moved.
 templ FolderRolesPanel(data models.FolderRolesData) {
+	{{ local := accountIsLocalFolders(data.Account) }}
 	<form
 		id="folder-roles-panel"
 		class="min-w-0 space-y-4"
@@ -71,22 +89,29 @@ templ FolderRolesPanel(data models.FolderRolesData) {
 		<div class="rounded-lg border border-border bg-background/60">
 			<div class="flex items-center gap-3 border-b border-border/60 p-3">
 				<div class="account-color-marker size-4 shrink-0" style={ accountColorStyle(data.Account.Color) } data-account-marker={ data.Account.ID }></div>
-				<p class="min-w-0 flex-1 truncate text-sm font-medium">{ data.Account.Name } &lt;{ data.Account.Email }&gt;</p>
+				<p class="min-w-0 flex-1 truncate text-sm font-medium">
+					{ data.Account.Name }
+					if !local {
+						&lt;{ data.Account.Email }&gt;
+					}
+				</p>
 			</div>
 			<ul class="divide-y divide-border/60">
-				<li class="flex items-center gap-3 p-3 opacity-60" data-folder-role="inbox">
-					<span class="text-muted-foreground">
-						@icon.Inbox(icon.Props{Class: "size-4"})
-					</span>
-					<div class="min-w-0 flex-1">
-						<p class="text-sm font-medium">{ i18n.T(ctx, "folder.inbox") }</p>
-						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.inbox_fixed") }</p>
-					</div>
-					<div class="flex h-9 w-48 shrink-0 items-center gap-2 rounded-md border border-border bg-muted/40 px-3 text-sm text-muted-foreground sm:w-56">
-						@icon.Lock(icon.Props{Class: "size-3.5 shrink-0"})
-						<span class="truncate">INBOX</span>
-					</div>
-				</li>
+				if !local {
+					<li class="flex items-center gap-3 p-3 opacity-60" data-folder-role="inbox">
+						<span class="text-muted-foreground">
+							@folderRoleIcon("inbox")
+						</span>
+						<div class="min-w-0 flex-1">
+							<p class="text-sm font-medium">{ i18n.T(ctx, "folder.inbox") }</p>
+							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.inbox_fixed") }</p>
+						</div>
+						<div class="flex h-9 w-48 shrink-0 items-center gap-2 rounded-md border border-border bg-muted/40 px-3 text-sm text-muted-foreground sm:w-56">
+							@icon.Lock(icon.Props{Class: "size-3.5 shrink-0"})
+							<span class="truncate">INBOX</span>
+						</div>
+					</li>
+				}
 				for _, role := range data.Roles {
 					@folderRoleRow(data, folderRoleSetView{Index: -1, Folders: data.Folders}, role)
 				}
@@ -99,22 +124,28 @@ templ FolderRolesPanel(data models.FolderRolesData) {
 			if data.Error != "" {
 				<p class="text-xs text-destructive" role="alert" data-folder-roles-error>{ data.Error }</p>
 			} else if data.Saved {
-				<p class="text-xs text-muted-foreground" role="status" data-folder-roles-saved>{ i18n.T(ctx, "settings.folder_roles.saved") }</p>
+				<p class="text-xs text-muted-foreground" role="status" data-folder-roles-saved>
+					if local {
+						{ i18n.T(ctx, "settings.folder_roles.local_saved") }
+					} else {
+						{ i18n.T(ctx, "settings.folder_roles.saved") }
+					}
+				</p>
 			} else if data.Created != "" {
 				<p class="text-xs text-muted-foreground" role="status" data-folder-roles-created>{ i18n.T(ctx, "settings.folder_roles.created", "folder", data.Created) }</p>
-			} else {
+			} else if !local {
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.local_note") }</p>
 			}
-			<button type="submit" class="btn-skeuo inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold">
+			<button type="submit" class="btn-skeuo ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold">
 				@icon.Save(icon.Props{Class: "size-3.5"})
 				{ i18n.T(ctx, "common.save") }
 			</button>
 		</div>
-		if data.Saved {
+		if data.Saved && !local {
 			@SettingsAccountMissingFolderRoles(data.Account, true)
 			@FolderRolesMenuAlert(data.Account, true)
 		}
-		if data.Saved || data.Created != "" {
+		if (data.Saved && !local) || data.Created != "" {
 			<button
 				type="button"
 				hidden
@@ -154,14 +185,17 @@ templ folderRolesSharedMailbox(data models.FolderRolesData, set folderRoleSetVie
 }
 
 templ folderRoleRow(data models.FolderRolesData, set folderRoleSetView, role models.FolderRole) {
-	{{ missing := role.Chosen == "" && role.Detected == "" }}
+	{{ local := accountIsLocalFolders(data.Account) }}
+	{{ missing := !local && role.Chosen == "" && role.Detected == "" }}
 	<li class="flex items-center gap-3 p-3" data-folder-role={ role.Role }>
 		<span class={ "text-muted-foreground", templ.KV("text-destructive", missing) }>
 			@folderRoleIcon(role.Role)
 		</span>
 		<div class="min-w-0 flex-1">
 			<p class="text-sm font-medium">{ folderRoleName(ctx, role.Role) }</p>
-			if role.Chosen != "" {
+			if local {
+				<p class="text-xs text-muted-foreground">{ localFolderRoleEffect(ctx, role.Role) }</p>
+			} else if role.Chosen != "" {
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.chosen") }</p>
 			} else if role.Detected != "" {
 				<p class="truncate text-xs text-muted-foreground">{ i18n.T(ctx, "settings.folder_roles.detected", "folder", role.Detected) }</p>

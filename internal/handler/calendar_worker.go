@@ -139,6 +139,9 @@ func (h *Handler) runCalendarSyncTick(ctx context.Context, now time.Time) {
 	}
 send:
 	for _, source := range sources {
+		if source.SyncPaused {
+			continue
+		}
 		next := job{source: source}
 		if source.NextAttemptAt != nil && source.NextAttemptAt.After(now) {
 			mark, known := h.calendarChanges.get(source)
@@ -275,7 +278,7 @@ func calendarSyncPayload(source storage.CalendarSource, changed, snapshot bool) 
 		"source_id": source.ID, "account_id": source.AccountID,
 		"state": source.SyncState, "attempt": source.SyncAttempt, "error": source.SyncError,
 		"last_synced_at": stamp(source.LastSuccessAt), "next_attempt_at": stamp(source.NextAttemptAt),
-		"changed": changed, "snapshot": snapshot,
+		"changed": changed, "snapshot": snapshot, "paused": source.SyncPaused,
 	}
 }
 

@@ -51,6 +51,34 @@ func syncContactTestMail(t *testing.T, db *DB, userID, name, email string, seenA
 	}
 }
 
+func TestRecentContactEmailsKeepsMessageAccountAndFolder(t *testing.T) {
+	db := mailSearchTestDB(t)
+	if _, err := db.Write().Exec(`
+		UPDATE accounts SET color = '#117755' WHERE id = 'a';
+		UPDATE folders SET shared_mailbox = 'desk@example.org' WHERE id = 'grandchild';
+		UPDATE messages SET from_email = 'sam@example.org' WHERE id IN (1, 5, 9);
+		INSERT INTO message_recipients(message_id, kind, email) VALUES (2, 'to', 'sam@example.org');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	// The same conversation also exists under a different owner. Each
+	// matching message appears once, even when filed in two folders.
+	recent, err := db.RecentContactEmails(t.Context(), "default", " SAM@example.org ", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent) != 2 || recent[0].ID != "2" || recent[0].FolderID != "grandchild" ||
+		recent[1].ID != "1" || recent[1].FolderID != "child" {
+		t.Fatalf("recent messages = %+v", recent)
+	}
+	for _, email := range recent {
+		if email.AccountID != "a" || email.AccountColor != "#117755" || email.ThreadID != "shared" ||
+			email.ThreadCount > 1 || email.MultipleMailboxes || email.InSharedMailbox != (email.ID == "2") {
+			t.Errorf("unexpected account or conversation for message %s: %+v", email.ID, email)
+		}
+	}
+}
+
 func TestMigrateV70SeparatesContactSyncMembershipsFromCards(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "gofer.db")

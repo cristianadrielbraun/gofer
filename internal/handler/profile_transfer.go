@@ -65,6 +65,9 @@ type profilePreferences struct {
 	// AllowedSenders are the hashed addresses of senders whose remote content
 	// is allowed.
 	AllowedSenders []string `json:"allowed_senders,omitempty"`
+	// BlockedSenders are the hashed addresses of senders whose remote content
+	// asks first even when it shows for all other mail.
+	BlockedSenders []string `json:"blocked_senders,omitempty"`
 }
 
 type profileSignature struct {
@@ -95,6 +98,8 @@ type profileAccount struct {
 	SMTPUsername   string `json:"smtp_username,omitempty"`
 	JMAPSessionURL string `json:"jmap_session_url,omitempty"`
 	EmailSync      bool   `json:"email_sync"`
+	// SyncPaused is set while the account's sync is paused.
+	SyncPaused bool `json:"sync_paused,omitempty"`
 	// ScheduledChecks is set when the account chose scheduled checks over
 	// its provider's notifications; older exports leave notifications on.
 	ScheduledChecks bool                      `json:"scheduled_checks,omitempty"`
@@ -119,6 +124,9 @@ type profileKeep struct {
 	// Level is "when_opened", "days:N" or "all", as the Keep mail dialog
 	// offers them.
 	Level string `json:"level"`
+	// Opened is how long mail stays after it was last opened: "always" or
+	// "days:N". Older exports don't have it.
+	Opened string `json:"opened,omitempty"`
 	// Folders are the folders whose switch differs from what their role
 	// does anyway, by their name on the server, as rules name them.
 	Folders []profileFolderKeep `json:"folders,omitempty"`
@@ -290,11 +298,16 @@ func exportProfile(ctx context.Context, store *config.AccountStore, db *storage.
 		return nil, err
 	}
 	for key, value := range senders {
-		if value == "1" {
-			file.Preferences.AllowedSenders = append(file.Preferences.AllowedSenders, strings.TrimPrefix(key, storage.RemoteContentSenderSettingPrefix))
+		sender := strings.TrimPrefix(key, storage.RemoteContentSenderSettingPrefix)
+		switch value {
+		case storage.RemoteContentSenderAllowed:
+			file.Preferences.AllowedSenders = append(file.Preferences.AllowedSenders, sender)
+		case storage.RemoteContentSenderBlocked:
+			file.Preferences.BlockedSenders = append(file.Preferences.BlockedSenders, sender)
 		}
 	}
 	sort.Strings(file.Preferences.AllowedSenders)
+	sort.Strings(file.Preferences.BlockedSenders)
 
 	rules, err := mailRulesData(ctx, db, owner)
 	if err != nil {
@@ -361,7 +374,11 @@ func exportProfileKeep(ctx context.Context, db *storage.DB, owner, provider, acc
 	if err != nil {
 		return nil, fmt.Errorf("read how much mail is kept: %w", err)
 	}
-	keep := &profileKeep{Level: string(level)}
+	opened, err := db.AccountKeepOpened(ctx, owner, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read how long opened mail is kept: %w", err)
+	}
+	keep := &profileKeep{Level: string(level), Opened: views.KeepOpenedValue(opened)}
 	if level == models.KeepContentWhenOpened {
 		keep.Level = views.KeepContentWhenOpenedValue
 	}
@@ -376,19 +393,23 @@ func exportProfileKeep(ctx context.Context, db *storage.DB, owner, provider, acc
 }
 
 // importProfileKeep gives an account how much of its mail the profile keeps
-// on the server, and its folders' switches, in place of its own. A level
-// Gofer doesn't offer, as from a file edited by hand, leaves the account's
-// level as it is; Local folders have none.
+// on the server, how long opened mail stays, and its folders' switches, in
+// place of its own. A choice Gofer doesn't offer, as from a file edited by
+// hand, or that the profile doesn't have, as from an older Gofer, leaves the
+// account's as it is; Local folders have none.
 func importProfileKeep(ctx context.Context, db *storage.DB, owner, accountID string, keep *profileKeep) error {
 	if keep == nil {
 		return nil
 	}
-	value := keep.Level
-	if value == views.KeepContentWhenOpenedValue {
-		value = ""
+	var change storage.KeepMailChange
+	if level, ok := views.ParseKeepContentValue(keep.Level); ok {
+		change.Level = &level
 	}
-	if level, ok := models.ParseKeepContent(value); ok {
-		err := db.SetAccountKeepContentGuarded(ctx, owner, accountID, level, nil)
+	if opened, ok := views.ParseKeepOpenedValue(keep.Opened); ok {
+		change.Opened = &opened
+	}
+	if change != (storage.KeepMailChange{}) {
+		err := db.SetAccountKeepMailGuarded(ctx, owner, accountID, change, nil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("import how much mail is kept: %w", err)
 		}
@@ -431,6 +452,7 @@ func exportProfileAccount(ctx context.Context, store *config.AccountStore, db *s
 		SMTPUsername:      data.SmtpUsername,
 		JMAPSessionURL:    data.JMAPSessionURL,
 		EmailSync:         data.EmailSyncEnabled,
+		SyncPaused:        data.SyncPaused,
 	}
 	push, err := db.ProviderPushEnabled(ctx, account.ID)
 	if err != nil {
@@ -1126,6 +1148,9 @@ func (h *Handler) importProfileAccount(ctx context.Context, owner string, accoun
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
 			return err
 		}
+		if err := db.SetAccountSyncPausedGuarded(ctx, owner, id, account.SyncPaused, nil); err != nil {
+			return err
+		}
 		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {
 			return err
 		}
@@ -1354,7 +1379,12 @@ func importProfilePreferences(ctx context.Context, db *storage.DB, owner string,
 	}
 	for _, sender := range preferences.AllowedSenders {
 		if isHexDigest(sender) {
-			settings[storage.RemoteContentSenderSettingPrefix+sender] = "1"
+			settings[storage.RemoteContentSenderSettingPrefix+sender] = storage.RemoteContentSenderAllowed
+		}
+	}
+	for _, sender := range preferences.BlockedSenders {
+		if isHexDigest(sender) {
+			settings[storage.RemoteContentSenderSettingPrefix+sender] = storage.RemoteContentSenderBlocked
 		}
 	}
 	return db.SetSettings(ctx, owner, settings)
@@ -1621,6 +1651,9 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 			return err
 		}
 		if err := db.SetAccountSenderNameGuarded(ctx, owner, id, account.SenderName, nil); err != nil {
+			return err
+		}
+		if err := db.SetAccountSyncPausedGuarded(ctx, owner, id, account.SyncPaused, nil); err != nil {
 			return err
 		}
 		if err := importProfileCatchAllDomains(ctx, db, owner, id, account.CatchAllDomains); err != nil {

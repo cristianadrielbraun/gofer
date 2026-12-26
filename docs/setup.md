@@ -36,6 +36,8 @@ Configure Calendar under **Settings → Accounts**: enable it for an account, di
 
 For server deployments, use personal or managed authentication, serve the application through an HTTPS reverse proxy, and configure `GOFER_ADDR` and `GOFER_BASE_URL` for your deployment. The listener binds to loopback by default. Set `GOFER_TRUSTED_PROXY_CIDRS` only for your actual proxy peers; use `GOFER_ALLOWED_CIDRS` when you need to restrict client networks.
 
+When `GOFER_BASE_URL` is an `https` address on your own domain and the standard port, Gofer tells browsers to use only HTTPS for that host name for the next year (the `Strict-Transport-Security` header). Browsers apply this to every port of the name, so if you also open something else there over plain HTTP, give Gofer a host name of its own or have your reverse proxy remove the header. To undo it in browsers that already have it, let the proxy send `max-age=0` in its place for a while. Gofer doesn't send the header for IP addresses, other ports, local names, or names from Tailscale or a dynamic DNS service.
+
 To sign in over plain HTTP on a home or office network, see [private network access](./lan-access.md). Public addresses and host names still require HTTPS.
 
 Gofer doesn't connect to servers on private network addresses unless they are approved. If your mail, calendar, or contacts server is on your local network, approve it under Mail security: in Settings, Security for personal and open installations, or in the admin panel in managed mode.
@@ -46,7 +48,7 @@ Gofer looks up sender pictures from Gravatar, Libravatar, BIMI, and the sender d
 
 Set `GOFER_GOOGLE_FONTS=true` to let people pick text and heading fonts from the Google Fonts library under Settings, Appearance. The fonts apply to every style except Express. Gofer fetches the family list, stylesheets and font files itself, keeps them in `google-fonts/` next to the database, and serves them from its own address.
 
-Runtime data is stored in `data/` by default. Protect the data directory, configuration, and secrets, and back them up together before upgrades. Shared databases apply schema migrations at startup, and managed mode converts them to per-user storage as described in [pre-0.5.0-migration.md](./pre-0.5.0-migration.md). Going back to an older version may require restoring its matching backup, and the retained shared database does not include changes made after conversion. I recommend testing your providers and access setup before relying on Gofer for anything critical.
+Runtime data is stored in `data/` by default. Protect the data directory, configuration, and secrets, and back them up together before upgrades. Except on Windows, Gofer creates its databases and message files so that no other user but root can read them, so make the backup as the user Gofer runs as or as root. Shared databases apply schema migrations at startup, and managed mode converts them to per-user storage as described in [pre-0.5.0-migration.md](./pre-0.5.0-migration.md). Going back to an older version may require restoring its matching backup, and the retained shared database does not include changes made after conversion. I recommend testing your providers and access setup before relying on Gofer for anything critical.
 
 ## outlook change notifications
 
@@ -71,6 +73,8 @@ docker compose logs gofer   # shows the first-run setup token
 The image differs from a plain binary in a few defaults: it runs in `personal` mode, listens on all addresses inside the container on port 8090, and keeps its data in the `/data` volume. Every setting from [`.env.example`](../.env.example) can be passed as an environment variable, or from a file with `env_file`.
 
 The example publishes the port on `127.0.0.1` only, for an HTTPS reverse proxy on the same machine. That proxy reaches Gofer through the Docker network gateway, so set `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12` to pass on the real client address. To reach Gofer from other machines without a proxy, publish `"8090:8090"` instead, and see [private network access](./lan-access.md).
+
+The example also limits what the container can do: its file system is read-only outside `/data` and `/tmp`, it runs without extra Linux capabilities and can't gain any, and only the last 30 MB of logs are kept. If you wrote your own `compose.yaml`, copy those lines and the `gofer-tmp` volume over.
 
 If the setup token is lost or expired, rotate it while Gofer is running:
 

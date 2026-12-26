@@ -90,7 +90,7 @@ func syncFetchOptions() *imap.FetchOptions {
 			Specifier: imap.PartSpecifierHeader,
 			HeaderFields: []string{
 				"Date", "Subject", "From", "To", "Cc", "Bcc",
-				"Message-ID", "In-Reply-To", "References", "List-Id",
+				"Message-ID", message.OriginalMessageIDHeader, "In-Reply-To", "References", "List-Id",
 			},
 			Peek: true,
 		}},
@@ -103,6 +103,7 @@ func applySyncHeaders(syncMsg *storage.SyncMessage, dates *messageDateCandidates
 	headers := message.ParseSyncHeaders(raw)
 	syncMsg.Subject = headers.Subject
 	syncMsg.MessageID = headers.MessageID
+	syncMsg.OriginalMessageID = headers.OriginalMessageID
 	syncMsg.InReplyTo = headers.InReplyTo
 	syncMsg.References = headers.References
 	syncMsg.ListID = headers.ListID
@@ -598,18 +599,18 @@ func (c *Client) findUIDByHeaderWithValidity(ctx context.Context, remoteName, he
 	}, nil)
 	var uids []imap.UID
 	searchData, err := searchCmd.Wait()
-	switch {
-	case err == nil:
+	if err == nil {
 		uids = searchData.AllUIDs()
-	case isIMAPCommandRejection(err):
-		// Some servers, Yahoo among them, refuse SEARCH HEADER. Read the
-		// header from the newest messages instead.
+	} else if !isIMAPCommandRejection(err) {
+		return 0, uidValidity, fmt.Errorf("uid search %s %s %s: %w", remoteName, headerName, headerValue, err)
+	}
+	// Yahoo can refuse SEARCH HEADER. QQ Mail accepts it but returns
+	// no matches for Message-ID, even for a copy it just saved.
+	if err != nil || (len(uids) == 0 && strings.EqualFold(headerName, "Message-ID")) {
 		uids, err = c.findUIDsByHeaderFetchLocked(selectData.NumMessages, headerName, headerValue)
 		if err != nil {
 			return 0, uidValidity, fmt.Errorf("find %s %s %s: %w", remoteName, headerName, headerValue, err)
 		}
-	default:
-		return 0, uidValidity, fmt.Errorf("uid search %s %s %s: %w", remoteName, headerName, headerValue, err)
 	}
 
 	if unique && len(uids) > 1 {
@@ -621,8 +622,8 @@ func (c *Client) findUIDByHeaderWithValidity(ctx context.Context, remoteName, he
 	return uint32(uids[0]), uidValidity, nil
 }
 
-// headerFetchWindow bounds the header read that replaces a refused SEARCH
-// HEADER. Callers look for a message they appended themselves, which sits
+// headerFetchWindow bounds the header read after a refused or empty search.
+// Callers look for a message they appended themselves, which sits
 // among the newest in the folder.
 const headerFetchWindow = 200
 
@@ -636,13 +637,19 @@ func (c *Client) findUIDsByHeaderFetchLocked(numMessages uint32, headerName, hea
 	if numMessages > headerFetchWindow {
 		first = numMessages - headerFetchWindow + 1
 	}
+	fields := []string{headerName}
+	var submittedID string
+	if strings.EqualFold(headerName, "Message-ID") {
+		submittedID = message.NormalizeMessageID(headerValue)
+		fields = append(fields, message.OriginalMessageIDHeader)
+	}
 	var seqSet imap.SeqSet
 	seqSet.AddRange(first, numMessages)
 	cmd := c.client.Fetch(seqSet, &imap.FetchOptions{
 		UID: true,
 		BodySection: []*imap.FetchItemBodySection{{
 			Specifier:    imap.PartSpecifierHeader,
-			HeaderFields: []string{headerName},
+			HeaderFields: fields,
 			Peek:         true,
 		}},
 	})
@@ -669,6 +676,9 @@ func (c *Client) findUIDsByHeaderFetchLocked(numMessages uint32, headerName, hea
 					continue
 				}
 				header, _ := textproto.NewReader(bufio.NewReader(bytes.NewReader(append(body, '\r', '\n')))).ReadMIMEHeader()
+				if submittedID != "" && strings.EqualFold(message.NormalizeMessageID(header.Get(message.OriginalMessageIDHeader)), submittedID) {
+					matched = true
+				}
 				for _, value := range header.Values(headerName) {
 					if strings.Contains(strings.ToLower(value), want) {
 						matched = true

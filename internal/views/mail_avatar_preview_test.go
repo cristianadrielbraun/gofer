@@ -33,6 +33,9 @@ func TestMailViewAvatarUsesProfilePicturePreviewWhenAvailable(t *testing.T) {
 			t.Fatalf("rendered avatar missing %q: %s", expected, html)
 		}
 	}
+	if strings.Contains(html, `="https://photos.example`) {
+		t.Fatalf("the browser would load the picture from its own server: %s", html)
+	}
 }
 
 func TestMailViewAvatarKeepsFallbackNonInteractive(t *testing.T) {

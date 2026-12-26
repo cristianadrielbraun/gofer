@@ -104,11 +104,14 @@ func TestSidebarSharedMailboxRemembersFolding(t *testing.T) {
 }
 
 func TestComposeFromMenuLeavesOutIdentitiesPutAside(t *testing.T) {
-	accounts := []models.Account{{ID: "acc", Email: "ana@example.com", Identities: []models.Identity{
+	accounts := []models.Account{{ID: "acc", Provider: "imap", Email: "ana@example.com", Identities: []models.Identity{
 		{ID: "support", Email: "support@example.com", SharedMailbox: "support@example.com", SharedState: "active"},
 		{ID: "sales", Email: "sales@example.com", SharedMailbox: "sales@example.com", SharedState: "disabled"},
 		{ID: "old", Email: "old@example.com", SharedMailbox: "old@example.com", SharedState: "inactive"},
+		{ID: "off", Email: "off@example.com", SharedMailbox: "off@example.com", SharedState: "mailbox_off"},
 		{ID: "manual", Email: "team@example.com"},
+	}}, {ID: "other", Provider: "jmap", Email: "sam@example.org", Identities: []models.Identity{
+		{ID: "other-support", Email: "support@example.com", SharedMailbox: "support@example.com", SharedState: "active"},
 	}}}
 	var buf bytes.Buffer
 	if err := composeFromMenuItems(accounts, "dialog").Render(context.Background(), &buf); err != nil {
@@ -120,10 +123,13 @@ func TestComposeFromMenuLeavesOutIdentitiesPutAside(t *testing.T) {
 			t.Errorf("From menu is missing %s", want)
 		}
 	}
-	for _, gone := range []string{"sales@example.com", "old@example.com"} {
+	for _, gone := range []string{"sales@example.com", "old@example.com", "off@example.com"} {
 		if strings.Contains(html, `data-identity-email="`+gone+`"`) {
 			t.Errorf("From menu offers %s, which is put aside", gone)
 		}
+	}
+	if strings.Count(html, `data-identity-mailbox="support@example.com"`) != 2 || strings.Contains(html, `data-identity-mailbox="team@example.com"`) {
+		t.Error("each account should expose only its own shared mailbox link in the From menu")
 	}
 	if strings.Contains(html, "continue") {
 		t.Error("the menu's markup has stray text")

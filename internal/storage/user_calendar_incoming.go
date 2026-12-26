@@ -344,7 +344,7 @@ const calendarIncomingCandidatesSQL = `WITH invited AS (
  FROM calendar_events e JOIN calendar_sources s ON s.id=e.source_id AND s.user_id=e.user_id
  JOIN accounts a ON a.id=s.account_id AND a.user_id=s.user_id
  JOIN json_each(CASE WHEN json_valid(e.attendees_json) THEN e.attendees_json ELSE '[]' END) guest
- WHERE a.id=? AND a.user_id=? AND a.is_deleting=0 AND a.email_sync_enabled=1
+ WHERE a.id=? AND a.user_id=? AND a.is_deleting=0 AND a.email_sync_enabled=1 AND a.sync_paused=0
  AND s.provider IN ('caldav','jmap') AND s.is_selected=1 AND s.is_deleted=0 AND e.is_deleted=0
  AND e.series_remote_id='' AND lower(e.organizer_email)=lower(a.email_address)
  ) SELECT m.id,invited.user_id,invited.account_id,lower(m.from_email)

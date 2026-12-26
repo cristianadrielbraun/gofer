@@ -1465,7 +1465,7 @@ func TestSettingsAppearanceAttachmentPosition(t *testing.T) {
 				t.Fatal(err)
 			}
 			markup := out.String()
-			for _, want := range []string{"Attachment position", "Top", "Bottom", `name="attachment_position"`, `aria-labelledby="attachment-position-label"`} {
+			for _, want := range []string{"Attachment position", "Show attachments above or below the message.", "Top", "Bottom", `name="attachment_position"`, `aria-labelledby="attachment-position-label"`} {
 				if !strings.Contains(markup, want) {
 					t.Errorf("attachment position control lacks %q", want)
 				}

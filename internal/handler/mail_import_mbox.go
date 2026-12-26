@@ -184,12 +184,16 @@ func (r *mboxReader) rest(first []byte, start int64, keep bool) (mboxMessage, er
 type mailImportMessage struct {
 	Raw       []byte
 	MessageID string
-	Subject   string
-	Date      time.Time
-	Read      bool
-	Flagged   bool
-	Answered  bool
-	Draft     bool
+	// IDTaken is set when the account already has a message under this
+	// Message-ID, which may be a different one. A writer then can't tell by
+	// the Message-ID that this message was saved.
+	IDTaken  bool
+	Subject  string
+	Date     time.Time
+	Read     bool
+	Flagged  bool
+	Answered bool
+	Draft    bool
 }
 
 // mboxStateHeaders are the headers mail apps write into mbox files to keep a

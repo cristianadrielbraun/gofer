@@ -26,6 +26,8 @@ type FolderEmptyResult struct {
 	NoTrash             bool
 	MissingTrash        *SharedFolderMissingError
 	MissingTrashAccount string
+	// Sends says what emptying did to sends still waiting on the messages.
+	Sends DeletedSendOutcome
 }
 
 // EmptyFolderForUser empties Trash for good or moves everything in Spam to
@@ -146,14 +148,16 @@ func (db *DB) EmptyFolderForUser(ctx context.Context, folderID, userID string, a
 			if err != nil {
 				return result, err
 			}
+			var outcome DeletedSendOutcome
 			if destination == "" {
-				err = db.permanentlyDeleteMessagesAndQueue(ctx, chunk, group.folder.FolderID, userID)
+				outcome, err = db.permanentlyDeleteMessagesAndQueue(ctx, chunk, group.folder.FolderID, userID)
 			} else {
-				err = db.moveMessagesAndQueue(ctx, chunk, group.folder.FolderID, destination, userID)
+				outcome, err = db.moveMessagesAndQueue(ctx, chunk, group.folder.FolderID, destination, userID)
 			}
 			if err != nil {
 				return result, err
 			}
+			result.Sends.Add(outcome)
 			result.Removed += len(chunk)
 		}
 		result.Folders = append(result.Folders, group.folder)

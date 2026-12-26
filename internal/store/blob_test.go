@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -124,5 +125,49 @@ func TestMessageFileSizesAddUpEachMessage(t *testing.T) {
 	}
 	if _, err := store.MessageFileSizes(".."); err == nil {
 		t.Fatal("MessageFileSizes(\"..\") read outside the blob directory")
+	}
+}
+
+func TestStoredFilesAreClosedToOtherUsers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows doesn't keep Unix permissions")
+	}
+	root := filepath.Join(t.TempDir(), "accounts")
+	store := NewBlobStore(root)
+	data := []byte("Lunch on Friday?")
+	if _, err := store.StoreRaw(t.Context(), "account", 1, data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StoreAttachment(t.Context(), "account", 1, 1, "menu.txt", bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.StoreComposeAttachment(t.Context(), "owner", "menu.txt", bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.StoreRemoteAsset("account", 1, "https://example.com/menu.png", data); err != nil {
+		t.Fatal(err)
+	}
+	files := 0
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		want := fs.FileMode(0600)
+		if entry.IsDir() {
+			want = 0700
+		} else {
+			files++
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s is %v, want %v", path, got, want)
+		}
+		return nil
+	})
+	if err != nil || files != 4 {
+		t.Fatalf("checked %d files, %v", files, err)
 	}
 }

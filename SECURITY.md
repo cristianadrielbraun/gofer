@@ -20,7 +20,7 @@ Gofer is pre-1.0. Security fixes go into the latest release only, so please upgr
 
 **Gofer logins.** Passwords are hashed with Argon2id and checked against a list of common passwords. Login attempts are throttled. MFA is available with passkeys (WebAuthn) or TOTP, and in managed mode admins can require it. Session cookies are `HttpOnly` and `SameSite`, and state-changing requests are protected against CSRF.
 
-**Reading mail.** Message bodies are rendered in a sandboxed iframe under a strict Content Security Policy: scripts in the message don't run, forms can't submit, and nothing loads from outside Gofer. Remote images are blocked by default. When you allow them, Gofer downloads them on the server and serves them from its own address, so the sender doesn't see your browser. Links to attachments and inline images are signed and only work for their own message.
+**Reading mail.** Message bodies are rendered in a sandboxed iframe under a strict Content Security Policy: scripts in the message don't run, forms can't submit, and nothing loads from outside Gofer. Remote images are blocked by default. When you allow them, Gofer downloads them on the server and serves them from its own address, so the sender doesn't see your browser. Contact photos that are web addresses are loaded the same way. Links to attachments and inline images are signed and only work for their own message.
 
 **Outgoing connections.** Gofer refuses to connect to private network addresses unless an admin approves them. This stops a malicious account or calendar URL from reaching other services on your network.
 
@@ -28,7 +28,7 @@ Gofer is pre-1.0. Security fixes go into the latest release only, so please upgr
 
 ## what Gofer doesn't protect against
 
-- **Open mode has no login.** The default `GOFER_AUTH_MODE=open` is meant for local use only. Anyone who can reach the port can read your mail. Use `personal` or `managed` mode for anything reachable from another machine.
+- **Open mode has no login.** Gofer runs in `personal` mode by default, which asks you to sign in. Open mode only applies if you set `GOFER_AUTH_MODE=open`, or the older `GOFER_AUTH_ENABLED=false` without a `GOFER_AUTH_MODE`. It's meant for local use only: anyone who can reach the port can read your mail. Use `personal` or `managed` mode for anything reachable from another machine.
 - **Access to the data directory.** By default, `secret.key` sits next to the databases. Anyone who can read `data/` can decrypt your stored credentials. Set `GOFER_SECRET_KEY` to keep the key out of that directory, and protect your backups as carefully as the server.
 - **A compromised server.** Gofer needs to decrypt your credentials to sync mail, so someone with control of the running process or host can get them too.
 - **Plain HTTP.** Serve Gofer over HTTPS through a reverse proxy. `GOFER_ALLOW_INSECURE_LAN=true` sends session cookies unencrypted on your local network. Only use it if you trust that network.

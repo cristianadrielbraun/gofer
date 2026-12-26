@@ -236,6 +236,13 @@ func (h *Handler) finishSharedMailboxChange(w http.ResponseWriter, r *http.Reque
 // its shared mailboxes and brings in or leaves out their mail.
 func (h *Handler) startSharedMailboxSync(ctx context.Context, accountID string) {
 	if h.userIMAP != nil {
+		// A paused account only syncs when the person asks, as they do here.
+		if h.accountSyncPaused(ctx, accountID) {
+			if _, _, err := h.userIMAP.StartManualSync(ctx, h.userID(ctx), []string{accountID}); err != nil {
+				log.Printf("shared mailboxes account=%s: sync: %v", accountID, err)
+			}
+			return
+		}
 		if err := h.userIMAP.QueueAccount(ctx, accountID); err != nil {
 			log.Printf("shared mailboxes account=%s: queue a sync: %v", accountID, err)
 		}

@@ -13,8 +13,8 @@ import (
 )
 
 // SettingsLocalFoldersCard is Local folders in the Accounts settings list:
-// its place and color, whether it's enabled, and a reminder that its mail
-// is kept only on this server. Disabled, it leaves the sidebar, the unified
+// its place and color, whether it's enabled, the roles of its folders, and a
+// reminder that its mail is kept only on this server. Disabled, it leaves the sidebar, the unified
 // folders, search and the places mail can go, but keeps its mail.
 templ SettingsLocalFoldersCard(account models.Account) {
 	<div
@@ -61,7 +61,9 @@ templ SettingsLocalFoldersCard(account models.Account) {
 							}) {
 								@icon.EllipsisVertical(icon.Props{Class: "size-4"})
 							}
-							@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet w-48 normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
+							@dropdownmenu.Content(dropdownmenu.ContentProps{Side: dropdownmenu.SideBottom, Align: dropdownmenu.AlignEnd, Class: "mobile-sheet " + fitMenuWidth + " normal-case tracking-normal", Attributes: templ.Attributes{"data-account-actions-menu": account.ID}}) {
+								@settingsAccountFolderRolesItem(account)
+								@dropdownmenu.Separator()
 								@SettingsAccountMoveItem("up")
 								@SettingsAccountMoveItem("down")
 							}

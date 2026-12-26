@@ -76,7 +76,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		avatarWarmupOwner:        h,
 		jobs:                     h.jobs,
 		userBackfills:            make(map[string]struct{}), contactSyncRunning: make(map[string]struct{}),
-		mailRuleRuns: newMailRuleRuns()}
+		mailRuleRuns: newMailRuleRuns(), mailRuleAges: newMailRuleAgeChecks()}
 	if option.IMAP != nil {
 		if h.blobStore != nil && h.blobStore != option.IMAP.Blobs() {
 			return errors.New("routed compose must use the IMAP blob store")
@@ -93,6 +93,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		// Provider pushes reach the handler that routes to the owners' stores.
 		option.IMAP.OnOutlookServiceChange(routed.OutlookServiceChanged)
 		option.IMAP.OnKeptContentRun(routed.keptContentJob)
+		option.IMAP.OnAccountSynced(routed.mailRuleAges.add)
 		option.IMAP.OnJMAPContactsChange(routed.JMAPContactsChanged)
 		created, updated := routed.userAccountHooks.Created, routed.userAccountHooks.Updated
 		routed.userAccountHooks.Created = func(ctx context.Context, id string) error {
@@ -356,6 +357,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 			routed.StartMailImports(ctx)
 			routed.registerMailImportRoutes(private)
 			routed.StartMailTransfers(ctx)
+			routed.StartMailRuleAgeChecks(ctx)
 			routed.registerMailTransferRoutes(private)
 		}
 		private("POST /api/accounts", routed.handleUserCreateAccount)
@@ -375,6 +377,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)
 		private("POST /api/accounts/{id}/shown", routed.handleUserLocalFoldersShown)
+		private("POST /api/accounts/{id}/sync-paused", routed.handleUserAccountSyncPaused)
 		private("DELETE /api/accounts/{id}", routed.handleUserDeleteAccount)
 		if option.Credentials != nil {
 			private("POST /api/accounts/oauth2/authorize", routed.handleUserAccountOAuthAuthorize)
@@ -393,6 +396,7 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/messages/{id}/translate", routed.handleUserTranslateMessage)
 		private("GET /email/{id}/body/translated", routed.handleUserTranslatedEmailBody)
 		private("POST /api/remote-content/{id}/allow", routed.handleUserAllowRemoteContent)
+		private("POST /api/remote-content/{id}/block-sender", routed.handleBlockRemoteSender)
 		private("GET /api/remote-assets/{messageID}/{filename}", routed.handleUserRemoteAsset)
 		private("POST /api/messages/{id}/refetch", routed.handleUserRefetchBody)
 		private("GET /api/mail/{id}/calendar", routed.handleUserMailCalendarFooter)

@@ -192,15 +192,17 @@ func (s *BlobStore) TryUserFileCleanup(owner string) (release func(), acquired b
 
 type UserFileCleanupResult struct {
 	// Messages counts message directories removed whole: ones of messages
-	// no longer in the database.
-	Uploads, Versions, Messages int
-	Skipped                     bool
+	// no longer in the database, or without saved files there. Replaced
+	// counts files saved straight into a message's directory that newer
+	// ones replaced.
+	Uploads, Versions, Messages, Replaced int
+	Skipped                               bool
 }
 
 // CleanupUserFiles must run under TryUserFileCleanup and a current, complete
 // reference snapshot protected from publication. It visits only supplied owned
 // account directories and the selected owner's uploads. messages lists each
-// account's messages still in the database; see CleanupMessageFiles. Unknown
+// account's messages with saved files; see CleanupMessageFiles. Unknown
 // directories and symlinks are left untouched.
 func (s *BlobStore) CleanupUserFiles(ctx context.Context, owner string, accounts []string, keep map[string]bool, messages map[string]map[int64]bool, olderThan time.Duration) (result UserFileCleanupResult, err error) {
 	if err := ctx.Err(); err != nil {
@@ -254,9 +256,14 @@ func (s *BlobStore) CleanupUserFiles(ctx context.Context, owner string, accounts
 //
 // A version directory goes once no kept path is inside it. A message's whole
 // directory, including files saved straight into it, goes once no kept path
-// is inside it and messages says the account no longer has the message. An
-// account missing from messages keeps such directories. Nothing changed
-// within olderThan is removed, so files still being published stay.
+// is inside it and messages says the account has no saved files for the
+// message: it is gone, or its content was removed from disk. In the
+// directory of a message with kept files, the original, bodies and
+// attachments saved straight into it go once they aren't among those: a
+// version replaced them. Its saved remote images stay, as no kept path names
+// them. An account missing from messages keeps all files saved straight
+// into its messages' directories. Nothing changed within olderThan is
+// removed, so files still being published stay.
 func (s *BlobStore) CleanupMessageFiles(ctx context.Context, accounts []string, keep map[string]bool, messages map[string]map[int64]bool, olderThan time.Duration) (result UserFileCleanupResult, err error) {
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -342,6 +349,11 @@ func (s *BlobStore) cleanupMessageFiles(ctx context.Context, accounts []string, 
 				}
 				// Recent changes keep the directory; its old versions still go.
 			}
+			if known && refs.dirs[blobPathKey(dir)] {
+				if err := removeReplacedFiles(ctx, dir, refs, cutoff, result); err != nil {
+					return err
+				}
+			}
 			versions, err := os.ReadDir(dir)
 			if err != nil {
 				return err
@@ -371,6 +383,45 @@ func (s *BlobStore) cleanupMessageFiles(ctx context.Context, accounts []string, 
 		}
 	}
 	return nil
+}
+
+// removeReplacedFiles removes the old original, bodies and attachments saved
+// straight into a message's directory that nothing refers to any more.
+func removeReplacedFiles(ctx context.Context, dir string, refs fileReferences, cutoff time.Time, result *UserFileCleanupResult) error {
+	remove := func(dir string, named func(string) bool) error {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			path := filepath.Join(dir, entry.Name())
+			if !entry.Type().IsRegular() || !named(entry.Name()) || refs.paths[blobPathKey(path)] {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.ModTime().Before(cutoff) {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			result.Replaced++
+		}
+		return nil
+	}
+	if err := remove(dir, func(name string) bool { return messageFileNames[name] }); err != nil {
+		return err
+	}
+	if !realDirectory(dir, "attachments") {
+		return nil
+	}
+	return remove(filepath.Join(dir, "attachments"), func(string) bool { return true })
 }
 
 // unchangedSince reports whether nothing under path changed after cutoff.

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,14 +82,6 @@ type avatarActiveCheck struct {
 	provider string
 	started  time.Time
 	updated  time.Time
-}
-
-func isAllowedProviderAvatarHost(host string) bool {
-	host = strings.ToLower(strings.TrimSpace(host))
-	return host == "googleusercontent.com" ||
-		strings.HasSuffix(host, ".googleusercontent.com") ||
-		host == "ggpht.com" ||
-		strings.HasSuffix(host, ".ggpht.com")
 }
 
 func (h *Handler) StartAvatarBackfill(ctx context.Context) {
@@ -1238,6 +1231,8 @@ func (h *Handler) serveAvatarImage(w http.ResponseWriter, r *http.Request, rec *
 	_, _ = w.Write(data)
 }
 
+// handleProviderAvatarImage serves the photo of one of the person's contacts
+// that is saved as a web address.
 func (h *Handler) handleProviderAvatarImage(w http.ResponseWriter, r *http.Request) {
 	if h.userStorage != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -1246,13 +1241,23 @@ func (h *Handler) handleProviderAvatarImage(w http.ResponseWriter, r *http.Reque
 		defer stop()
 		r = r.WithContext(ctx)
 	}
-	rawURL := strings.TrimSpace(r.URL.Query().Get("url"))
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || !isAllowedProviderAvatarHost(parsed.Hostname()) {
+	photoURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	h.serveContactPhoto(w, r, photoURL, func() (bool, error) {
+		return h.providerAvatarVisible(r.Context(), photoURL)
+	})
+}
+
+// serveContactPhoto downloads a contact's photo and passes it on, so the
+// server it is on sees Gofer instead of the reader. allowed says whether the
+// reader may see that photo. It is asked again after the download, as the
+// contact can change meanwhile.
+func (h *Handler) serveContactPhoto(w http.ResponseWriter, r *http.Request, photoURL string, allowed func() (bool, error)) {
+	parsed, err := url.Parse(photoURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
 		http.Error(w, i18n.T(r.Context(), "server.error.unsupported_provider_avatar"), http.StatusBadRequest)
 		return
 	}
-	visible, err := h.providerAvatarVisible(r.Context(), rawURL)
+	visible, err := allowed()
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_authorize_provider_avatar"), http.StatusInternalServerError)
 		return
@@ -1264,13 +1269,14 @@ func (h *Handler) handleProviderAvatarImage(w http.ResponseWriter, r *http.Reque
 	// Opening a contact's picture asks for the large version of the saved
 	// photo; the saved address is what was checked above.
 	if r.URL.Query().Get("size") == "large" {
-		if large, ok := views.GoogleAvatarLargeURL(rawURL); ok {
+		if large, ok := views.GoogleAvatarLargeURL(photoURL); ok {
 			if parsed, err = url.Parse(large); err != nil {
 				http.Error(w, i18n.T(r.Context(), "server.error.invalid_provider_avatar"), http.StatusBadRequest)
 				return
 			}
 		}
 	}
+	parsed.RawQuery = encodeQueryLikeBrowser(parsed.RawQuery)
 
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, parsed.String(), nil)
 	if err != nil {
@@ -1282,44 +1288,49 @@ func (h *Handler) handleProviderAvatarImage(w http.ResponseWriter, r *http.Reque
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second, Transport: netguard.ProxySourceTransport(netguard.NewHTTPTransport(privateTargetAllowed(h.db)), h.sharedDefaultProxy)}
 	}
+	// Lets the browser remember for a while that a photo can't be shown,
+	// instead of asking again each time the contact is on screen. Not every
+	// browser does.
+	unavailable := func(key string, status int) {
+		w.Header().Set("Cache-Control", "private, max-age=600")
+		http.Error(w, i18n.T(r.Context(), key), status)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_fetch_provider_avatar"), http.StatusBadGateway)
+		unavailable("server.error.failed_to_fetch_provider_avatar", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		http.Error(w, i18n.T(r.Context(), "server.error.provider_avatar_unavailable"), http.StatusBadGateway)
+		unavailable("server.error.provider_avatar_unavailable", http.StatusBadGateway)
 		return
 	}
-
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
-	switch contentType {
-	case "image/avif", "image/gif", "image/jpeg", "image/png", "image/webp":
-	default:
-		http.Error(w, i18n.T(r.Context(), "server.error.provider_avatar_is_not_a_supported_image"), http.StatusUnsupportedMediaType)
-		return
-	}
-
 	data, err := io.ReadAll(io.LimitReader(resp.Body, providerAvatarMaxBytes+1))
 	if err != nil {
-		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_read_provider_avatar"), http.StatusBadGateway)
+		unavailable("server.error.failed_to_read_provider_avatar", http.StatusBadGateway)
+		return
+	}
+	if len(data) > providerAvatarMaxBytes {
+		unavailable("server.error.provider_avatar_is_too_large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if len(data) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	if len(data) > providerAvatarMaxBytes {
-		http.Error(w, i18n.T(r.Context(), "server.error.provider_avatar_is_too_large"), http.StatusRequestEntityTooLarge)
+	// Some servers name a photo's type wrong or not at all. Browsers show it
+	// anyway, so then its content decides.
+	contentType, ok := avatarresolver.ImageContentType(resp.Header.Get("Content-Type"))
+	if !ok {
+		contentType, ok = avatarresolver.ImageContentType(relayedContentType(data))
+	}
+	if !ok {
+		unavailable("server.error.provider_avatar_is_not_a_supported_image", http.StatusUnsupportedMediaType)
 		return
 	}
-	if h.userStorage != nil {
-		visible, err := h.providerAvatarVisible(r.Context(), rawURL)
-		if err != nil || !visible {
-			http.NotFound(w, r)
-			return
-		}
+	if visible, err := allowed(); err != nil || !visible {
+		http.NotFound(w, r)
+		return
 	}
 
 	w.Header().Set("Content-Type", contentType)
@@ -1656,8 +1667,8 @@ func (h *Handler) handleAvatarSenders(w http.ResponseWriter, r *http.Request) {
 		if providerContactAvatarURL != "" {
 			item.InUse.Status = "found"
 			item.InUse.Source = "provider_contact"
-			item.InUse.AvatarURL = providerContactAvatarURL
-			item.AvatarURL = providerContactAvatarURL
+			item.InUse.AvatarURL = h.adminContactPhotoURL(r, providerContactAvatarURL)
+			item.AvatarURL = item.InUse.AvatarURL
 		} else if row.Status == "found" && (row.StoragePath != "" || len(row.ImageData) > 0) {
 			item.AvatarURL = adminSenderAvatarURL(diagnosticsAPIBase(r), row.EmailHash, row.ExpiresAt)
 			item.InUse.AvatarURL = item.AvatarURL
@@ -1705,6 +1716,45 @@ func adminSenderAvatarURL(base, hash string, expiresAt time.Time) string {
 		return path
 	}
 	return path + "?v=" + strconv.FormatInt(expiresAt.Unix(), 10)
+}
+
+// adminContactPhotoLink is what the signature of a link to a contact's photo
+// names in place of a kind of message file.
+const adminContactPhotoLink = "contact-photo"
+
+// adminContactPhotoURL is where the diagnostics show a contact's photo from. A
+// web address is downloaded by Gofer, as in the person's own pages. The link
+// is signed for whoever reads the list, so it can't be used to have Gofer
+// download any other address.
+func (h *Handler) adminContactPhotoURL(r *http.Request, photoURL string) string {
+	if views.ContactAvatarRenderURL(photoURL) == photoURL {
+		return photoURL
+	}
+	user := auth.GetCurrentUser(r.Context())
+	if user == nil || len(h.messageFileKey) == 0 {
+		return ""
+	}
+	expires := messageFileLinkExpiry()
+	return diagnosticsAPIBase(r) + "/avatars/contact-photo?" + url.Values{
+		"url": {photoURL},
+		"e":   {strconv.FormatInt(expires, 10)},
+		"s":   {h.messageFileSignature(adminContactPhotoLink, user.ID, "", 0, photoURL, expires)},
+	}.Encode()
+}
+
+// handleAdminContactPhoto serves a photo that adminContactPhotoURL signed for
+// the same reader.
+func (h *Handler) handleAdminContactPhoto(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	photoURL := query.Get("url")
+	expires, err := strconv.ParseInt(query.Get("e"), 10, 64)
+	user := auth.GetCurrentUser(r.Context())
+	if err != nil || user == nil || len(h.messageFileKey) == 0 || time.Now().Unix() > expires ||
+		!hmac.Equal([]byte(query.Get("s")), []byte(h.messageFileSignature(adminContactPhotoLink, user.ID, "", 0, photoURL, expires))) {
+		http.NotFound(w, r)
+		return
+	}
+	h.serveContactPhoto(w, r, photoURL, func() (bool, error) { return true, nil })
 }
 
 func (h *Handler) handleRecheckAvatarSender(w http.ResponseWriter, r *http.Request) {

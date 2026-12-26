@@ -111,7 +111,7 @@ func TestSaveOutlookGraphDraftCreatesMIMEDraftAndCachesProviderID(t *testing.T) 
 	to, _ := message.ParseAddressList("recipient@example.com")
 	bcc, _ := message.ParseAddressList("hidden@example.com")
 	h := &Handler{db: db, mailboxAuth: manager}
-	err = h.saveOutlookGraphDraft(ctx, "acc", msgID, &message.OutgoingMessage{
+	returnedID, err := h.saveOutlookGraphDraft(ctx, "acc", msgID, &message.OutgoingMessage{
 		FromEmail: "user@example.com",
 		To:        to,
 		Bcc:       bcc,
@@ -130,8 +130,8 @@ func TestSaveOutlookGraphDraftCreatesMIMEDraftAndCachesProviderID(t *testing.T) 
 	if err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(MAX(remote_message_id), '') FROM message_folder_state WHERE message_id = ?`, msgID).Scan(&providerID); err != nil {
 		t.Fatalf("query provider id: %v", err)
 	}
-	if providerID != "graph-draft-1" {
-		t.Fatalf("remote_message_id = %q, want graph-draft-1", providerID)
+	if providerID != "graph-draft-1" || returnedID != providerID {
+		t.Fatalf("remote_message_id = %q, returned %q, want graph-draft-1", providerID, returnedID)
 	}
 }
 

@@ -210,3 +210,138 @@ func TestFolderRoleChoicesInSharedMailboxes(t *testing.T) {
 		t.Fatalf("after saving without sales: sales %q, support's Papierkorb %q, own bin %q", got["sales_bin"], got["sup_papierkorb"], got["own_bin"])
 	}
 }
+
+// One of the Local folders can be made the Inbox and one the Spam folder.
+// With no sync to follow, the role, icon and place change at once, and go
+// back when the role goes to another folder or to none.
+func TestLocalFolderRoleChoices(t *testing.T) {
+	db := newLocalFoldersTestDB(t)
+	ctx := t.Context()
+	account, err := db.EnsureLocalFoldersAccount(ctx, "robin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sams, err := db.EnsureLocalFoldersAccount(ctx, "sam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, trash := LocalFolderID(account, "archive"), LocalFolderID(account, "trash")
+	received, unwanted, trips := addLocalTestFolder(t, db, account, "", "Received"), addLocalTestFolder(t, db, account, "", "Unwanted"), addLocalTestFolder(t, db, account, "", "Trips")
+	discarded := addLocalTestFolder(t, db, account, trash, "Discarded")
+	inDiscarded := addLocalTestFolder(t, db, account, discarded, "Deeper")
+	samsFolder := addLocalTestFolder(t, db, sams, "", "Received")
+
+	// state is each folder's role, chosen role and icon, in the order the
+	// sidebar lists them.
+	state := func() []string {
+		t.Helper()
+		rows, err := db.Read().QueryContext(ctx, `SELECT name || ' ' || role || ' ' || role_choice || ' ' || icon FROM folders
+			WHERE account_id = ? AND parent_id IS NULL ORDER BY sort_order, name`, account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, line)
+		}
+		return got
+	}
+	before := state()
+	choose := func(step string, choices map[string]string, want ...string) {
+		t.Helper()
+		if err := db.SetFolderRoleChoices(ctx, "robin", account, choices); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got := state(); !slices.Equal(got, want) {
+			t.Fatalf("%s:\n got %q\nwant %q", step, got, want)
+		}
+	}
+
+	refused := func(when string) {
+		t.Helper()
+		kept := state()
+		for name, attempt := range map[string]struct {
+			user, account string
+			choices       map[string]string
+		}{
+			"Archive":           {"robin", account, map[string]string{"inbox": archive}},
+			"Trash":             {"robin", account, map[string]string{"junk": trash}},
+			"in Trash":          {"robin", account, map[string]string{"inbox": discarded}},
+			"deep in Trash":     {"robin", account, map[string]string{"inbox": inDiscarded}},
+			"another's folder":  {"robin", account, map[string]string{"inbox": samsFolder}},
+			"no such folder":    {"robin", account, map[string]string{"inbox": "gone"}},
+			"one folder twice":  {"robin", account, map[string]string{"inbox": trips, "junk": trips}},
+			"a role to send":    {"robin", account, map[string]string{"sent": trips}},
+			"a fixed role":      {"robin", account, map[string]string{"archive": trips}},
+			"another's account": {"robin", sams, map[string]string{"inbox": samsFolder}},
+		} {
+			if err := db.SetFolderRoleChoices(ctx, attempt.user, attempt.account, attempt.choices); err != ErrFolderRoleChoice {
+				t.Errorf("%s, %s: SetFolderRoleChoices = %v", when, name, err)
+			}
+		}
+		if got := state(); !slices.Equal(got, kept) {
+			t.Fatalf("%s, refused choices changed the folders:\n got %q\nwant %q", when, got, kept)
+		}
+	}
+	refused("with no roles")
+
+	choose("the first choice", map[string]string{"inbox": received, "junk": unwanted},
+		"Received inbox inbox inbox", "Archive archive  archive", "Unwanted junk junk alert-circle", "Trash trash  trash", "Trips custom  folder")
+	refused("with both roles")
+	choose("the same again", map[string]string{"inbox": received, "junk": unwanted},
+		"Received inbox inbox inbox", "Archive archive  archive", "Unwanted junk junk alert-circle", "Trash trash  trash", "Trips custom  folder")
+	choose("swapped", map[string]string{"inbox": unwanted, "junk": received},
+		"Unwanted inbox inbox inbox", "Archive archive  archive", "Received junk junk alert-circle", "Trash trash  trash", "Trips custom  folder")
+	choose("another Inbox, no Spam", map[string]string{"inbox": trips},
+		"Trips inbox inbox inbox", "Archive archive  archive", "Trash trash  trash", "Unwanted custom  folder", "Received custom  folder")
+	choose("none", nil,
+		"Archive archive  archive", "Trash trash  trash", "Unwanted custom  folder", "Received custom  folder", "Trips custom  folder")
+	if got := len(state()); got != len(before) {
+		t.Fatalf("%d folders, had %d", got, len(before))
+	}
+}
+
+// Mail in the Local folder chosen as the Inbox shows and counts in the
+// unified Inbox, unless Local folders are turned off or left out of it.
+func TestLocalInboxIsInTheUnifiedInbox(t *testing.T) {
+	db := newLocalFoldersTestDB(t)
+	ctx := t.Context()
+	account, err := db.EnsureLocalFoldersAccount(ctx, "robin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := addLocalTestFolder(t, db, account, "", "Received")
+	addLocalTestMessage(t, db, account, received, "Garden plans")
+	check := func(when string, want int) {
+		t.Helper()
+		page, err := db.GetEmailsRangeForUser(ctx, "robin", "inbox", 0, 10)
+		if err != nil || len(page.Emails) != want {
+			t.Errorf("%s: unified Inbox = %+v, %v; want %d", when, page, err, want)
+		}
+		counts, err := db.GetAllFolderUnreadCounts(ctx, "robin")
+		if err != nil || counts["inbox"] != want {
+			t.Errorf("%s: unread in the unified Inbox = %d, %v; want %d", when, counts["inbox"], err, want)
+		}
+	}
+	check("with no Inbox chosen", 0)
+	if err := db.SetFolderRoleChoices(ctx, "robin", account, map[string]string{"inbox": received}); err != nil {
+		t.Fatal(err)
+	}
+	check("chosen", 1)
+	hideLocalFolders(t, db, account, true)
+	check("turned off", 0)
+	hideLocalFolders(t, db, account, false)
+	if err := db.SetUISettings(ctx, "robin", map[string]string{unifiedFolderAccountSettingKey("inbox", account): "false"}); err != nil {
+		t.Fatal(err)
+	}
+	check("left out of the unified Inbox", 0)
+	if err := db.SetFolderRoleChoices(ctx, "robin", account, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("no longer chosen", 0)
+}

@@ -73,7 +73,7 @@ func (h *Handler) repairCachedCalendarBody(ctx context.Context, emailID, account
 	}
 	for _, attachment := range parsed.Attachments {
 		if attachment.ContentType == "text/calendar" {
-			h.storeParsedBody(ctx, parsed, id, accountID)
+			h.storeParsedBody(ctx, &fetchedBody{ParsedMessage: parsed}, id, accountID)
 			return true
 		}
 	}

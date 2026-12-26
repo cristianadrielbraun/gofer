@@ -38,7 +38,7 @@ func TestUserKeepContentDialog(t *testing.T) {
 		t.Fatal("confirm texts", body)
 	}
 	// The default level, stored empty, starts chosen.
-	if body := response.Body.String(); !regexp.MustCompile(`<input[^>]* checked [^>]*value="when_opened"|<input[^>]*value="when_opened"[^>]* checked`).MatchString(body) {
+	if body := response.Body.String(); !regexp.MustCompile(`role="option"[^>]*data-templ-value="when_opened"[^>]* data-selected`).MatchString(body) {
 		t.Fatal("when opened not chosen", body)
 	}
 
@@ -72,6 +72,35 @@ func TestUserKeepContentDialog(t *testing.T) {
 		t.Fatal("download over the limit", response.Code, response.Body.String())
 	}
 
+	// How long opened mail stays is chosen in the same dialog, and saved
+	// beside the level.
+	opened := func(owner, account string) models.KeepOpened {
+		t.Helper()
+		var got models.KeepOpened
+		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
+			var err error
+			got, err = db.AccountKeepOpened(t.Context(), owner, account)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	body := f.request("alice", http.MethodGet, "/api/accounts/"+alice+"/keep-content/manage", "").Body.String()
+	for _, want := range []string{`data-saved-opened="always"`, `data-keep-opened-choice`, `data-keep-opened-confirm-for="days:30"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("dialog without %s: %s", want, body)
+		}
+	}
+	form = url.Values{"level": {"days:90"}, "opened": {"days:30"}}.Encode()
+	response = f.request("alice", http.MethodPost, "/api/accounts/"+alice+"/keep-content", form)
+	if body := response.Body.String(); response.Code != http.StatusOK || !strings.Contains(body, `data-saved-opened="days:30"`) || !strings.Contains(body, `data-saved-value="days:90"`) || strings.Contains(body, `role="alert"`) {
+		t.Fatal("choose 30 days for opened mail", response.Code, body)
+	}
+	if got := opened("alice", alice); got != models.KeepOpenedDays(30) || level("alice", alice) != models.KeepContentDays(90) {
+		t.Fatalf("saved %q and %q, want 30 days and the level unchanged", got, level("alice", alice))
+	}
+
 	// Another person's account is not found, and keeps its level.
 	for _, request := range []struct{ method, path, form string }{
 		{http.MethodGet, "/keep-content/manage", ""},
@@ -84,8 +113,45 @@ func TestUserKeepContentDialog(t *testing.T) {
 			t.Fatal("foreign account", request.method, request.path, response.Code)
 		}
 	}
-	if got := level("bob", bob); got != models.KeepContentWhenOpened {
-		t.Fatalf("bob's level = %q, want unchanged", got)
+	if got := level("bob", bob); got != models.KeepContentWhenOpened || opened("bob", bob) != models.KeepOpenedAlways {
+		t.Fatalf("bob's level = %q, opened = %q, want both unchanged", got, opened("bob", bob))
+	}
+}
+
+// Reading a message records that it was opened, whether it was on disk
+// already or not; resting the pointer on it doesn't.
+func TestUserReadingMailRecordsThatItWasOpened(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	f.useIMAPServer(t, newRoutedIMAPServer(t))
+	opened := func(owner string) (dates int) {
+		t.Helper()
+		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT COUNT(*) FROM opened_messages WHERE message_id = 1 AND found = 0`).Scan(&dates)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return dates
+	}
+	for _, owner := range []string{"alice", "bob"} {
+		if err := f.imap.Sync(t.Context(), owner, f.accounts[owner].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if r := f.request("alice", http.MethodPost, "/api/messages/1/prefetch-body", ""); r.Code != http.StatusNoContent {
+			t.Fatal("prefetch", r.Code, r.Body.String())
+		}
+	}
+	if opened("alice") != 0 {
+		t.Fatal("resting the pointer on a message counted as opening it")
+	}
+	for _, owner := range []string{"alice", "bob"} { // Bob's isn't on disk yet.
+		if r := f.request(owner, http.MethodGet, "/email/1/body", ""); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), owner+"bodyuniquetoken") {
+			t.Fatal("read", owner, r.Code, r.Body.String())
+		}
+		if opened(owner) != 1 {
+			t.Fatalf("%s read a message and it isn't recorded", owner)
+		}
 	}
 }
 

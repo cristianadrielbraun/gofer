@@ -44,6 +44,34 @@ func TestBuildMIMEMessageOmitsBccForSMTPEnvelope(t *testing.T) {
 	}
 }
 
+// Mail with only a Bcc says in To that it leaves its recipients out. With a Cc,
+// or where the provider reads the Bcc from the message, nothing is added.
+func TestBuildMIMEMessageWithoutTo(t *testing.T) {
+	list, _ := ParseAddressList("sam@example.com")
+	for _, tc := range []struct {
+		name  string
+		msg   OutgoingMessage
+		build func(*OutgoingMessage) ([]byte, error)
+		to    string
+	}{
+		{"only Bcc", OutgoingMessage{Bcc: list}, BuildMIMEMessage, "undisclosed-recipients:;"},
+		{"only Cc", OutgoingMessage{CC: list}, BuildMIMEMessage, ""},
+		{"only Bcc for Gmail and Outlook", OutgoingMessage{Bcc: list}, BuildMIMEMessageForGraph, ""},
+	} {
+		msg := tc.msg
+		msg.FromEmail, msg.Subject, msg.TextBody, msg.MessageID = "alex@example.com", "Lunch on Friday?", "See you there", "<lunch@example.com>"
+		raw, err := tc.build(&msg)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		reader := readBuiltMail(t, raw)
+		to, err := reader.Header.AddressList("To")
+		if got := reader.Header.Get("To"); got != tc.to || err != nil || len(to) != 0 {
+			t.Fatalf("%s: To = %q, read as %v, %v", tc.name, got, to, err)
+		}
+	}
+}
+
 func TestBuildMIMEMessageForGraphIncludesBcc(t *testing.T) {
 	to, _ := ParseAddressList("to@example.com")
 	bcc, _ := ParseAddressList("hidden@example.com")
@@ -316,5 +344,70 @@ func TestBuildMIMEMessageWritesReplyToOnlyWhenSet(t *testing.T) {
 	}
 	if readBuiltMail(t, raw).Header.Get("Reply-To") != "" {
 		t.Fatalf("Reply-To written without one: %s", raw)
+	}
+}
+
+func TestWithDateChangesOnlyTheDate(t *testing.T) {
+	to, _ := ParseAddressList("Zoë Example <zoe@example.com>, sam@example.net")
+	raw, err := BuildMIMEMessage(&OutgoingMessage{
+		FromName: "Alex", FromEmail: "alex@example.com", To: to,
+		Subject:   "Lunch on Friday? " + strings.Repeat("Müller’s café ", 12),
+		TextBody:  "Date: not a header\n\nSee you there",
+		HTMLBody:  "<p>See you there</p>",
+		MessageID: "<lunch@example.com>",
+		Date:      time.Date(2031, 5, 2, 9, 30, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dated, err := WithDate(raw, time.Date(2031, 4, 29, 16, 5, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before, after = "Date: Fri, 02 May 2031 09:30:00 +0000\r\n", "Date: Tue, 29 Apr 2031 16:05:00 +0000\r\n"
+	if strings.Count(string(raw), before) != 1 || strings.Count(string(dated), after) != 1 {
+		t.Fatalf("dates:\n%s\n---\n%s", raw, dated)
+	}
+	if strings.Replace(string(dated), after, "", 1) != strings.Replace(string(raw), before, "", 1) {
+		t.Fatalf("more than the date changed:\n%s\n---\n%s", raw, dated)
+	}
+}
+
+func TestWithBccAddsOnlyTheBcc(t *testing.T) {
+	to, _ := ParseAddressList("Zoë Example <zoe@example.com>")
+	bcc, _ := ParseAddressList("Žofie Hidden <zofie@example.com>, sam@example.net")
+	msg := &OutgoingMessage{
+		FromName: "Alex", FromEmail: "alex@example.com", To: to, Bcc: bcc,
+		Subject:   "Lunch on Friday? " + strings.Repeat("Müller’s café ", 12),
+		TextBody:  "Bcc: not a header\n\nSee you there",
+		HTMLBody:  "<p>See you there</p>",
+		MessageID: "<lunch@example.com>",
+		Date:      time.Date(2031, 5, 2, 9, 30, 0, 0, time.UTC),
+	}
+	sent, err := BuildMIMEMessage(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := WithBcc(sent, bcc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := readBuiltMail(t, kept)
+	list, err := reader.Header.AddressList("Bcc")
+	if err != nil || len(list) != 2 || list[0].Name != "Žofie Hidden" || list[0].Address != "zofie@example.com" || list[1].Address != "sam@example.net" {
+		t.Fatalf("Bcc = %v, %v in\n%s", list, err, kept)
+	}
+	field, rest, _ := strings.Cut(string(kept), "\r\n")
+	if !strings.HasPrefix(field, "Bcc: ") || rest != string(sent) {
+		t.Fatalf("more than the Bcc changed:\n%s\n---\n%s", sent, kept)
+	}
+
+	// Without a Bcc, or with one there already, as Gmail and JMAP mail is
+	// built, the message stays as it is.
+	if same, err := WithBcc(sent, nil); err != nil || !bytes.Equal(same, sent) {
+		t.Fatalf("no Bcc changed the message: %v\n%s", err, same)
+	}
+	if same, err := WithBcc(kept, to); err != nil || !bytes.Equal(same, kept) {
+		t.Fatalf("the Bcc already there changed: %v\n%s", err, same)
 	}
 }

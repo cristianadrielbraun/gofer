@@ -34,6 +34,9 @@ func DecodeHeader(s string) string {
 	return out
 }
 
+// OriginalMessageIDHeader is where QQ Mail keeps the submitted Message-ID.
+const OriginalMessageIDHeader = "X-OQ-MSGID"
+
 // SyncHeaders holds what a message list row shows and threads by, read from
 // the message's own header lines rather than from a server's summary of them.
 type SyncHeaders struct {
@@ -49,6 +52,8 @@ type SyncHeaders struct {
 	To        []Recipient
 	CC        []Recipient
 	BCC       []Recipient
+
+	OriginalMessageID string
 }
 
 // ParseSyncHeaders reads the header lines of a message, or a selection of
@@ -67,6 +72,7 @@ func ParseSyncHeaders(raw []byte) SyncHeaders {
 		parsed.Subject = DecodeHeader(header.Get("Subject"))
 	}
 	parsed.MessageID, _ = header.MessageID()
+	parsed.OriginalMessageID = strings.TrimSpace(header.Get(OriginalMessageIDHeader))
 	parsed.InReplyTo, parsed.References = ParseThreadHeaders(raw)
 	parsed.ListID = ParseListID(raw)
 	if date, err := header.Date(); err == nil {

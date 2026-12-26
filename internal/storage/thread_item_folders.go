@@ -16,6 +16,16 @@ func folderPlaceOrderSQL(alias string) string {
 				` + alias + `.sort_order, ` + alias + `.name, ` + alias + `.id`
 }
 
+// threadItemFolderSQL chooses one live copy per expanded message. Prefer
+// a visible copy when the message also remains in a disabled mailbox.
+// The conversation summary must use the same choice as its children.
+func threadItemFolderSQL(message string) string {
+	return `(SELECT f.id FROM message_folder_state copy
+		JOIN folders f ON f.id = copy.folder_id AND f.account_id = ` + message + `.account_id
+		WHERE copy.message_id = ` + message + `.id AND copy.is_deleted = 0
+		ORDER BY ` + sharedMailboxOnSQL("f") + ` DESC, ` + folderPlaceOrderSQL("f") + ` LIMIT 1)`
+}
+
 // ThreadItemFolder is a folder a conversation's message is filed in.
 type ThreadItemFolder struct {
 	Name, Role string
@@ -49,7 +59,7 @@ func (db *DB) ThreadItemFoldersElsewhere(ctx context.Context, userID, here strin
 		FROM message_folder_state s
 		JOIN folders f ON f.id = s.folder_id
 		JOIN accounts a ON a.id = f.account_id
-		WHERE s.is_deleted = 0 AND a.user_id = ? AND s.message_id IN (`+strings.Join(marks, ", ")+`)
+		WHERE s.is_deleted = 0 AND a.user_id = ? AND `+sharedMailboxOnSQL("f")+` AND s.message_id IN (`+strings.Join(marks, ", ")+`)
 		ORDER BY s.message_id, `+folderPlaceOrderSQL("f"), args...)
 	if err != nil {
 		return nil, err

@@ -64,6 +64,29 @@ func TestRemoteResourceDownloaderRefusesPrivateTargets(t *testing.T) {
 	}
 }
 
+// Some image servers refuse the name Go's library gives itself, so Gofer
+// says who it is, also to the server a redirect leads to.
+func TestRemoteResourceDownloaderNamesGofer(t *testing.T) {
+	pickyServer := func(w http.ResponseWriter, r *http.Request) {
+		if agent := r.UserAgent(); agent != "Gofer" {
+			http.Error(w, "unknown client "+agent, http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/moved.png" {
+			http.Redirect(w, r, "/logo.png", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("image"))
+	}
+	server, _ := countingServer(t, pickyServer)
+	download := newRemoteResourceDownloader(approveOnly(server))
+	for _, path := range []string{"/logo.png", "/moved.png"} {
+		if data, err := download(t.Context(), server.URL+path); err != nil || string(data) != "image" {
+			t.Errorf("download %s = %q, %v", path, data, err)
+		}
+	}
+}
+
 // Addresses in mail can have spaces and other characters that browsers
 // percent-encode before they ask for the image. Servers refuse a request
 // with them left as they are.

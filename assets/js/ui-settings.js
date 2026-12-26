@@ -427,11 +427,26 @@ var GoferSettings;
 
     function ratios(value) {
       var parts = value ? String(value).split(",") : [];
-      if (spec.legacyColumnIds && parts.length === spec.legacyColumnIds.length && parts.length !== spec.columns.length) {
-        // Each saved width goes to its column; the new ones get their default.
+      var legacy = spec.legacyColumnIds.find(function (oldIds) { return oldIds.length === parts.length; });
+      if (legacy) {
+        // A drag used to save fractions for visible mail columns only.
+        // In that case, add Account in the same units, even if a hidden
+        // column still has its original weight.
         var defaults = spec.defaultWidths.split(",");
+        if (spec.scrollId === "mail-list-scroll") {
+          var resized = spec.columns.some(function (column) {
+            return !column.fixed && parseFloat(parts[legacy.indexOf(column.id)]) < 1;
+          });
+          if (resized) {
+            var total = 0;
+            spec.columns.forEach(function (column, i) {
+              if (!column.fixed && legacy.indexOf(column.id) !== -1) total += parseFloat(defaults[i]);
+            });
+            defaults[ids.indexOf("account")] /= total;
+          }
+        }
         parts = ids.map(function (id, i) {
-          var old = spec.legacyColumnIds.indexOf(id);
+          var old = legacy.indexOf(id);
           return old === -1 ? defaults[i] : parts[old];
         });
       }
@@ -453,11 +468,10 @@ var GoferSettings;
       for (var k = 0; k < spec.columns.length; k++) {
         if (visible[spec.columns[k].id] && !spec.columns[k].fixed) total += values[k];
       }
-      if (total <= 0) return null;
-
       var columns = [];
       for (var l = 0; l < spec.columns.length; l++) {
         if (!visible[spec.columns[l].id]) continue;
+        if (visible[spec.columns[l].replacedBy]) continue;
         if (spec.columns[l].fixed) {
           columns.push(spec.columns[l].fixed + "px");
           continue;
@@ -714,7 +728,8 @@ var GoferSettings;
 
   var MAIL_TABLE = tableColumnsModel({
     columns: [
-      { id: "accountMarker", fixed: 24 },
+      { id: "accountMarker", fixed: 24, replacedBy: "account" },
+      { id: "account", min: 90 },
       { id: "starred", fixed: 24 },
       { id: "flagColor", fixed: 24 },
       { id: "attachment", fixed: 24 },
@@ -724,11 +739,14 @@ var GoferSettings;
       { id: "subject", min: 140 },
       { id: "date", min: 64 },
     ],
-    legacyColumnIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
+    legacyColumnIds: [
+      ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
+      ["accountMarker", "starred", "flagColor", "attachment", "thread", "from", "to", "subject", "date"],
+    ],
     // The flag color column is off until someone turns it on: most accounts
     // never have a flag color, and the list keeps looking as it did.
     defaultIds: ["accountMarker", "starred", "attachment", "thread", "from", "to", "subject", "date"],
-    defaultWidths: "0.8,0.8,0.8,0.8,1,3,3,5,2",
+    defaultWidths: "0.8,2,0.8,0.8,0.8,1,3,3,5,2",
     fallbackId: "subject",
     scrollId: "mail-list-scroll",
     // Mail's widths also reach rows drawn outside the list (the move preview).
@@ -762,7 +780,7 @@ var GoferSettings;
     defaultIds: ["name", "email", "home", "messages"],
     defaultWidths: "3,2,2,3,2,2,0.8,1.4,1.4,1.4,3,1.4",
     // Widths saved before Created and Edited were columns.
-    legacyColumnIds: ["name", "organization", "title", "email", "phone", "home", "messages", "date", "notes", "sync"],
+    legacyColumnIds: [["name", "organization", "title", "email", "phone", "home", "messages", "date", "notes", "sync"]],
     fallbackId: "name",
     scrollId: "contacts-list-scroll",
     columnsKey: "contacts_table_columns",
@@ -997,26 +1015,7 @@ var GoferSettings;
     style.textContent = css ? ":root{" + css + "}" : "";
   }
 
-  function applyAttachmentPosition(root) {
-    var bottom = _cache.attachment_position === "bottom";
-    root.querySelectorAll(".mail-view-content > [data-mail-attachments]").forEach(function (tray) {
-      var content = tray.parentElement;
-      var details = content.querySelector(":scope > [data-thread-details]");
-      var before = bottom ? null : (details || content.firstElementChild);
-      if (before === tray || tray.nextElementSibling === before) return;
-
-      var focused = tray.contains(document.activeElement) ? document.activeElement : null;
-      content.insertBefore(tray, before);
-      if (!details) {
-        tray.classList.toggle("mb-6", !bottom);
-        tray.classList.toggle("mt-6", bottom);
-      }
-      if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
-    });
-  }
-
   function applySetting(key, value) {
-    if (key === "attachment_position") applyAttachmentPosition(document);
     if (key === "theme") {
       applyTheme(value);
       if (typeof applyEmailBodyTheme === "function") applyEmailBodyTheme();
@@ -1261,10 +1260,6 @@ var GoferSettings;
       area.removeAttribute("data-scrollbar-active");
     }, 1000));
   }, { capture: true, passive: true });
-
-  document.addEventListener("htmx:afterSwap", function (event) {
-    if (_cache.attachment_position === "bottom") applyAttachmentPosition(event.target);
-  });
 
   GoferSettings.init();
 })();

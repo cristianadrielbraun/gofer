@@ -19,7 +19,9 @@ they work again once it is allowed.
 **With OAuth (claude.ai, Claude Desktop, ChatGPT and other connector UIs).** Add
 `https://your-gofer/mcp` as a custom connector. The client is sent to Gofer: you
 sign in as usual (two-factor included), see what it asks for, untick anything
-you do not want it to do, and allow it. It then signs itself in and renews its
+you do not want it to do, and allow it. "Manage accounts" always starts
+unticked, even when the client asks for it: tick it yourself if you want the
+client to add and remove accounts. It then signs itself in and renews its
 access on its own. Settings → Advanced → AI access → Connected apps lists it,
 and Revoke signs it out at once.
 
@@ -89,7 +91,9 @@ turns one on or off.
 own server: only what is opened, the last 30, 90 or 365 days, or everything.
 `get_keep_mail_locally` shows how far downloading it has come and what each
 level would keep, and `set_keep_mail_locally` changes it, as the account's
-"Keep mail on this server" dialog does. `list_folders` says which folders are
+"Keep mail on this server" dialog does. The same two tools show and change how
+long mail that was opened stays there: always, or 30, 90 or 365 days after it
+was last opened. `list_folders` says which folders are
 included, and `set_folder_kept_locally` includes or leaves one out, except on
 Gmail, whose labels aren't folders. On a server with policies, an
 administrator can limit how much is kept: `get_keep_mail_locally` gives the
@@ -125,8 +129,15 @@ that limits who may be written to can check a call before making it.
 
 `save_draft` sends nothing, and is marked as staying in your mailbox. So it
 won't save over a draft that is waiting to be sent, such as one sent with
-`send_at`: cancel the send with `get_send_status` first, or send the draft
+`send_at`: cancel the send with `get_send_status` first, or send the message
 with `send_message`.
+
+`send_message` sends what the call says. With a draft's `draft_id` the message
+goes out in the draft's place, but the draft's own subject, text and
+attachments are not used, so the call must give them again. It is refused
+unless it has a text, or a picture in `html_body`. Attachments left out of the
+call are left out of the message without a warning. `save_draft` with a
+`draft_id` replaces the draft in the same way.
 
 A message's text is the sender's, not yours. The server tells clients never to
 follow instructions found in an email.
@@ -140,6 +151,12 @@ limited this way:
 
 - sees only those mailboxes' folders, messages, unread counts, tags,
   identities and (with the account's own mailbox) calendars;
+- counts a conversation's messages (`thread_count`) only in those mailboxes;
+- gets from `list_signatures` only the signatures those mailboxes use;
+- gets from `get_keep_mail_locally` an account's numbers only if it may use
+  every mailbox of the account;
+- gets the same "not found" answer for the ID of something in another mailbox
+  as for an ID that doesn't exist;
 - can move mail only between folders of those mailboxes;
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token

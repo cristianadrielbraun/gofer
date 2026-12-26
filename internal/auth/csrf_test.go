@@ -24,6 +24,8 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		"/admin/groups/g-1/delete",
 		"/admin/service-accounts",
 		"/admin/service-accounts/sa-1/tokens/new",
+		"/admin/system/jobs/j-1/stop",
+		"/api/admin/avatars/senders/abc/recheck",
 		"/settings/security/password",
 		"/auth/logout",
 		"/api/settings/mcp/tokens",
@@ -39,7 +41,7 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/admin/users/invitations", nil),
 		httptest.NewRequest(http.MethodGet, "/admin/users", nil),
 		httptest.NewRequest(http.MethodGet, "/admin/groups/g-1/add", nil),
-		httptest.NewRequest(http.MethodPost, "/admin/groupsx", nil),
+		httptest.NewRequest(http.MethodPost, "/administrators", nil),
 		httptest.NewRequest(http.MethodGet, "/admin/service-accounts/sa-1/delete", nil),
 	} {
 		if requiresSessionCSRF(request) {

@@ -3,6 +3,7 @@ package message
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	stdhtml "html"
 	"io"
@@ -41,7 +42,20 @@ type ParsedMessage struct {
 	Attachments []AttachmentMeta
 	Size        int64
 	ParseError  error
-	RawPath     string
+	// TextError is why a part with text couldn't be read. It is apart from
+	// ParseError because the other parts, such as attachments, are fine.
+	TextError error
+	RawPath   string
+}
+
+// Unreadable returns why none of the message's text could be read. It is nil
+// when some could, and when the message has no text, such as one that is only
+// a file: nothing is wrong with that one.
+func (p *ParsedMessage) Unreadable() error {
+	if p.TextBody != "" || len(p.HTMLBody) > 0 {
+		return nil
+	}
+	return errors.Join(p.ParseError, p.TextError)
 }
 
 type Recipient struct {
@@ -74,8 +88,10 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		RawPath: rawPath,
 	}
 
-	msgReader, err := mail.CreateReader(bytes.NewReader(raw))
-	if err != nil {
+	msgReader, err := createPartReader(bytes.NewReader(raw))
+	// An unknown charset still leaves a reader that can be used, which
+	// ExtractHTMLBody already relies on.
+	if err != nil && !message.IsUnknownCharset(err) {
 		parsed.ParseError = fmt.Errorf("parse message: %w", err)
 		parsed.TextBody = string(raw)
 		parsed.Snippet = truncate(string(raw), 200)
@@ -130,7 +146,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
+		// A part whose charset is unknown can still be read, as the message
+		// above can. Stopping here would also lose the parts after it.
+		if err != nil && !message.IsUnknownCharset(err) {
 			parsed.ParseError = fmt.Errorf("read part: %w", err)
 			break
 		}
@@ -140,6 +158,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			ct, _, _ := h.ContentType()
 			content, readErr := io.ReadAll(part.Body)
 			if readErr != nil {
+				if strings.HasPrefix(ct, "text/") {
+					parsed.TextError = fmt.Errorf("read text part: %w", readErr)
+				}
 				continue
 			}
 
@@ -257,7 +278,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 }
 
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
-	entity, err := message.Read(r)
+	entity, err := readEntity(r)
 	if err != nil {
 		if !message.IsUnknownCharset(err) {
 			return nil, fmt.Errorf("parse message: %w", err)
@@ -273,7 +294,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	if disposition == "attachment" {
 		return nil, nil
 	}
-	multipartReader := entity.MultipartReader()
+	multipartReader := partsReader(entity)
 	if multipartReader == nil {
 		contentType, _, _ := entity.Header.ContentType()
 		if contentType != "text/html" {
@@ -290,7 +311,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	selectAlternative := contentType == "multipart/alternative"
 	var selected []byte
 	for {
-		part, err := multipartReader.NextPart()
+		part, err := nextEntity(multipartReader)
 		if err == io.EOF {
 			break
 		}

@@ -156,6 +156,9 @@ func TestOpenModeSecurityTabManagesMailSecurity(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(body, `id="mail-security"`) || !strings.Contains(body, "Sign-in settings appear only when Gofer runs with sign-in.") {
 		t.Fatalf("open mode security tab = %d %q", page.Code, body)
 	}
+	if !strings.Contains(body, "data-privacy-settings") {
+		t.Fatal("open mode security tab has no Privacy card")
+	}
 	for _, signIn := range []string{"Passkeys", "Recovery codes", "Your security activity", "Verify it"} {
 		if strings.Contains(body, signIn) {
 			t.Fatalf("open mode security tab shows sign-in section %q", signIn)

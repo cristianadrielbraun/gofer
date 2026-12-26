@@ -90,11 +90,16 @@ func unifiedFolderAccountEnabled(settings map[string]string, folderID, accountID
 	return uiSettingGet(settings, unifiedFolderAccountSettingKey(folderID, accountID), "true") != "false"
 }
 
-func folderDisplayName(ctx context.Context, folderID string) string {
-	for _, folder := range unifiedFolderOptions() {
+// folderDisplayName names a folder as the sidebar does: a unified one,
+// Scheduled, or an account's own.
+func folderDisplayName(ctx context.Context, accounts []models.Account, folderID string) string {
+	for _, folder := range models.VirtualFolders() {
 		if folder.ID == folderID {
-			return i18n.FolderName(ctx, folder.ID, folder.Name)
+			return i18n.FolderName(ctx, folder.Role, folder.Name)
 		}
+	}
+	if folder, ok := mailFolderByID(accounts, folderID); ok {
+		return i18n.FolderName(ctx, folder.Role, folder.Name)
 	}
 	return i18n.T(ctx, "folder.inbox")
 }
@@ -1247,11 +1252,11 @@ func translationProviderSettingValue(value string) string {
 }
 
 func translationLanguageSettingLabel(ctx context.Context, value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		value = "en"
+	name := i18n.LanguageName(ctx, i18n.TranslationTarget(ctx, value))
+	if value = strings.TrimSpace(value); value == "" || value == "auto" {
+		return i18n.T(ctx, "settings.regional.language.auto") + " (" + name + ")"
 	}
-	return i18n.LanguageName(ctx, value)
+	return name
 }
 
 type translationLanguageOption struct {
@@ -1270,6 +1275,7 @@ func translationLanguageOptions(ctx context.Context) []translationLanguageOption
 		{Value: "nl", Label: "Dutch"},
 		{Value: "pl", Label: "Polish"},
 		{Value: "pt", Label: "Portuguese"},
+		{Value: "ro", Label: "Romanian"},
 		{Value: "uk", Label: "Ukrainian"},
 		{Value: "zh-CN", Label: "Chinese"},
 		{Value: "ja", Label: "Japanese"},
@@ -1388,6 +1394,13 @@ func GroupConversations(settings map[string]string) bool {
 // newest first, like the message list, rather than in reading order.
 func ThreadNewestFirst(settings map[string]string) bool {
 	return uiSettingGet(settings, "thread_order", "newest") != "oldest"
+}
+
+func attachmentPosition(settings map[string]string) string {
+	if settings["attachment_position"] == "bottom" {
+		return "bottom"
+	}
+	return "top"
 }
 
 // EmailBodyStyle is how message bodies look until one is switched in the

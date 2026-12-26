@@ -134,10 +134,10 @@ func TestMCPOAuthFlow(t *testing.T) {
 		}
 	}
 	rec := authorize(http.MethodPost, allow)
-	location, _ := url.Parse(rec.Header().Get("Location"))
+	location := mustOutsideAddress(t, rec)
 	code := location.Query().Get("code")
-	if rec.Code != http.StatusFound || code == "" || location.Query().Get("state") != "xyz" || location.Host != "claude.example" {
-		t.Fatalf("allow = %d %q", rec.Code, rec.Header().Get("Location"))
+	if code == "" || location.Query().Get("state") != "xyz" || location.Host != "claude.example" {
+		t.Fatalf("allow leads to %q", location)
 	}
 
 	exchange := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://claude.example/callback"}, "client_id": {clientID}, "code_verifier": {strings.Repeat("w", 50)}}
@@ -146,7 +146,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 	}
 	// A code is used once, even after a failed try; get another.
 	rec = authorize(http.MethodPost, allow)
-	location, _ = url.Parse(rec.Header().Get("Location"))
+	location = mustOutsideAddress(t, rec)
 	exchange.Set("code", location.Query().Get("code"))
 	exchange.Set("code_verifier", verifier)
 	status, tokens := postForm("/oauth/token", exchange)
@@ -181,7 +181,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 		t.Fatal("the tokens of a code used twice still work")
 	}
 	rec = authorize(http.MethodPost, allow)
-	location, _ = url.Parse(rec.Header().Get("Location"))
+	location = mustOutsideAddress(t, rec)
 	exchange.Set("code", location.Query().Get("code"))
 	status, tokens = postForm("/oauth/token", exchange)
 	access, _ = tokens["access_token"].(string)
@@ -244,6 +244,88 @@ func TestMCPOAuthFlow(t *testing.T) {
 	}
 }
 
+// An app that asks to manage accounts doesn't find that ticked: the page
+// says the app asked, and leaves it to the user. A page that comes back
+// with an error keeps every tick the user made.
+func TestMCPOAuthLeavesAccountManagementToTheUser(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	user, err := h.auth.GetUserByID(t.Context(), "owner")
+	if err != nil || user == nil {
+		t.Fatal(err)
+	}
+	signedIn := mcpOwnerSession(t, h, true)
+	_, challenge := oauthPKCE()
+	authorize := func(method, redirect string, change url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		client, err := db.RegisterOAuthClient(t.Context(), "Notes app", []string{redirect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values := url.Values{"client_id": {client.ID}, "redirect_uri": {redirect}, "response_type": {"code"},
+			"state": {"abc"}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+		for name, value := range change {
+			values[name] = value
+		}
+		request := httptest.NewRequest(method, "/oauth/authorize?"+values.Encode(), nil)
+		if method == http.MethodPost {
+			request = httptest.NewRequest(method, "/oauth/authorize", strings.NewReader(values.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		request = request.WithContext(goferauth.ContextWithUser(request.Context(), user))
+		request.AddCookie(signedIn)
+		response := httptest.NewRecorder()
+		h.handleOAuthAuthorize(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s the consent page = %d %q", method, response.Code, response.Header().Get("Location"))
+		}
+		return response
+	}
+	ticked := func(page *httptest.ResponseRecorder) string {
+		var scopes []string
+		for _, box := range regexp.MustCompile(`<input[^>]*data-mcp-consent-scope="([^"]+)"[^>]*>`).FindAllStringSubmatch(page.Body.String(), -1) {
+			if regexp.MustCompile(`\schecked[\s/>]`).MatchString(box[0]) {
+				scopes = append(scopes, box[1])
+			}
+		}
+		return strings.Join(scopes, " ")
+	}
+	const website, app = "https://notes.example.com/callback", "notes.example.com:/callback"
+	const accountsNote, appNote = "data-mcp-consent-accounts", "data-mcp-consent-app"
+
+	for _, test := range []struct{ asked, ticked string }{
+		{strings.Join(MCPScopes, " "), strings.Replace(strings.Join(MCPScopes, " "), MCPScopeAccounts+" ", "", 1)},
+		{MCPScopeAccounts, ""},
+		{MCPScopeMailRead + " " + MCPScopeMailSend, MCPScopeMailRead + " " + MCPScopeMailSend},
+		{"", MCPScopeMailRead},
+	} {
+		page := authorize(http.MethodGet, website, url.Values{"scope": {test.asked}})
+		if got := ticked(page); got != test.ticked {
+			t.Errorf("an app asking for %q finds %q ticked, want %q", test.asked, got, test.ticked)
+		}
+		asked := strings.Contains(test.asked, MCPScopeAccounts)
+		if strings.Contains(page.Body.String(), accountsNote) != asked {
+			t.Errorf("an app asking for %q: the page says it asked to manage accounts %v, want %v", test.asked, !asked, asked)
+		}
+	}
+
+	// No mailbox chosen: the page comes back with what the user ticked.
+	chosen := url.Values{"decision": {"allow"}, "scope": {MCPScopeMailRead, MCPScopeMailSend, MCPScopeAccounts}, "mailbox_choice": {"1"}}
+	if got, want := ticked(authorize(http.MethodPost, website, chosen)), strings.Join(chosen["scope"], " "); got != want {
+		t.Errorf("after an error %q is ticked, want %q", got, want)
+	}
+
+	// An app's own scheme can look like a website, so the page says it
+	// opens an app.
+	if page := authorize(http.MethodGet, app, nil); !strings.Contains(page.Body.String(), appNote) {
+		t.Error("the page doesn't say that an app's own address opens an app")
+	}
+	for _, redirect := range []string{website, "http://127.0.0.1:4321/callback"} {
+		if page := authorize(http.MethodGet, redirect, nil); strings.Contains(page.Body.String(), appNote) {
+			t.Errorf("the page says %s opens an app", redirect)
+		}
+	}
+}
+
 // Allowing an app takes a recent verification, as the security settings
 // do. Without one, Allow gives no code and the page leads to the Security
 // page's verification, which leads back to the same request.
@@ -299,8 +381,8 @@ func TestMCPOAuthAllowNeedsRecentVerification(t *testing.T) {
 	}
 
 	rec = authorize(mcpOwnerSession(t, h, true), http.MethodPost, allow)
-	if location, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusFound || location.Query().Get("code") == "" {
-		t.Fatalf("allow after verifying = %d %q", rec.Code, rec.Header().Get("Location"))
+	if location := mustOutsideAddress(t, rec); location.Query().Get("code") == "" {
+		t.Fatalf("allow after verifying leads to %q", location)
 	}
 }
 

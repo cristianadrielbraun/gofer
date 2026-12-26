@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -176,5 +177,254 @@ func TestMCPLimitedTokenCannotUseOtherMailboxesDrafts(t *testing.T) {
 	message["draft_id"] = "<no-such-draft@example.com>"
 	if _, isErr, text := call("send_message", message); !isErr || !strings.Contains(text, "no draft with that ID") {
 		t.Fatalf("send with an unknown draft: %s", text)
+	}
+}
+
+// A conversation can reach into a mailbox a limited token may not: its count,
+// and whether it is read, come only from the mailboxes the token may reach.
+func TestMCPLimitedTokenCountsOnlyItsMailboxesConversations(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "Support@Example.com")
+	for _, tc := range []struct {
+		name          string
+		mailboxes     []string
+		folder        string
+		count, unread int // of the conversation, as the token should see them
+	}{
+		{"every mailbox", nil, "own-inbox", 3, 1},
+		{"its own mailbox", []string{own}, "own-inbox", 2, 0},
+		{"the shared mailbox", []string{shared}, "support-inbox", 0, 1},
+		{"both mailboxes", []string{own, shared}, "own-inbox", 3, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, _, call := mcpWriteSessionFor(t, tc.mailboxes, MCPScopeMailRead)
+			ctx := t.Context()
+			if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-sent", InternetMessageID: "<answer@example.com>", FromEmail: "owner@example.com", Subject: "Re: Hello there", Snippet: "Of course", ToRecipients: []storage.Recipient{{Email: "customer@example.net"}}}); err != nil {
+				t.Fatal(err)
+			}
+			mcpSaveTestBodies(t, db)
+			// The customer's message, the answer and the shared mailbox's
+			// ticket are one conversation, and only the ticket is unread.
+			if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET thread_id = 'order' WHERE account_id = 'victim-account'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET is_read = (folder_id != 'support-inbox')`); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range []map[string]any{{"folder_id": tc.folder}, {"folder_id": tc.folder, "from": "customer"}} {
+				page, isErr, text := call("list_messages", args)
+				if isErr {
+					t.Fatalf("list_messages %v: %s", args, text)
+				}
+				messages, _ := page["messages"].([]any)
+				if len(messages) != 1 {
+					t.Fatalf("list_messages %v = %+v, want one conversation", args, messages)
+				}
+				row := messages[0].(map[string]any)
+				if got, _ := row["thread_count"].(float64); int(got) != tc.count {
+					t.Errorf("list_messages %v: thread_count = %v, want %d", args, row["thread_count"], tc.count)
+				}
+				read, isErr, text := call("read_message", map[string]any{"message_id": row["id"]})
+				if isErr {
+					t.Fatalf("read_message: %s", text)
+				}
+				if got, _ := read["thread_count"].(float64); int(got) != tc.count {
+					t.Errorf("read_message: thread_count = %v, want %d", read["thread_count"], tc.count)
+				}
+				if read["read"] != (tc.unread == 0) {
+					t.Errorf("read_message: read = %v with %d unread in the token's mailboxes", read["read"], tc.unread)
+				}
+			}
+		})
+	}
+}
+
+// A limited token gets the signatures its mailboxes use, not the others'.
+func TestMCPLimitedTokenListsItsMailboxesSignatures(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	for _, tc := range []struct {
+		name      string
+		mailboxes []string
+		want      string
+	}{
+		{"every mailbox", nil, "Alias Forward New Reply Shared Unused"},
+		{"its own mailbox", []string{own}, "Alias Forward New Reply"},
+		{"the shared mailbox", []string{shared}, "Shared"},
+		{"another account", []string{mcpOwnMailboxKey("second-account")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, _, call := mcpWriteSessionFor(t, tc.mailboxes, MCPScopeMailRead)
+			ctx := t.Context()
+			mcpSecondAccount(t, db)
+			ids := map[string]string{}
+			for _, name := range []string{"New", "Reply", "Forward", "Alias", "Shared", "Unused"} {
+				signature, err := db.SaveSignature(ctx, "owner", models.Signature{Name: name, TextBody: name + " signature"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids[name] = signature.ID
+			}
+			if err := db.SaveAccountSignatureSettings(ctx, "owner", models.AccountSignatureSettings{AccountID: "victim-account", NewSignatureID: ids["New"], ReplySignatureID: ids["Reply"], ForwardSignatureID: ids["Forward"], NewEnabled: true, ReplyEnabled: true, ForwardEnabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.SaveAccountIdentityGuarded(ctx, "owner", models.Identity{AccountID: "victim-account", Name: "Sales", Email: "sales@example.com", SignatureID: ids["Alias"]}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := db.Write().ExecContext(ctx, `UPDATE account_identities SET signature_id = ? WHERE id IN (SELECT identity_id FROM shared_mailbox_identities WHERE mailbox_email = 'support@example.com')`, ids["Shared"]); err != nil {
+				t.Fatal(err)
+			} else if n, _ := result.RowsAffected(); n != 1 {
+				t.Fatalf("the shared mailbox has %d identities", n)
+			}
+			out, isErr, text := call("list_signatures", map[string]any{})
+			if isErr {
+				t.Fatalf("list_signatures: %s", text)
+			}
+			var names []string
+			for _, s := range out["signatures"].([]any) {
+				names = append(names, s.(map[string]any)["name"].(string))
+			}
+			if got := strings.Join(names, " "); got != tc.want {
+				t.Fatalf("signatures = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// mcpSecondAccount adds another account of the owner's, with a folder.
+func mcpSecondAccount(t *testing.T, db *storage.DB) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := db.Write().ExecContext(ctx, `
+		INSERT INTO accounts (id, user_id, provider, email_address, display_name, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, username)
+		VALUES ('second-account', 'owner', 'imap', 'club@example.com', 'Club', '127.0.0.1', 1, 'tls', '127.0.0.1', 1, 'tls', 'club@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+		{ID: "second-inbox", AccountID: "second-account", RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+		{ID: "second-drafts", AccountID: "second-account", RemoteID: "Drafts", Name: "Drafts", Role: "drafts", Selectable: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// To a limited token, an ID of something in another mailbox reads just like
+// an ID of nothing, so it can't find out what those mailboxes hold.
+func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
+	_, db, ticket, call := mcpWriteSessionFor(t, []string{mcpOwnMailboxKey("victim-account")}, MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend)
+	ctx := t.Context()
+	mcpSecondAccount(t, db)
+	for _, draft := range []storage.DraftMessageInput{
+		{AccountID: "victim-account", FolderID: "support-drafts", InternetMessageID: "<refund@example.com>", FromEmail: "support@example.com", Subject: "Refund"},
+		{AccountID: "second-account", FolderID: "second-drafts", InternetMessageID: "<picnic@example.com>", FromEmail: "club@example.com", Subject: "Picnic"},
+	} {
+		if _, err := db.SaveDraftMessage(ctx, draft); err != nil {
+			t.Fatal(err)
+		}
+	}
+	picnic, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "second-account", "<picnic@example.com>")
+
+	type args = map[string]any
+	compose := func(accountID, draftID string) args {
+		return args{"account_id": accountID, "draft_id": draftID, "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours"}
+	}
+	for _, try := range []struct {
+		tool  string
+		none  args
+		other []args
+	}{
+		{"read_message", args{"message_id": "999999"}, []args{{"message_id": ticket}, {"message_id": fmt.Sprint(picnic)}}},
+		{"mark_messages", args{"message_ids": []string{"999999"}, "read": true}, []args{{"message_ids": []string{ticket}, "read": true}}},
+		{"reply_to_message", args{"message_id": "999999", "recipients": []string{"customer@example.net"}, "body": "On it."}, []args{{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."}}},
+		{"forward_message", args{"message_id": "999999", "to": []string{"alex@example.org"}}, []args{{"message_id": ticket, "to": []string{"alex@example.org"}}}},
+		{"list_messages", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
+		{"search_messages", args{"folder_ids": []string{"no-such-folder"}}, []args{{"folder_ids": []string{"support-inbox"}}, {"folder_ids": []string{"second-inbox"}}}},
+		{"mark_folder_read", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
+		{"empty_folder", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-trash"}, {"folder_id": "second-inbox"}}},
+		{"discard_draft", args{"account_id": "victim-account", "draft_id": "<none@example.com>"}, []args{
+			{"account_id": "victim-account", "draft_id": "<refund@example.com>"}, {"account_id": "second-account", "draft_id": "<picnic@example.com>"}, {"account_id": "second-account", "draft_id": "<none@example.com>"}}},
+		{"save_draft", compose("victim-account", "<none@example.com>"), []args{compose("victim-account", "<refund@example.com>")}},
+		{"save_draft", compose("no-such-account", ""), []args{compose("second-account", ""), compose("second-account", "<picnic@example.com>")}},
+		{"list_folders", args{"account_id": "no-such-account"}, []args{{"account_id": "second-account"}}},
+		{"list_identities", args{"account_id": "no-such-account"}, []args{{"account_id": "second-account"}}},
+		{"search_messages", args{"account_id": "no-such-account", "query": "Picnic"}, []args{{"account_id": "second-account", "query": "Picnic"}}},
+	} {
+		_, isErr, want := call(try.tool, try.none)
+		if !isErr || want == "" {
+			t.Fatalf("%s %v isn't refused: %q", try.tool, try.none, want)
+		}
+		for _, other := range try.other {
+			if _, isErr, got := call(try.tool, other); !isErr || got != want {
+				t.Errorf("%s %v = %q, want the answer to an ID of nothing, %q", try.tool, other, got, want)
+			}
+		}
+	}
+	// Nothing was changed on the way.
+	for account, draft := range map[string]string{"victim-account": "<refund@example.com>", "second-account": "<picnic@example.com>"} {
+		if info, err := db.GetDraftProviderInfoInternal(ctx, account, draft); err != nil || info == nil {
+			t.Errorf("draft %s is gone: %v", draft, err)
+		}
+	}
+}
+
+// What is being sent from another mailbox isn't named to a limited token
+// either.
+func TestMCPLimitedTokenCannotSeeOtherMailboxesSends(t *testing.T) {
+	_, db, _, call := mcpWriteSessionFor(t, []string{mcpOwnMailboxKey("victim-account")}, MCPScopeMailSend)
+	ctx := t.Context()
+	mine, isErr, text := call("send_message", map[string]any{"to": []string{"a@example.net"}, "subject": "Lunch on Friday?", "body": "Noon?"})
+	if isErr {
+		t.Fatalf("send_message: %s", text)
+	}
+	id := fmt.Sprint(mine["send_id"])
+	if _, isErr, text := call("get_send_status", map[string]any{"send_id": id}); isErr {
+		t.Fatalf("get_send_status of its own: %s", text)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE outgoing_sends SET envelope_from = 'support@example.com' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	_, _, want := call("get_send_status", map[string]any{"send_id": "no-such-send"})
+	if _, isErr, got := call("get_send_status", map[string]any{"send_id": id, "cancel": true}); !isErr || got != want {
+		t.Fatalf("get_send_status of the shared mailbox's = %q, want %q", got, want)
+	}
+}
+
+// How much mail an account keeps on the server is counted for all of its
+// mailboxes, so a token for only some of them doesn't get it.
+func TestManagedMCPLimitedTokenKeptMailNumbers(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	ctx := t.Context()
+	var ids []string
+	for _, email := range []string{"alex@example.com", "club@example.com"} {
+		account, err := f.accounts.CreateAccount(ctx, managedMCPAlex, &models.CreateAccountRequest{Provider: "imap", EmailAddress: email, DisplayName: "Work",
+			IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Username: email, Password: "synthetic"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, account.ID)
+		f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+			return db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+				{ID: account.ID + "-inbox", AccountID: account.ID, RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+			})
+		})
+	}
+	mine, other := ids[0], ids[1]
+	_, secret, err := f.system.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: managedMCPAlex, Scopes: []string{MCPScopeMailRead}, Mailboxes: []string{mcpOwnMailboxKey(mine)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := mcpConnect(t, f.server, secret)
+	if status, r := mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": mine}); r.IsError || status.AccountID != mine {
+		t.Fatalf("get_keep_mail_locally of the token's account = %+v (%s)", status, mcpResultText(r))
+	}
+	_, none := mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": "no-such-account"})
+	if _, r := mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": other}); !r.IsError || mcpResultText(r) != mcpResultText(none) {
+		t.Fatalf("get_keep_mail_locally of another account = %s", mcpResultText(r))
+	}
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		return db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+			{ID: mine + "-support", AccountID: mine, RemoteID: "Shared Folders/support@example.com/INBOX", Name: "INBOX", Role: "custom", Selectable: true, SharedMailbox: "support@example.com", SharedRole: "inbox"},
+		})
+	})
+	if _, r := mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": mine}); !r.IsError || !strings.Contains(mcpResultText(r), "some of the account's mailboxes") {
+		t.Fatalf("get_keep_mail_locally with a mailbox out of reach = %s", mcpResultText(r))
 	}
 }

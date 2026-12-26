@@ -35,6 +35,9 @@ func (h *Handler) outlookPushSettings(ctx context.Context, accountID string) *mo
 		Available: status.Available,
 		Managed:   h.userIMAP != nil,
 	}
+	if settings.Paused, err = h.db.AccountSyncPaused(ctx, accountID); err != nil {
+		settings.Paused = false
+	}
 	if enabled && status.Available {
 		settings.Subscribed, settings.Expires = status.Subscribed, status.Expires
 		settings.Error, settings.RetryAt = status.Error, status.RetryAt

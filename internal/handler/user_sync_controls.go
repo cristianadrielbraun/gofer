@@ -220,6 +220,20 @@ func (h *Handler) handleUserManualSync(w http.ResponseWriter, r *http.Request) {
 		htmlStatus(w, r, http.StatusBadRequest, "Connect an email account before syncing mail.")
 		return
 	}
+	if r.PathValue("id") == "" {
+		if err := h.withUserDB(r.Context(), owner, func(db *storage.DB) error {
+			var err error
+			ids, err = accountsNotPaused(r.Context(), db, owner, ids)
+			return err
+		}); err != nil {
+			userAccountError(w, r, err)
+			return
+		}
+		if len(ids) == 0 {
+			nothingSyncedPaused(w, r)
+			return
+		}
+	}
 	if len(ids) > 256 {
 		htmlStatus(w, r, http.StatusBadRequest, "Sync up to 256 accounts in one request.")
 		return

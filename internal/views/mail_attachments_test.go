@@ -35,7 +35,7 @@ func TestMailViewAsksForAttachmentsThatComeWithTheBody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			if err := MailViewContent(tc.email, tc.thread).Render(t.Context(), &out); err != nil {
+			if err := MailViewContent(tc.email, tc.thread, nil).Render(t.Context(), &out); err != nil {
 				t.Fatal(err)
 			}
 			doc, err := html.Parse(strings.NewReader(out.String()))
@@ -74,6 +74,59 @@ func TestMailViewAsksForAttachmentsThatComeWithTheBody(t *testing.T) {
 				t.Errorf("lists = %v, want one for each of %d messages", seen, len(tc.files))
 			}
 		})
+	}
+}
+
+func TestMailViewAttachmentPosition(t *testing.T) {
+	files := []models.Attachment{
+		{ID: 1, Filename: "plan.pdf", ContentType: "application/pdf"},
+		{ID: 2, Filename: "sun.png", ContentType: "image/png", Inline: true},
+	}
+	email := &models.Email{ID: "1", Subject: "Note", Attachments: files}
+	thread := []models.ThreadItem{{ID: "1", Attachments: files}, {ID: "2"}}
+	for _, tc := range []struct {
+		name     string
+		thread   []models.ThreadItem
+		setting  string
+		atBottom bool
+	}{
+		{name: "default"},
+		{name: "top", setting: "top"},
+		{name: "invalid", setting: "invalid"},
+		{name: "bottom", setting: "bottom", atBottom: true},
+		{name: "thread bottom", thread: thread, setting: "bottom", atBottom: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			settings := map[string]string{"attachment_position": tc.setting}
+			if err := MailViewContent(email, tc.thread, settings).Render(t.Context(), &out); err != nil {
+				t.Fatal(err)
+			}
+			page := out.String()
+			trayMarker := `data-mail-attachments="1"`
+			tray := strings.Index(page, trayMarker)
+			body := strings.Index(page, "data-email-body-frame")
+			count := strings.Index(page, `id="mail-attachment-count-1"`)
+			if strings.Count(page, trayMarker) != 1 || body < 0 {
+				t.Fatal("expected one attachment tray and a body")
+			}
+			if tc.atBottom {
+				if count < 0 || count >= body || body >= tray || !strings.Contains(page, "1 attachment") {
+					t.Fatal("expected the visible attachment count, body, then tray")
+				}
+			} else if count >= 0 || tray >= body {
+				t.Fatal("expected the attachment tray before the body and no separate count")
+			}
+		})
+	}
+	var refresh bytes.Buffer
+	if err := MailViewAttachmentRefresh(email.ID, files, true).Render(t.Context(), &refresh); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`id="mail-attachment-count-1"`, `hx-swap-oob="true"`, "1 attachment"} {
+		if !strings.Contains(refresh.String(), want) {
+			t.Errorf("lazy attachment response lost %q", want)
+		}
 	}
 }
 

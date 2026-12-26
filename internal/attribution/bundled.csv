@@ -1,7 +1,7 @@
 name,version,license,url,text
 Go standard library,,BSD-3-Clause,https://go.dev,internal/attribution/licenses/go.txt
 SQLite,,Public domain,https://sqlite.org,internal/attribution/licenses/sqlite.txt
-htmx,2.0.4,0BSD,https://htmx.org,internal/attribution/licenses/htmx.txt
+htmx,2.0.11,0BSD,https://htmx.org,internal/attribution/licenses/htmx.txt
 Floating UI,1.7.0,MIT,https://floating-ui.com,internal/attribution/licenses/floating-ui.txt
 shadcn-templ,2.0.2,MIT,https://github.com/axadrn/shadcn-templ,internal/attribution/licenses/shadcn-templ.txt
 shadcn/ui CSS,4.16.0,MIT,https://ui.shadcn.com,internal/attribution/licenses/shadcn.txt

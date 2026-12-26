@@ -33,7 +33,12 @@ func FetchJMAPRawMessage(ctx context.Context, cfg *models.AccountConfig, passwor
 	if len(got.List) == 0 || got.List[0].BlobID == "" {
 		return nil, errors.New("the JMAP server no longer has this email")
 	}
-	email := got.List[0]
+	return downloadJMAPEmail(ctx, client, session, account, got.List[0])
+}
+
+// downloadJMAPEmail downloads the original of an email read with its blobId
+// and size, up to the download limit.
+func downloadJMAPEmail(ctx context.Context, client *jmap.Client, session *jmap.Session, account string, email jmap.Email) ([]byte, error) {
 	limit := message.DownloadLimit(ctx, message.MaxDownloadBytes)
 	if email.Size > limit {
 		return nil, &message.TooLargeError{Size: email.Size, Limit: limit}

@@ -47,7 +47,7 @@ function fixture({enabled = true, changed = false} = {}) {
   const context = vm.createContext({
     URLSearchParams, _editWizStep: 0, _wizardFooterTimers: {},
     document: {getElementById: id => id === 'edit-wizard-track' ? track : root},
-    window: {clearTimeout() {}, setTimeout: callback => callback()},
+    window: {clearTimeout() {}, setTimeout: callback => callback(), getComputedStyle: () => ({transitionDuration: '0.12s'})},
     wizardSkipSending(step, from, skip) { return step === 2 && skip ? (from > 2 ? 1 : 3) : step },
     editAccountChanged: () => changed,
     reconnectMissingFields: () => false,

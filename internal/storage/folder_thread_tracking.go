@@ -392,6 +392,31 @@ func conversationCountSQL(accountID, threadID string) string {
 	) END`
 }
 
+// ConversationInMailboxes counts a conversation's messages in some of an
+// account's mailboxes only, and says whether all of those are read. "" is the
+// account's own mailbox, and any other a shared mailbox's address, compared
+// without case. No mailboxes, or no message in them, is a count of 0.
+func (db *DB) ConversationInMailboxes(ctx context.Context, accountID, threadID string, mailboxes []string) (count int, read bool, err error) {
+	if len(mailboxes) == 0 || threadID == "" {
+		return 0, true, nil
+	}
+	args := []any{accountID, threadID}
+	for _, mailbox := range mailboxes {
+		args = append(args, strings.ToLower(mailbox))
+	}
+	err = db.Read().QueryRowContext(ctx, `
+		SELECT COUNT(DISTINCT m.id), COALESCE(MIN(mfs.is_read), 1)
+		FROM messages m
+		JOIN message_folder_state mfs ON mfs.message_id = m.id AND mfs.is_deleted = 0
+		JOIN folders f ON f.id = mfs.folder_id
+		WHERE m.account_id = ? AND m.thread_id = ?
+		  AND LOWER(f.shared_mailbox) IN (?`+strings.Repeat(", ?", len(mailboxes)-1)+`)`, args...).Scan(&count, &read)
+	if err != nil {
+		return 0, false, fmt.Errorf("count a conversation in some mailboxes: %w", err)
+	}
+	return count, read, nil
+}
+
 func compactStrings(values []string) []string {
 	seen := make(map[string]bool, len(values))
 	out := values[:0:0]

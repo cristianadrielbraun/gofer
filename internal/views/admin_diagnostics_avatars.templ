@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/input"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/tabs"
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -454,12 +455,22 @@ templ AdminProviderCard(provider models.AvatarProviderStats) {
 	</div>
 }
 
+// adminDiagnosticsCSRF proves to the console that a form posting to
+// consolePath came from this session's page. An owner's Settings post to
+// their own addresses, which don't ask for it.
+templ adminDiagnosticsCSRF(scope models.AdminWebmailScope, consolePath string) {
+	if !scope.Owner {
+		<input type="hidden" name="_csrf" value={ auth.CSRFToken(ctx, "POST", consolePath) }/>
+	}
+}
+
 // adminAvatarDiagnosticsActions checks every sender again, stops a check,
 // or shows the status as data.
 templ adminAvatarDiagnosticsActions(status models.AvatarStatus) {
 	<div class="flex flex-wrap items-center justify-end gap-2">
 		if AdminCan(ctx, authz.DiagnosticsOperate) {
 			<form method="post" action={ adminDiagnosticsURL(status.Scope, "/admin/avatar-backfill/recheck") } data-avatar-recheck-form>
+				@adminDiagnosticsCSRF(status.Scope, "/admin/avatar-backfill/recheck")
 				<button
 					type="submit"
 					class="rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200"
@@ -469,6 +480,7 @@ templ adminAvatarDiagnosticsActions(status models.AvatarStatus) {
 				</button>
 			</form>
 			<form method="post" action={ adminDiagnosticsURL(status.Scope, "/admin/avatar-backfill/cancel") } data-avatar-cancel-form>
+				@adminDiagnosticsCSRF(status.Scope, "/admin/avatar-backfill/cancel")
 				<button
 					type="submit"
 					class="rounded-md border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300"

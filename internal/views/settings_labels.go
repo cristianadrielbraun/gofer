@@ -206,7 +206,7 @@ func settingsJoinComma(ctx context.Context, items []string) string {
 // language.
 func folderRoleName(ctx context.Context, role string) string {
 	switch role {
-	case "sent", "drafts", "trash", "archive":
+	case "inbox", "sent", "drafts", "trash", "archive":
 		return i18n.T(ctx, "folder."+role)
 	case "junk":
 		return i18n.T(ctx, "folder.spam")

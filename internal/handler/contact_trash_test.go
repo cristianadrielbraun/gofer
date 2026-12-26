@@ -65,6 +65,27 @@ func TestSingleDeleteMovesTheContactToTheTrash(t *testing.T) {
 	}
 }
 
+// The page puts the picture in a saved contact's response on screen, so a
+// photo that is a web address loads through Gofer from there too.
+func TestSavingAContactKeepsItsPhotoOnGofer(t *testing.T) {
+	h, ids := contactSelectionFixture(t)
+	photo := "https://photos.example/ines.jpg"
+	if _, err := h.db.SaveContact(t.Context(), "owner", models.Contact{ID: ids["Ines Park"], Name: "Ines Park", Email: "ines@example.com", AvatarURL: photo}); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"name": {"Ines Park-Ode"}, "email": {"ines@example.com"}}
+	r := contactSelectionRequest(http.MethodPost, "/api/contacts?id="+ids["Ines Park"], "owner", form)
+	r.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	h.handleSaveContact(w, r)
+	var saved struct {
+		AvatarURL string `json:"avatar_url"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil || w.Code != http.StatusOK || saved.AvatarURL != "/api/provider-avatar?url="+url.QueryEscape(photo) {
+		t.Fatalf("saved contact = %d %s, %v", w.Code, w.Body.String(), err)
+	}
+}
+
 func TestATrashedContactCantBeEditedUntilRestored(t *testing.T) {
 	h, ids := contactSelectionFixture(t)
 	postContactIDs(t, h, h.handleTrashContacts, "/api/contacts/bulk-delete", ids["Ines Park"])

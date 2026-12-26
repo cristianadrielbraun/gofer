@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -845,14 +846,19 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 		t.Fatal("provider message was not inserted")
 	}
 
+	const cachedPath = "/tmp/gofer-downloaded-old.pdf"
 	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
 		Filename:         "old.pdf",
 		ContentType:      "application/pdf",
 		SizeBytes:        10,
-		StoragePath:      "/tmp/gofer-downloaded-old.pdf",
+		StoragePath:      cachedPath,
 		ProviderRemoteID: "graph-attachment-1",
 	}}); err != nil {
 		t.Fatalf("ReplaceAttachmentsInternal(initial) error = %v", err)
+	}
+	before, err := db.GetAttachmentsInternal(ctx, msgID)
+	if err != nil || len(before) != 1 {
+		t.Fatalf("initial attachments = %+v, %v", before, err)
 	}
 	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
 		Filename:         "new.pdf",
@@ -863,15 +869,139 @@ func TestReplaceAttachmentsPreservesProviderStoragePath(t *testing.T) {
 		t.Fatalf("ReplaceAttachmentsInternal(refresh) error = %v", err)
 	}
 
-	var filename, storagePath string
-	if err := db.Read().QueryRowContext(ctx, `SELECT filename, storage_path FROM attachments WHERE message_id = ?`, msgID).Scan(&filename, &storagePath); err != nil {
-		t.Fatalf("query attachment: %v", err)
+	info, err := db.GetAttachmentFetchInfo(ctx, before[0].ID)
+	if err != nil || info == nil || info.Filename != "new.pdf" || info.SizeBytes != 12 || info.StoragePath != cachedPath {
+		t.Fatalf("original attachment = %+v, %v, want refreshed metadata and the cached path", info, err)
 	}
-	if filename != "new.pdf" {
-		t.Fatalf("filename = %q, want refreshed metadata", filename)
+	if searchMatches(t, db, "attachment_names:new") != 1 || searchMatches(t, db, "attachment_names:old") != 0 {
+		t.Fatal("the search index did not follow the renamed attachment")
 	}
-	if storagePath != "/tmp/gofer-downloaded-old.pdf" {
-		t.Fatalf("storage_path = %q, want preserved downloaded path", storagePath)
+	if err := db.ReplaceAttachmentsInternal(ctx, msgID, []AttachmentRow{{
+		ProviderRemoteID: "graph-attachment-1", Filename: "logo.png", ContentType: "image/png",
+		ContentID: "logo", Inline: true, StoragePath: "updated.png",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := db.GetAttachmentsInternal(ctx, msgID)
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || !after[0].Inline || after[0].ContentID != "logo" ||
+		after[0].ContentType != "image/png" || after[0].StoragePath != "updated.png" {
+		t.Fatalf("refreshed attachments = %+v, %v, want just the inline image at its new path", after, err)
+	}
+	if hasAttachmentFlag(t, db, msgID) || searchMatches(t, db, "attachment_names:new OR attachment_names:logo") != 0 {
+		t.Fatal("the inline image should leave no attachment flag or indexed filename")
+	}
+}
+
+func TestRemoveAttachedFilesKeepsWhatTheBodyShows(t *testing.T) {
+	db, ids := seedGmailMessages(t, "message")
+	id := ids["message"]
+	image := AttachmentRow{Filename: "logo.png", ContentType: "image/png", ContentID: "logo@example.com", Inline: true}
+	invitation := AttachmentRow{Filename: "invite.ics", ContentType: "text/calendar"}
+	attached := AttachmentRow{Filename: "team.ics", ContentType: "text/calendar", ProviderRemoteID: "team"}
+	report := AttachmentRow{Filename: "report.pdf", ContentType: "application/pdf"}
+	for _, test := range []struct {
+		name         string
+		stored, kept []AttachmentRow
+		marked       bool
+	}{
+		{"image and files", []AttachmentRow{image, report, attached}, []AttachmentRow{image}, false},
+		{"invitation", []AttachmentRow{image, invitation, report}, []AttachmentRow{image, invitation}, true},
+		{"files only", []AttachmentRow{report, attached}, nil, false},
+	} {
+		if err := db.ReplaceAttachmentsInternal(t.Context(), id, test.stored); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RemoveAttachedFiles(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		left, err := db.GetAttachmentsInternal(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want []string
+		for _, a := range left {
+			got = append(got, a.Filename)
+		}
+		for _, a := range test.kept {
+			want = append(want, a.Filename)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: kept %q, want %q", test.name, got, want)
+		}
+		var marked bool
+		if err := db.Read().QueryRow(`SELECT has_attachments FROM messages WHERE id = ?`, id).Scan(&marked); err != nil || marked != test.marked {
+			t.Errorf("%s: marked as having attachments = %v, %v", test.name, marked, err)
+		}
+	}
+}
+
+func TestReplaceAttachmentsKeepsChecksumOnlyForSameCachedFile(t *testing.T) {
+	ctx := t.Context()
+	db, ids := seedGmailMessages(t, "message")
+	id := ids["message"]
+	replace := func(remote, path, want string) {
+		t.Helper()
+		if err := db.ReplaceAttachmentsInternal(ctx, id, []AttachmentRow{{
+			ProviderRemoteID: remote, Filename: "report.pdf", StoragePath: path,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.Read().QueryRow(`SELECT COALESCE(sha256, '') FROM attachments WHERE message_id = ?`, id).Scan(&got); err != nil || got != want {
+			t.Errorf("remote %q, path %q: checksum = %q, %v, want %q", remote, path, got, err, want)
+		}
+	}
+	cache := func() {
+		t.Helper()
+		if _, err := db.Write().Exec(`UPDATE attachments SET sha256 = 'cached-hash' WHERE message_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace("a", "cached.pdf", "")
+	cache()
+	replace("a", "", "cached-hash")
+	replace("a", "cached.pdf", "cached-hash")
+	replace("a", "changed.pdf", "")
+	cache()
+	replace("b", "changed.pdf", "")
+}
+
+func TestReplaceAttachmentsRequiresUniqueProviderIDOnSameMessage(t *testing.T) {
+	ctx := t.Context()
+	db, ids := seedGmailMessages(t, "target", "other")
+	replace := func(message string, files ...AttachmentRow) []models.Attachment {
+		t.Helper()
+		if err := db.ReplaceAttachmentsInternal(ctx, ids[message], files); err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.GetAttachmentsInternal(ctx, ids[message])
+		if err != nil || len(got) != len(files) {
+			t.Fatalf("%s attachments = %+v, %v, want %d", message, got, err, len(files))
+		}
+		return got
+	}
+	file := func(remote, path string) AttachmentRow {
+		return AttachmentRow{Filename: "report.pdf", ProviderRemoteID: remote, StoragePath: path}
+	}
+	other := replace("other", file("foreign", "other.pdf"))[0]
+	before := replace("target",
+		file("", "local.pdf"), file(" ", "blank.pdf"), file("removed", "removed.pdf"),
+		file("old-duplicate", "cached.pdf"), file("old-duplicate", ""), file("new-duplicate", "one.pdf"))
+	after := replace("target",
+		file("", ""), file(" ", ""), file("foreign", ""),
+		file("old-duplicate", ""), file("new-duplicate", ""), file("new-duplicate", ""))
+	for _, old := range before {
+		if got, err := db.GetAttachmentFetchInfo(ctx, old.ID); err != nil || got != nil {
+			t.Errorf("stale attachment %d = %+v, %v, want no match", old.ID, got, err)
+		}
+	}
+	for _, current := range after {
+		if current.StoragePath != "" {
+			t.Errorf("new attachment %d inherited %q", current.ID, current.StoragePath)
+		}
+	}
+	if got, err := db.GetAttachmentFetchInfo(ctx, other.ID); err != nil || got == nil || got.MessageID != ids["other"] || got.StoragePath != other.StoragePath {
+		t.Errorf("other message's attachment changed: %+v, %v", got, err)
 	}
 }
 
@@ -2465,6 +2595,101 @@ func TestResetFolderUIDStateStartsANewUIDGeneration(t *testing.T) {
 	}
 	if inboxStates != 0 || inboxThreads != 0 || inboxOnlyMessages != 0 || sharedMessages != 1 || archiveStates != 1 {
 		t.Fatalf("reset contents = inbox states:%d threads:%d orphan:%d shared:%d archive states:%d", inboxStates, inboxThreads, inboxOnlyMessages, sharedMessages, archiveStates)
+	}
+}
+
+// A server that renumbers Drafts must not take a message away from a send
+// that isn't finished: the message stays in Scheduled, where the send can be
+// canceled, and gets its new UID when the folder is fetched again.
+func TestResetFolderUIDStateKeepsMessagesWithUnfinishedSends(t *testing.T) {
+	listed := func(t *testing.T, db *DB, folderID string, want ...int64) {
+		t.Helper()
+		page, err := db.GetEmailsRangeForUser(t.Context(), "default", folderID, 0, 10)
+		if err != nil {
+			t.Fatalf("list %s: %v", folderID, err)
+		}
+		var got []int64
+		for _, email := range page.Emails {
+			id, _ := strconv.ParseInt(email.ID, 10, 64)
+			got = append(got, id)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s lists messages %v, want %v", folderID, got, want)
+		}
+	}
+
+	for _, status := range []string{OutgoingSendPending, OutgoingSendSending, OutgoingSendFailed, OutgoingSendAmbiguous} {
+		t.Run(status, func(t *testing.T) {
+			ctx := t.Context()
+			db, msgID, due := seedScheduledSendTest(t, "imap", status)
+			if _, err := db.Write().ExecContext(ctx, `UPDATE folders SET uid_validity = 100 WHERE id = 'drafts'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET remote_uid = 7 WHERE message_id = ?`, msgID); err != nil {
+				t.Fatal(err)
+			}
+			plainID, err := db.SaveDraftMessage(ctx, DraftMessageInput{
+				AccountID: "acc", FolderID: "drafts", InternetMessageID: "<plain@example.com>",
+				Subject: "Shopping list", FromEmail: "user@example.com",
+			})
+			if err != nil {
+				t.Fatalf("SaveDraftMessage() error = %v", err)
+			}
+			listed(t, db, "drafts", plainID, msgID)
+
+			if err := db.ResetFolderUIDState(ctx, "drafts", 200); err != nil {
+				t.Fatalf("ResetFolderUIDState() error = %v", err)
+			}
+			if got := outgoingStatus(t, db, msgID); got != status {
+				t.Fatalf("send status = %q, want %q", got, status)
+			}
+			var uid sql.NullInt64
+			if err := db.Read().QueryRowContext(ctx, `SELECT remote_uid FROM message_folder_state WHERE message_id = ? AND folder_id = 'drafts'`, msgID).Scan(&uid); err != nil {
+				t.Fatalf("find the kept draft: %v", err)
+			}
+			if uid.Valid {
+				t.Fatalf("kept draft still has UID %d of the old numbering", uid.Int64)
+			}
+			// The draft without a send is fetched again, like any other message.
+			listed(t, db, "drafts", msgID)
+
+			if err := db.UpsertSyncMessages(ctx, []SyncMessage{{
+				AccountID: "acc", FolderID: "drafts", RemoteUID: 1, MessageID: "<draft@example.com>",
+				Subject: "Lunch on Friday?", FromEmail: "user@example.com", DateSent: time.Now(), IsRead: true, IsDraft: true,
+			}}); err != nil {
+				t.Fatalf("UpsertSyncMessages() error = %v", err)
+			}
+			listed(t, db, "drafts", msgID)
+			if err := db.Read().QueryRowContext(ctx, `SELECT remote_uid FROM message_folder_state WHERE message_id = ? AND folder_id = 'drafts'`, msgID).Scan(&uid); err != nil || uid.Int64 != 1 {
+				t.Fatalf("UID after the sync = %v, %v, want 1", uid, err)
+			}
+
+			if status != OutgoingSendPending {
+				return
+			}
+			listed(t, db, "scheduled", msgID)
+			send, err := db.GetOutgoingSendByMessageID(ctx, msgID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.CancelOutgoingSend(ctx, "default", send.ID); err != nil {
+				t.Fatalf("CancelOutgoingSend() error = %v", err)
+			}
+			if claimed, err := db.ClaimDueOutgoingSends(ctx, due.Add(time.Second), 10); err != nil || len(claimed) != 0 {
+				t.Fatalf("claimed = %d, %v, want nothing to send", len(claimed), err)
+			}
+		})
+	}
+
+	// Once a send is over, its draft goes like any other.
+	for _, status := range []string{OutgoingSendSent, OutgoingSendCanceled} {
+		t.Run(status, func(t *testing.T) {
+			db, _, _ := seedScheduledSendTest(t, "imap", status)
+			if err := db.ResetFolderUIDState(t.Context(), "drafts", 200); err != nil {
+				t.Fatalf("ResetFolderUIDState() error = %v", err)
+			}
+			listed(t, db, "drafts")
+		})
 	}
 }
 

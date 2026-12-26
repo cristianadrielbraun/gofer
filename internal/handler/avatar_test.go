@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,28 +80,6 @@ func TestAvatarProviderSpecsThrottleSharedProvidersOnly(t *testing.T) {
 	}
 	if throttled["bimi"] || throttled["domain_icon"] {
 		t.Fatalf("throttled providers = %+v, want domain providers unthrottled", throttled)
-	}
-}
-
-func TestAllowedProviderAvatarHost(t *testing.T) {
-	tests := []struct {
-		host string
-		want bool
-	}{
-		{"lh3.googleusercontent.com", true},
-		{"googleusercontent.com", true},
-		{"example.googleusercontent.com", true},
-		{"lh3.ggpht.com", true},
-		{"ggpht.com", true},
-		{"evilgoogleusercontent.com", false},
-		{"googleusercontent.com.evil.example", false},
-		{"example.com", false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		if got := isAllowedProviderAvatarHost(tt.host); got != tt.want {
-			t.Fatalf("isAllowedProviderAvatarHost(%q) = %v, want %v", tt.host, got, tt.want)
-		}
 	}
 }
 
@@ -313,6 +293,14 @@ func TestHandleAvatarImageAddsStrictHeadersForSVG(t *testing.T) {
 	}
 }
 
+// photoAddressClient answers every request with an image whose content is the
+// address that was asked for.
+func photoAddressClient() *http.Client {
+	return &http.Client{Transport: calendarActionTransportFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"image/png"}}, Body: io.NopCloser(strings.NewReader(r.URL.String())), Request: r}, nil
+	})}
+}
+
 func TestHandleAvatarSendersUsesProviderContactAvatarsFromAllWebmailUsers(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -347,11 +335,18 @@ func TestHandleAvatarSendersUsesProviderContactAvatarsFromAllWebmailUsers(t *tes
 		t.Fatalf("SaveSenderAvatarFound(%q) error = %v", cachedEmail, err)
 	}
 
-	h := &Handler{db: db}
-	req := httptest.NewRequest(http.MethodGet, "/api/admin/avatars/senders", nil)
-	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{
-		ID: "admin-user", UserType: auth.UserTypeManagement, IsAdmin: true,
-	}))
+	h := &Handler{db: db, messageFileKey: newMessageFileKey(), providerAvatarHTTPClient: photoAddressClient()}
+	asUser := func(req *http.Request, id string) *http.Request {
+		return req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{
+			ID: id, UserType: auth.UserTypeManagement, IsAdmin: true,
+		}))
+	}
+	photo := func(link, user string) (int, string) {
+		rec := httptest.NewRecorder()
+		h.handleAdminContactPhoto(rec, asUser(httptest.NewRequest(http.MethodGet, link, nil), user))
+		return rec.Code, rec.Body.String()
+	}
+	req := asUser(httptest.NewRequest(http.MethodGet, "/api/admin/avatars/senders", nil), "admin-user")
 	rec := httptest.NewRecorder()
 	h.handleAvatarSenders(rec, req)
 
@@ -373,15 +368,34 @@ func TestHandleAvatarSendersUsesProviderContactAvatarsFromAllWebmailUsers(t *tes
 		"sender-b@example.com": "https://photos.example/sender-b.jpg",
 	} {
 		got, ok := avatars[email]
-		if !ok || got.InUse.Status != "found" || got.InUse.Source != "provider_contact" || got.InUse.AvatarURL != wantURL {
+		if !ok || got.InUse.Status != "found" || got.InUse.Source != "provider_contact" || got.AvatarURL != got.InUse.AvatarURL {
 			t.Fatalf("avatar for %q = %#v, want provider contact avatar %q", email, got.InUse, wantURL)
+		}
+		// The administrator's browser gets the photo from Gofer, by a link
+		// that only works for them and for that photo.
+		link := got.InUse.AvatarURL
+		if !strings.HasPrefix(link, "/api/admin/avatars/contact-photo?") {
+			t.Fatalf("photo for %q loads from %q", email, link)
+		}
+		if code, body := photo(link, "admin-user"); code != http.StatusOK || body != wantURL {
+			t.Fatalf("photo for %q = %d %q, want %q", email, code, body, wantURL)
+		}
+		for name, attempt := range map[string]struct{ link, user string }{
+			"another reader": {link, "other-admin"},
+			"another photo":  {strings.Replace(link, "sender-", "other-", 1), "admin-user"},
+			"longer expiry":  {strings.Replace(link, "e=", "e=9", 1), "admin-user"},
+			"no signature":   {link[:strings.Index(link, "s=")] + "url=" + url.QueryEscape(wantURL), "admin-user"},
+		} {
+			if code, body := photo(attempt.link, attempt.user); code != http.StatusNotFound {
+				t.Fatalf("photo link for %s = %d %q, want 404", name, code, body)
+			}
 		}
 	}
 	if got := avatars[cachedEmail]; got.InUse.Source != "gravatar" || !strings.HasPrefix(got.AvatarURL, "/api/admin/avatars/"+cachedHash) {
 		t.Fatalf("cached avatar = %#v, want management-scoped image URL", got)
 	}
 
-	scopedReq := httptest.NewRequest(http.MethodGet, "/api/admin/avatars/senders?user_id=mail-user-a", nil)
+	scopedReq := asUser(httptest.NewRequest(http.MethodGet, "/api/admin/avatars/senders?user_id=mail-user-a", nil), "admin-user")
 	scopedRec := httptest.NewRecorder()
 	h.handleAvatarSenders(scopedRec, scopedReq)
 	if scopedRec.Code != http.StatusOK {
@@ -393,8 +407,11 @@ func TestHandleAvatarSendersUsesProviderContactAvatarsFromAllWebmailUsers(t *tes
 	if err := json.NewDecoder(scopedRec.Body).Decode(&scopedResponse); err != nil {
 		t.Fatalf("decode scoped response: %v", err)
 	}
-	if len(scopedResponse.Items) != 1 || scopedResponse.Items[0].Email != "sender-a@example.com" || scopedResponse.Items[0].InUse.AvatarURL != "https://photos.example/sender-a.jpg" {
+	if len(scopedResponse.Items) != 1 || scopedResponse.Items[0].Email != "sender-a@example.com" {
 		t.Fatalf("scoped avatars = %#v, want only mail-user-a's sender", scopedResponse.Items)
+	}
+	if code, body := photo(scopedResponse.Items[0].InUse.AvatarURL, "admin-user"); code != http.StatusOK || body != "https://photos.example/sender-a.jpg" {
+		t.Fatalf("scoped photo = %d %q", code, body)
 	}
 
 	imageReq := httptest.NewRequest(http.MethodGet, "/api/admin/avatars/"+cachedHash, nil)

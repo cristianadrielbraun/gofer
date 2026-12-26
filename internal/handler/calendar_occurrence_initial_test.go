@@ -60,7 +60,7 @@ func TestCalendarCalDAVInitialOccurrenceMetadata(t *testing.T) {
 				events[0].AllDay, events[0].StartDate = true, "2026-10-30"
 				events[0].StartAt = nil
 			}
-			err := identifyCalDAVInitialOccurrences(t.Context(), storage.CalendarSource{RemoteID: server.URL + "/cal/", TimeZone: "Europe/Prague"}, "user", "pass", events)
+			err := identifyCalDAVInitialOccurrences(davTestContext(t), storage.CalendarSource{RemoteID: server.URL + "/cal/", TimeZone: "Europe/Prague"}, "user", "pass", events)
 			switch mode {
 			case "timed", "all-day":
 				if err != nil || events[0].SeriesRemoteID != server.URL+"/cal/first.ics" || !strings.Contains(events[0].RemoteID, "#recurrence=2026-10-30") {

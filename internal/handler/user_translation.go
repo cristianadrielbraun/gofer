@@ -58,7 +58,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 	}
 	var result translation.Result
 	var text, translatedHTML string
-	remote := r.URL.Query().Get("remote") == "true"
+	alwaysRemote := false
 	status := http.StatusServiceUnavailable
 	err = h.userIMAP.RunMessageWork(ctx, owner, id, func(ctx context.Context, account string) error {
 		var settings map[string]string
@@ -108,8 +108,9 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 		if err := h.checkTranslationProvider(ctx, owner, providerName); err != nil {
 			return err
 		}
-		status = http.StatusBadGateway
-		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"]), "en"), text, sourceHTML)
+		// Not 502: a proxy such as Cloudflare puts its own page in its place, and the reason is lost.
+		status = http.StatusServiceUnavailable
+		result, translatedHTML, err = translateMessageBody(ctx, provider, normalizeTranslationLanguage(request.SourceLanguage, "auto"), normalizeTranslationLanguage(i18n.TranslationTarget(ctx, firstNonEmptyString(request.TargetLanguage, settings["translation_target_language"])), "en"), text, sourceHTML)
 		if err != nil {
 			return err
 		}
@@ -123,9 +124,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 			if *before != *after {
 				return storage.ErrMessageContentChanged
 			}
-			if !remote {
-				remote = db.IsRemoteContentAllowedForMessageForUser(ctx, id, owner) || db.IsRemoteContentAllowedForSenderForUser(ctx, after.SenderEmail, owner)
-			}
+			alwaysRemote = db.ShowsRemoteContentForUser(ctx, id, owner)
 			return nil
 		})
 	})
@@ -151,7 +150,7 @@ func (h *Handler) handleUserTranslation(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if document {
-		h.writeTranslatedBody(w, r, result, translatedHTML, remote)
+		h.writeTranslatedBody(w, r, result, translatedHTML, r.URL.Query().Get("remote") == "true" || alwaysRemote, alwaysRemote)
 		return
 	}
 	translatedText := result.Text

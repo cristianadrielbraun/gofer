@@ -92,7 +92,7 @@ func TestBlobReferencesCoverEverySharedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := db.Write().Exec(`INSERT INTO messages(id,account_id,body_text_path) VALUES
-		(1,'ana','/blobs/ana/messages/1/body.txt'), (2,'rosa',NULL), (3,'leaving','/blobs/leaving/messages/3/body.txt')`); err != nil {
+		(1,'ana','/blobs/ana/messages/1/body.txt'), (2,'rosa',NULL), (4,'ana',NULL), (3,'leaving','/blobs/leaving/messages/3/body.txt')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Write().Exec(`INSERT INTO attachments(message_id,storage_path) VALUES(2,'/blobs/rosa/messages/2/attachments/1-menu.txt')`); err != nil {
@@ -105,6 +105,7 @@ func TestBlobReferencesCoverEverySharedAccount(t *testing.T) {
 	if len(refs.Accounts) != 2 || refs.Accounts[0] != "ana" || refs.Accounts[1] != "rosa" {
 		t.Fatalf("accounts = %v", refs.Accounts)
 	}
+	// Message 4 has nothing on disk, so files left of it may go.
 	if !refs.Messages["ana"][1] || !refs.Messages["rosa"][2] || len(refs.Messages["ana"]) != 1 || refs.Messages["leaving"] != nil {
 		t.Fatalf("messages = %v", refs.Messages)
 	}
