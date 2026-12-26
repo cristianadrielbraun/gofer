@@ -3017,6 +3017,9 @@ class VirtualMailList {
       if (fromList && !/^\/folder\/[^/]+\/[^/]+$/.test(window.location.pathname)) this.listAddress = window.location.pathname + window.location.search
       history.pushState({ folder: this.folderID, email: this.selectedEmailId, fromList: fromList }, "", path)
     }
+    // Another folder's list has an address of its own. With the old one kept,
+    // going back to the folder before would leave this list in its place.
+    if (!this.selectedEmailId) this.listAddress = path
   }
 
   replaceUrl() {
