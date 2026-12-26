@@ -1,8 +1,11 @@
 // Gofer's pages run no inline code, so htmx needn't evaluate any either.
 if (window.htmx) window.htmx.config.allowEval = false
 // Back and Forward are navigation.js's: htmx's copy of the page in
-// localStorage, written on every pushed address, would never be read.
+// sessionStorage, written on every pushed address, would never be read.
 if (window.htmx) window.htmx.config.historyCacheSize = 0
+// Gofer 0.21 and earlier left such copies, with mail in them, in localStorage,
+// where htmx no longer looks.
+try { window.localStorage.removeItem("htmx-history-cache") } catch (_) {}
 
 function setupPageRequestOwnership() {
   if (window._goferPageRequestOwnershipReady) return

@@ -55,7 +55,7 @@ Gofer uses SQLite through modernc.org/sqlite, a translation of SQLite's C
 source to Go; that module's own license is listed with the Go modules.
 
 ================================================================================
-htmx 2.0.4
+htmx 2.0.11
 License: 0BSD
 https://htmx.org
 
