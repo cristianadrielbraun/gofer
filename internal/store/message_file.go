@@ -52,7 +52,7 @@ func encodeMessageFile(data []byte) []byte {
 
 // writeMessageFile saves data at path, compressed when that is smaller.
 func writeMessageFile(path string, data []byte) error {
-	return os.WriteFile(path, encodeMessageFile(data), 0644)
+	return os.WriteFile(path, encodeMessageFile(data), 0600)
 }
 
 // decodeMessageFile returns the content of a saved message file.

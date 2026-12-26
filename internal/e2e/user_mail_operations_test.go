@@ -32,6 +32,20 @@ func seedUserMailOperation(t *testing.T, f *Fixture, owner, id string) {
 	}
 }
 
+// mailOperationStatus is the status of one of owner's queued changes, or
+// "gone" once the change is done or undone. A retry wakes the worker, so a
+// retried change may be gone by the time a test looks.
+func mailOperationStatus(t *testing.T, f *Fixture, owner, id string) string {
+	t.Helper()
+	var status string
+	if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
+		return db.Read().QueryRow(`SELECT COALESCE((SELECT status FROM message_mutations WHERE id=?), 'gone')`, id).Scan(&status)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
 func TestUserMailOperationsHTTPIsolationAndBrowserRelease(t *testing.T) {
 	f := newUserStorageFixtureMode(t, true)
 	for _, owner := range []string{"alice", "bob"} {
@@ -224,22 +238,13 @@ func TestUserMailOperationsHTTPRetryAllGoesOnPastARefusingAccount(t *testing.T) 
 	if result.Retried != 1 || result.Skipped != 1 {
 		t.Fatalf("retry all = %+v, want 1 retried and the leaving account's change skipped", result)
 	}
-	status := func(owner, id string) string {
-		var s string
-		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
-			return db.Read().QueryRow(`SELECT status FROM message_mutations WHERE id=?`, id).Scan(&s)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	if got := status("alice", "alice-failed"); got == "failed" {
+	if got := mailOperationStatus(t, f, "alice", "alice-failed"); got == "failed" {
 		t.Fatalf("alice's change not retried: %s", got)
 	}
-	if got := status("alice", "leaving-failed"); got != "failed" {
+	if got := mailOperationStatus(t, f, "alice", "leaving-failed"); got != "failed" {
 		t.Fatalf("change of an account being removed was retried: %s", got)
 	}
-	if got := status("bob", "bob-only"); got != "failed" {
+	if got := mailOperationStatus(t, f, "bob", "bob-only"); got != "failed" {
 		t.Fatalf("bob's change was retried by alice: %s", got)
 	}
 }
@@ -322,17 +327,7 @@ func TestUserMailOperationsHTTPGroupActionsStayWithTheirOwner(t *testing.T) {
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Changed != 1 {
 		t.Fatalf("group undo = %d %s", response.Code, response.Body.String())
 	}
-	status := func(owner, id string) string {
-		var s string
-		if err := f.routing.WithUser(t.Context(), owner, func(db *storage.DB) error {
-			return db.Read().QueryRow(`SELECT COALESCE((SELECT status FROM message_mutations WHERE id=?), 'gone')`, id).Scan(&s)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	// The retried change was woken, so it may already be done.
-	if got := status("alice", "failed-read"); got == "failed" {
+	if got := mailOperationStatus(t, f, "alice", "failed-read"); got == "failed" {
 		t.Errorf("alice's failed change was not retried")
 	}
 	for _, check := range []struct{ owner, id, want string }{
@@ -340,7 +335,7 @@ func TestUserMailOperationsHTTPGroupActionsStayWithTheirOwner(t *testing.T) {
 		{"alice", "leaving-read", "failed"},
 		{"bob", "bob-read", "failed"},
 	} {
-		if got := status(check.owner, check.id); got != check.want {
+		if got := mailOperationStatus(t, f, check.owner, check.id); got != check.want {
 			t.Errorf("%s %s = %s, want %s", check.owner, check.id, got, check.want)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -46,6 +47,54 @@ func TestEmailBodyReadsCompressedAndPlainFiles(t *testing.T) {
 		body, err := db.GetEmailBodyForUser(ctx, id, "ana")
 		if err != nil || !bytes.Equal(body, html) {
 			t.Fatalf("message %s: got %d bytes, err %v; want the %d byte body", id, len(body), err, len(html))
+		}
+	}
+}
+
+func TestEmailTextViewFallsBackFromHTMLOnlyPlaceholder(t *testing.T) {
+	ctx := context.Background()
+	db, err := New(filepath.Join(t.TempDir(), "text-view.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Write().Exec(`INSERT INTO users(id, username, username_normalized) VALUES ('ana', 'ana', 'ana');
+		INSERT INTO accounts(id, user_id, provider, email_address, display_name, color, initials) VALUES ('acc', 'ana', 'imap', 'ana@example.test', 'Ana', '#336699', 'A');
+		INSERT INTO messages(id, account_id, from_email) VALUES (1, 'acc', 'ben@example.test'), (2, 'acc', 'ben@example.test')`); err != nil {
+		t.Fatal(err)
+	}
+	blobs := store.NewBlobStore(t.TempDir())
+	for _, tc := range []struct {
+		id   int64
+		text string
+		html string
+	}{
+		{1, "Your email client does not support HTML.", "<p>Readable HTML content.</p>"},
+		{2, " \n", `<img src="https://example.test/pixel">`},
+	} {
+		textPath, err := blobs.StoreBodyText(ctx, "acc", tc.id, []byte(tc.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		htmlPath, err := blobs.StoreBodyHTML(ctx, "acc", tc.id, []byte(tc.html))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Write().Exec(`UPDATE messages SET body_text_path = ?, body_html_path = ? WHERE id = ?`, textPath, htmlPath, tc.id); err != nil {
+			t.Fatal(err)
+		}
+		body, err := db.GetEmailTextViewForUser(ctx, strconv.FormatInt(tc.id, 10), "ana")
+		if err != nil {
+			t.Fatalf("GetEmailTextViewForUser(%d): %v", tc.id, err)
+		}
+		if tc.id == 1 && !strings.Contains(string(body), "Readable HTML content.") {
+			t.Fatalf("placeholder did not fall back to HTML: %q", body)
+		}
+		if tc.id == 2 && body == nil {
+			t.Fatal("cached but empty text view returned nil and could be retried as a missing body")
+		}
+		if strings.Contains(string(body), "example.test/pixel") {
+			t.Fatalf("text view exposed an image source: %q", body)
 		}
 	}
 }

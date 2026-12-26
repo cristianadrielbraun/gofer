@@ -50,12 +50,18 @@ func messageIDTakenTx(ctx context.Context, tx *sql.Tx, c messageCopy) (bool, err
 	if draftOrUnfiled {
 		return false, nil
 	}
+	return !c.sameHeaders(fromEmail, subject, date), nil
+}
+
+// sameHeaders reports whether a stored message has the copy's sender, subject
+// and date. A date that isn't known doesn't count against it.
+func (c messageCopy) sameHeaders(fromEmail, subject string, date sqliteNullTime) bool {
 	same := strings.EqualFold(strings.TrimSpace(fromEmail), strings.TrimSpace(c.fromEmail)) &&
 		storedSubject(subject) == storedSubject(c.subject)
 	if same && c.hasDate && date.Valid {
 		same = date.Time.UTC().Truncate(time.Second).Equal(c.date.UTC().Truncate(time.Second))
 	}
-	return !same, nil
+	return same
 }
 
 // storedSubject is a subject as compared between copies: Gmail, Outlook and

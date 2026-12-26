@@ -71,3 +71,28 @@ func TestFolderKeepsContent(t *testing.T) {
 		t.Fatal("unknown folder choice accepted")
 	}
 }
+
+func TestParseKeepOpened(t *testing.T) {
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		value string
+		want  KeepOpened
+		ok    bool
+		days  int
+	}{
+		{"", KeepOpenedAlways, true, 0},
+		{"days:30", KeepOpenedDays(30), true, 30},
+		{" days:365 ", KeepOpenedDays(365), true, 365},
+		{"days:1", KeepOpenedAlways, false, 0},
+		{"all", KeepOpenedAlways, false, 0},
+		{"never", KeepOpenedAlways, false, 0},
+	} {
+		got, ok := ParseKeepOpened(test.value)
+		if got != test.want || ok != test.ok || got.Days() != test.days {
+			t.Errorf("ParseKeepOpened(%q) = %q, %v, %d days; want %q, %v, %d", test.value, got, ok, got.Days(), test.want, test.ok, test.days)
+		}
+	}
+	if got := KeepOpenedDays(30).Before(now); !got.Equal(now.AddDate(0, 0, -30)) {
+		t.Errorf("30 days before %v = %v", now, got)
+	}
+}

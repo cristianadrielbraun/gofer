@@ -166,7 +166,9 @@ func mailFolderTargetField(ctx context.Context, id, name, label string, account 
 
 // folderRoleField chooses the folder that has a role on an IMAP account, or
 // Automatic, which leaves it to what the server says. Only the folders the
-// server lets be opened can be chosen, never the Inbox.
+// server lets be opened can be chosen, never the Inbox. In Local folders,
+// where no server says anything, it is a folder or none, and a new one can
+// be made for it.
 func folderRoleField(ctx context.Context, data models.FolderRolesData, role models.FolderRole) folderField {
 	return folderRoleFieldIn(ctx, data.Account, folderRoleSetView{Index: -1, Folders: data.Folders}, role)
 }
@@ -204,6 +206,11 @@ func folderRoleFieldIn(ctx context.Context, account models.Account, set folderRo
 	if set.Index >= 0 {
 		id, field = fmt.Sprintf("folder-role-%s-%d", role.Role, set.Index), fmt.Sprintf("shared_role_%s_%d", role.Role, set.Index)
 	}
+	unset := folderFieldExtra{Value: "", Label: i18n.T(ctx, "settings.folder_roles.automatic"), Icon: icon.WandSparkles(icon.Props{Class: "size-4"})}
+	local := accountIsLocalFolders(account)
+	if local {
+		unset.Label, unset.Icon = i18n.T(ctx, "settings.folder_roles.no_folder"), icon.Ban(icon.Props{Class: "size-4"})
+	}
 	f := folderField{
 		ID:       id,
 		Name:     field,
@@ -211,7 +218,8 @@ func folderRoleFieldIn(ctx context.Context, account models.Account, set folderRo
 		Title:    name,
 		Accounts: []models.Account{account},
 		Usable:   func(folder models.Folder) bool { return usable[folder.ID] },
-		Extras:   []folderFieldExtra{{Value: "", Label: i18n.T(ctx, "settings.folder_roles.automatic"), Icon: icon.WandSparkles(icon.Props{Class: "size-4"})}},
+		Extras:   []folderFieldExtra{unset},
+		Makes:    local,
 	}
 	return f.choose(ctx, role.Chosen)
 }

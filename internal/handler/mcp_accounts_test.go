@@ -4,13 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 func TestMCPManageAccounts(t *testing.T) {
 	h, db, srv := mcpTestServer(t)
-	h.syncer = mailpkg.NewSyncOrchestrator(db, h.accountStore, h.blobStore, nil)
 	_, secret, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "owner", Scopes: []string{MCPScopeAccounts, MCPScopeMailRead}})
 	if err != nil {
 		t.Fatal(err)

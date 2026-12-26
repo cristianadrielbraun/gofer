@@ -133,6 +133,8 @@ func (h *Handler) mcpEventSources(ctx context.Context, userID string) (map[strin
 	return allowed, nil
 }
 
+var errMCPNoEvent = errors.New("no such event: find its ID with list_events")
+
 // mcpCalendarEvent is one event the token may reach. Another user's event,
 // or one on a calendar the token can't reach, reads as not found.
 func (h *Handler) mcpCalendarEvent(ctx context.Context, userID, eventID string) (storage.CalendarEvent, storage.CalendarSource, error) {
@@ -143,7 +145,7 @@ func (h *Handler) mcpCalendarEvent(ctx context.Context, userID, eventID string) 
 		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return event, storage.CalendarSource{}, errors.New("no such event: find its ID with list_events")
+		return event, storage.CalendarSource{}, errMCPNoEvent
 	}
 	if err != nil {
 		return event, storage.CalendarSource{}, fmt.Errorf("load event: %w", err)
@@ -154,7 +156,7 @@ func (h *Handler) mcpCalendarEvent(ctx context.Context, userID, eventID string) 
 	}
 	source, ok := sources[event.SourceID]
 	if !ok {
-		return event, source, errMCPMailboxNotAllowed
+		return storage.CalendarEvent{}, source, errMCPNoEvent
 	}
 	return event, source, nil
 }

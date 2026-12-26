@@ -366,13 +366,14 @@
       leave = setTimeout(() => requestOpenChange(content, false), 200);
     };
     // A touch screen has no hover: a tap on the trigger opens and closes it,
-    // as templUI's did.
+    // as templUI's did. So does the keyboard, whose click has no press and a
+    // detail of 0.
     let pressType = "";
     const onDown = (event) => {
       pressType = event.pointerType;
     };
     const onClick = (event) => {
-      const type = pressType;
+      const type = pressType || (event.detail === 0 ? "keyboard" : "");
       pressType = "";
       if (!type || type === "mouse" || !triggers.some((trigger) => trigger.contains(event.target))) return;
       clearTimeout(enter);

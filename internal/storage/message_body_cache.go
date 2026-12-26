@@ -17,6 +17,10 @@ type MessageBodyCache struct {
 	ProviderMessageID, ProviderAccountID string
 	ProviderType                         string
 	TextPath, HTMLPath, OriginalHTMLPath string
+	// ProviderAccountUnknown accepts a Gmail or Outlook account saved before
+	// Gofer kept its provider's account ID: ProviderAccountID is empty, and
+	// the account must still have none.
+	ProviderAccountUnknown bool
 }
 
 func (db *DB) SaveMessageBodyCache(ctx context.Context, id int64, accountID string, c MessageBodyCache) error {
@@ -52,7 +56,7 @@ func (db *DB) SaveMessageBodyCache(ctx context.Context, id int64, accountID stri
 			// Local folders sign in nowhere.
 			signIn = `1=1`
 			args = args[:5]
-		} else if c.ProviderAccountID == "" {
+		} else if c.ProviderAccountID == "" && !c.ProviderAccountUnknown {
 			return fmt.Errorf("provider account identity required")
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages m JOIN accounts a ON a.id=m.account_id

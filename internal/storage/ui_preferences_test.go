@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -133,5 +135,34 @@ func TestRegionalBuiltinsAreNotChoices(t *testing.T) {
 	keepPreferenceChanges(context.Background(), updates, map[string]string{}, map[string]string{})
 	if len(updates) != 1 || updates["date_format"] != "dd/mm/yyyy" {
 		t.Fatalf("kept = %v", updates)
+	}
+}
+
+// UI settings that were larger than the limit before there was one can be
+// made smaller, but not larger.
+func TestMergeUISettingsOverTheLimit(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "gofer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+	if _, err := db.Write().Exec(`INSERT INTO users (id, username, username_normalized) VALUES ('alex', 'alex', 'alex')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetUISettings(ctx, "alex", map[string]string{"theme": "light", "note": strings.Repeat("x", 2*MaxUISettingsBytes)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MergeUISettings(ctx, "alex", map[string]string{"theme": "dark", "other": "more"}); !errors.Is(err, ErrUISettingsTooLarge) {
+		t.Fatalf("a larger change = %v, want ErrUISettingsTooLarge", err)
+	}
+	if got := db.GetUISettings(ctx, "alex")["theme"]; got != "light" {
+		t.Fatalf("the refused change set the theme to %q", got)
+	}
+	if err := db.MergeUISettings(ctx, "alex", map[string]string{"theme": "dark", "note": strings.Repeat("x", MaxUISettingsBytes)}); err != nil {
+		t.Fatalf("a smaller change = %v", err)
+	}
+	if got := db.GetUISettings(ctx, "alex")["theme"]; got != "dark" {
+		t.Fatalf("theme = %q after a smaller change", got)
 	}
 }

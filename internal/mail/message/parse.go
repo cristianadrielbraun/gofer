@@ -3,6 +3,7 @@ package message
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	stdhtml "html"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/emersion/go-message"
 	_ "github.com/emersion/go-message/charset"
@@ -22,6 +25,7 @@ import (
 
 var (
 	reHTMLPreviewTag = regexp.MustCompile(`(?is)<\s*/?\s*(?:!doctype|html|head|body|style|script|meta|link|div|span|p|br|table|tbody|thead|tr|td|th|a|img|font|center|blockquote|ul|ol|li)\b[^>]*>`)
+	readerWebLinks   = regexp.MustCompile(`(?i)https?://[^\p{Z}\s<>"]+`)
 	reCSSBlock       = regexp.MustCompile(`(?is)(?:^|[\s}])(?:body|html|[.#][a-z0-9_-]+|[a-z][a-z0-9_-]*)\s*\{[^}]*\}`)
 )
 
@@ -42,7 +46,20 @@ type ParsedMessage struct {
 	Attachments []AttachmentMeta
 	Size        int64
 	ParseError  error
-	RawPath     string
+	// TextError is why a part with text couldn't be read. It is apart from
+	// ParseError because the other parts, such as attachments, are fine.
+	TextError error
+	RawPath   string
+}
+
+// Unreadable returns why none of the message's text could be read. It is nil
+// when some could, and when the message has no text, such as one that is only
+// a file: nothing is wrong with that one.
+func (p *ParsedMessage) Unreadable() error {
+	if p.TextBody != "" || len(p.HTMLBody) > 0 {
+		return nil
+	}
+	return errors.Join(p.ParseError, p.TextError)
 }
 
 type Recipient struct {
@@ -75,8 +92,10 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		RawPath: rawPath,
 	}
 
-	msgReader, err := mail.CreateReader(bytes.NewReader(raw))
-	if err != nil {
+	msgReader, err := createPartReader(bytes.NewReader(raw))
+	// An unknown charset still leaves a reader that can be used, which
+	// ExtractHTMLBody already relies on.
+	if err != nil && !message.IsUnknownCharset(err) {
 		parsed.ParseError = fmt.Errorf("parse message: %w", err)
 		parsed.TextBody = string(raw)
 		parsed.Snippet = truncate(string(raw), 200)
@@ -131,7 +150,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
+		// A part whose charset is unknown can still be read, as the message
+		// above can. Stopping here would also lose the parts after it.
+		if err != nil && !message.IsUnknownCharset(err) {
 			parsed.ParseError = fmt.Errorf("read part: %w", err)
 			break
 		}
@@ -141,6 +162,9 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			ct, _, _ := h.ContentType()
 			content, readErr := io.ReadAll(part.Body)
 			if readErr != nil {
+				if strings.HasPrefix(ct, "text/") {
+					parsed.TextError = fmt.Errorf("read text part: %w", readErr)
+				}
 				continue
 			}
 
@@ -258,7 +282,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 }
 
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
-	entity, err := message.Read(r)
+	entity, err := readEntity(r)
 	if err != nil {
 		if !message.IsUnknownCharset(err) {
 			return nil, fmt.Errorf("parse message: %w", err)
@@ -274,7 +298,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	if disposition == "attachment" {
 		return nil, nil
 	}
-	multipartReader := entity.MultipartReader()
+	multipartReader := partsReader(entity)
 	if multipartReader == nil {
 		contentType, _, _ := entity.Header.ContentType()
 		if contentType != "text/html" {
@@ -291,7 +315,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 	selectAlternative := contentType == "multipart/alternative"
 	var selected []byte
 	for {
-		part, err := multipartReader.NextPart()
+		part, err := nextEntity(multipartReader)
 		if err == io.EOF {
 			break
 		}
@@ -369,9 +393,21 @@ func TextFromHTML(raw []byte) string {
 	return strings.TrimSpace(buf.String())
 }
 
+// HasUsefulTextPart reports whether the plain alternative has something to read.
+func HasUsefulTextPart(plain string) bool {
+	text := strings.Join(strings.Fields(plain), " ")
+	if text == "" {
+		return false
+	}
+	text = strings.TrimFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r)
+	})
+	return !strings.EqualFold(text, "Your email client does not support HTML")
+}
+
 // TextForReading returns an escaped, wrapping text body for the reader frame.
 func TextForReading(plain string, rich []byte) []byte {
-	if strings.TrimSpace(plain) == "" && len(rich) != 0 {
+	if !HasUsefulTextPart(plain) && len(rich) != 0 {
 		doc, err := xhtml.Parse(bytes.NewReader(rich))
 		if err == nil {
 			var buf strings.Builder
@@ -382,11 +418,114 @@ func TextForReading(plain string, rich []byte) []byte {
 					lines = append(lines, line)
 				}
 			}
-			plain = strings.Join(lines, "\n")
+			if len(lines) != 0 {
+				plain = strings.Join(lines, "\n")
+			}
 		}
 	}
+	if strings.TrimSpace(plain) == "" {
+		return nil
+	}
 	return []byte(`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0">` +
-		stdhtml.EscapeString(plain) + "</pre>")
+		linkReaderText(plain) + "</pre>")
+}
+
+func linkReaderText(text string) string {
+	var out strings.Builder
+	start := 0
+	for _, match := range readerWebLinks.FindAllStringIndex(text, -1) {
+		first, last := match[0], match[1]
+		previous, _ := utf8.DecodeLastRuneInString(text[:first])
+		if first != 0 && !unicode.IsSpace(previous) && !strings.ContainsRune(`<([{"'`, previous) {
+			continue
+		}
+		addr := text[first:last]
+		if previous != '<' || last == len(text) || text[last] != '>' {
+			addr = trimReaderLinkPunctuation(addr)
+		}
+		if !isReaderWebLink(addr) {
+			continue
+		}
+		out.WriteString(stdhtml.EscapeString(text[start:first]))
+		escaped := stdhtml.EscapeString(addr)
+		out.WriteString(`<a href="` + escaped + `" target="_blank" rel="noopener noreferrer">` + escaped + "</a>")
+		start = first + len(addr)
+	}
+	out.WriteString(stdhtml.EscapeString(text[start:]))
+	return out.String()
+}
+
+func trimReaderLinkPunctuation(addr string) string {
+	parens := strings.Count(addr, ")") - strings.Count(addr, "(")
+	brackets := strings.Count(addr, "]") - strings.Count(addr, "[")
+	braces := strings.Count(addr, "}") - strings.Count(addr, "{")
+	return strings.TrimRightFunc(addr, func(r rune) bool {
+		switch r {
+		case '.', ',', ':', ';', '!', '?', '\'':
+			return true
+		case ')':
+			parens--
+			return parens >= 0
+		case ']':
+			brackets--
+			return brackets >= 0
+		case '}':
+			braces--
+			return braces >= 0
+		default:
+			return false
+		}
+	})
+}
+
+func isReaderWebLink(addr string) bool {
+	if !isWebURL(addr) || strings.ContainsAny(addr, `\<>"`) || strings.ContainsFunc(addr, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}) {
+		return false
+	}
+	parsed, err := url.Parse(addr)
+	return err == nil && parsed.Hostname() != "" && parsed.User == nil
+}
+
+func appendReaderTableRow(n *xhtml.Node, buf *strings.Builder) {
+	var cells []string
+	hasText := false
+	for cell := n.FirstChild; cell != nil; cell = cell.NextSibling {
+		if cell.Type != xhtml.ElementNode || (cell.Data != "td" && cell.Data != "th") || elementHiddenFromPreview(cell) {
+			continue
+		}
+		var text strings.Builder
+		appendHTMLText(cell, &text, true)
+		value := strings.Join(strings.Fields(text.String()), " ")
+		cells = append(cells, value)
+		hasText = hasText || value != ""
+	}
+	if hasText {
+		buf.WriteByte('\n')
+		buf.WriteString(strings.Join(cells, " | "))
+		buf.WriteByte('\n')
+	}
+}
+
+func appendReaderLink(n *xhtml.Node, buf *strings.Builder) {
+	var label strings.Builder
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		appendHTMLText(child, &label, true)
+	}
+	text := strings.TrimSpace(label.String())
+	href, _ := htmlAttr(n, "href")
+	href = strings.TrimSpace(href)
+	if !isReaderWebLink(href) {
+		writeHTMLTextToken(buf, text, true)
+		return
+	}
+	if text != href {
+		writeHTMLTextToken(buf, text, true)
+	}
+	// Keep the full destination visible, including when the label is a
+	// different address. The angle brackets mark its exact boundaries.
+	buf.WriteString(" <" + href + ">")
 }
 
 func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
@@ -395,7 +534,7 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
 	}
 
 	if n.Type == xhtml.TextNode {
-		writePreviewToken(buf, n.Data)
+		writeHTMLTextToken(buf, n.Data, reader)
 		return
 	}
 
@@ -408,13 +547,23 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
 		if shouldSkipPreviewElement(name) || elementHiddenFromPreview(n) {
 			return
 		}
+		if reader {
+			switch name {
+			case "tr":
+				appendReaderTableRow(n, buf)
+				return
+			case "a":
+				appendReaderLink(n, buf)
+				return
+			}
+		}
 		if name == "br" {
 			buf.WriteByte(separator)
 			return
 		}
 		if name == "img" {
 			alt, _ := htmlAttr(n, "alt")
-			writePreviewToken(buf, alt)
+			writeHTMLTextToken(buf, alt, reader)
 		}
 		if isPreviewBlockElement(name) {
 			buf.WriteByte(separator)
@@ -424,18 +573,8 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
 		}
 	}
 
-	start := buf.Len()
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		appendHTMLText(c, buf, reader)
-	}
-	if reader && n.Type == xhtml.ElementNode && n.Data == "a" {
-		href, _ := htmlAttr(n, "href")
-		href = strings.TrimSpace(href)
-		target, err := url.Parse(href)
-		if err == nil && ((target.Scheme == "http" || target.Scheme == "https") && target.Host != "" || target.Scheme == "mailto" && target.Opaque != "") &&
-			strings.TrimSpace(buf.String()[start:]) != href {
-			buf.WriteString(" <" + href + ">")
-		}
 	}
 
 	if n.Type == xhtml.ElementNode && isPreviewBlockElement(strings.ToLower(n.Data)) {
@@ -443,8 +582,13 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
 	}
 }
 
-func writePreviewToken(buf *strings.Builder, s string) {
-	s = normalizePreviewText(s)
+func writeHTMLTextToken(buf *strings.Builder, s string, reader bool) {
+	if reader {
+		// The HTML parser has already decoded entities in this text.
+		s = strings.Join(strings.Fields(s), " ")
+	} else {
+		s = normalizePreviewText(s)
+	}
 	if s == "" {
 		return
 	}

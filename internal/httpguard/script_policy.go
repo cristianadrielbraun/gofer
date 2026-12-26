@@ -12,8 +12,17 @@ import (
 
 // Gofer's pages may run only scripts loaded from Gofer's own files: no
 // inline scripts, no inline event handlers, no eval. If HTML is ever injected
-// into a page, the browser then refuses to run it. Responses with their own
-// policy, such as message bodies and message files, replace it.
+// into a page, the browser then refuses to run it. Nor can it send a form or
+// a request to another address, or load a stylesheet from one. Responses
+// with their own policy, such as message bodies and message files, replace
+// it.
+//
+// Styles written in the page stay allowed: the theme, the mail list and the
+// text being composed depend on them. Images may still come from anywhere,
+// because the compose window shows the web images of signatures and quoted
+// messages. Browsers also hold the redirects that follow a form to
+// form-action, so a form that ends on another site, such as a sign-in
+// service, has to get there through handler.redirectFormOutside.
 //
 // The browser reports what the policy blocks to ScriptPolicyReportPath, and
 // Gofer logs it, so a page that still depends on inline code shows up as a
@@ -22,10 +31,11 @@ const (
 	ScriptPolicyReportPath = "/api/csp-report"
 	pagePolicy             = "frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
 	scriptPolicy           = "script-src 'self'; report-uri " + ScriptPolicyReportPath
+	destinationPolicy      = "style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'"
 )
 
 // PagePolicy is the Content-Security-Policy of Gofer's own pages.
-const PagePolicy = pagePolicy + "; " + scriptPolicy
+const PagePolicy = pagePolicy + "; " + destinationPolicy + "; " + scriptPolicy
 
 func setPagePolicy(headers http.Header) {
 	headers.Set("Content-Security-Policy", PagePolicy)
@@ -80,7 +90,7 @@ func handleScriptPolicyReport(w http.ResponseWriter, r *http.Request) {
 	if directive == "" {
 		directive = c.ViolatedDirective
 	}
-	log.Printf("script policy: %s blocked %s on %s (%s:%d) %q",
+	log.Printf("page policy: %s blocked %s on %s (%s:%d) %q",
 		reportField(directive, 60), reportField(c.BlockedURI, 200), reportField(c.DocumentURI, 200),
 		reportField(c.SourceFile, 200), c.LineNumber, reportField(c.ScriptSample, 80))
 }

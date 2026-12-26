@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 // A run by hand goes through a folder this many messages at a time, so
@@ -20,9 +23,16 @@ var MailRuleRunApplyBatch = 200
 // the folder a run names.
 var ErrMailRuleRunFolder = errors.New("no account the rule applies to has that folder")
 
+// ErrMailRuleOff is a run over the mail a rule's daily check looks at, of a
+// rule that is off.
+var ErrMailRuleOff = errors.New("the rule is turned off")
+
 // MailRuleRunScope is the mail a run of a rule looks at: a folder of one
 // account, or the folder with a role in every account the rule applies to.
 type MailRuleRunScope struct {
+	// Aged is, instead of a folder, the mail the daily check of a rule on age
+	// looks at.
+	Aged bool
 	// AccountID limits the run to one account; empty means all of them.
 	AccountID string
 	Folder    models.MailRuleFolderTarget
@@ -54,7 +64,8 @@ type MailRuleRunResult struct {
 	Folders []FolderRef
 }
 
-// mailRuleRunTarget is one account's part of a run.
+// mailRuleRunTarget is one account's part of a run. An aged run has no one
+// folder.
 type mailRuleRunTarget struct {
 	runner *mailRuleRunner
 	folder mailRuleFolder
@@ -69,7 +80,7 @@ func (db *DB) mailRuleRunTargets(ctx context.Context, userID, ruleID string, sco
 		return rule, nil, err
 	}
 	accountID := scope.AccountID
-	if scope.Folder.Role == "" {
+	if !scope.Aged && scope.Folder.Role == "" {
 		// A folder named by ID belongs to one account.
 		if scope.Folder.FolderID == "" {
 			return rule, nil, ErrMailRuleRunFolder
@@ -88,8 +99,11 @@ func (db *DB) mailRuleRunTargets(ctx context.Context, userID, ruleID string, sco
 	if accountID != "" && !rule.WatchesAccount(accountID) {
 		return rule, nil, ErrMailRuleRunFolder
 	}
+	// The daily check comes after an account's mail is synced.
 	rows, err := db.Read().QueryContext(ctx, `
-		SELECT id FROM accounts WHERE user_id = ? AND (? = '' OR id = ?) ORDER BY sort_order, id`, userID, accountID, accountID)
+		SELECT id FROM accounts WHERE user_id = ? AND (? = '' OR id = ?)
+		  AND (? = 0 OR (email_sync_enabled = 1 AND provider NOT IN (?, ?))) ORDER BY sort_order, id`,
+		userID, accountID, accountID, scope.Aged, providers.ProviderLocal, providers.ProviderDAV)
 	if err != nil {
 		return rule, nil, err
 	}
@@ -120,33 +134,44 @@ func (db *DB) mailRuleRunTargets(ctx context.Context, userID, ruleID string, sco
 		if runner == nil {
 			continue
 		}
+		runner.now, runner.aged = time.Now(), scope.Aged
+		if scope.Aged {
+			targets[account] = mailRuleRunTarget{runner: runner}
+			continue
+		}
 		if folder, ok := runner.findFolder(scope.Folder); ok {
 			targets[account] = mailRuleRunTarget{runner: runner, folder: folder}
 		}
 	}
-	if len(targets) == 0 {
+	if len(targets) == 0 && !scope.Aged {
 		return rule, nil, ErrMailRuleRunFolder
 	}
 	return rule, targets, nil
 }
 
-// wouldChange reports whether the rule matches the message and has
-// something to do to it.
-func (t mailRuleRunTarget) wouldChange(m *mailRuleMessage) bool {
+// wouldChange reports whether the rule matches the message, as if it had
+// arrived in arrival, and has something to do to it. The daily check finds
+// out itself where it takes a message from.
+func (r *mailRuleRunner) wouldChange(rule *mailrules.Rule, m *mailRuleMessage, arrival string) bool {
 	if m == nil || m.draft || len(m.facts.Folders) == 0 {
 		return false
 	}
-	rule := t.runner.rules[0]
-	m.facts.FlagColor = m.flagColors[t.runner.flagColorFolder(m, t.folder.id)]
-	if !rule.Match(m.facts) {
+	if r.aged {
+		arrival = r.agedArrival(rule, m)
+	}
+	if !r.matches(rule, m, arrival) {
 		return false
 	}
 	for _, action := range rule.Actions {
-		if _, needless := t.runner.needless(m, t.folder.id, action); !needless {
+		if _, needless := r.needless(m, arrival, action); !needless {
 			return true
 		}
 	}
 	return false
+}
+
+func (t mailRuleRunTarget) wouldChange(m *mailRuleMessage) bool {
+	return t.runner.wouldChange(t.runner.rules[0], m, t.folder.id)
 }
 
 // ScanMailRuleRun looks at the next limit messages in a folder, newest
@@ -197,15 +222,22 @@ func (db *DB) ScanMailRuleRun(ctx context.Context, userID, ruleID string, scope 
 		return step, err
 	}
 	step.Done = len(candidates) < limit
+	ids := map[*mailRuleRunner][]int64{}
+	for _, c := range candidates {
+		runner := byFolder[c.folderID].runner
+		ids[runner] = append(ids[runner], c.messageID)
+	}
+	loaded := map[*mailRuleRunner]map[int64]*mailRuleMessage{}
+	for runner := range ids {
+		if loaded[runner], err = runner.loadMessages(ctx, ids[runner]); err != nil {
+			return step, err
+		}
+	}
 	for _, c := range candidates {
 		step.Scanned++
 		step.Next = c.messageID
 		target := byFolder[c.folderID]
-		m, err := target.runner.loadMessage(ctx, c.messageID)
-		if err != nil {
-			return step, err
-		}
-		if target.wouldChange(m) {
+		if target.wouldChange(loaded[target.runner][c.messageID]) {
 			step.Matches = append(step.Matches, c.messageID)
 		}
 	}
@@ -216,18 +248,26 @@ func (db *DB) ScanMailRuleRun(ctx context.Context, userID, ruleID string, scope 
 // at most MailRuleRunApplyBatch of them. A message that has left the
 // folder, or that the rule no longer matches or has nothing left to do to,
 // is left as it is. Only what fails is recorded in the rule's activity; the
-// run records a summary when it ends.
+// run records a summary when it ends. With scope.Aged, a rule turned off is
+// ErrMailRuleOff, so turning it off ends the run that turning it on started.
 func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope MailRuleRunScope, messageIDs []int64, allow func(accountID string) bool) (MailRuleRunResult, error) {
 	result := MailRuleRunResult{Changed: map[string]int{}}
-	_, targets, err := db.mailRuleRunTargets(ctx, userID, ruleID, scope, allow)
+	rule, targets, err := db.mailRuleRunTargets(ctx, userID, ruleID, scope, allow)
 	if err != nil {
 		return result, err
 	}
+	if scope.Aged && !rule.Enabled {
+		return result, ErrMailRuleOff
+	}
 	for _, target := range targets {
-		target.runner.quiet = true
+		target.runner.quiet, target.runner.applied = true, map[string]int{}
 	}
 	if len(messageIDs) > MailRuleRunApplyBatch {
 		messageIDs = messageIDs[:MailRuleRunApplyBatch]
+	}
+	trigger := models.MailRuleTriggerManual
+	if scope.Aged {
+		trigger = models.MailRuleTriggerSchedule
 	}
 	changed := map[FolderRef]bool{}
 	seen := map[int64]bool{}
@@ -243,7 +283,9 @@ func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope M
 			return result, err
 		}
 		target, ok := targets[accountID]
-		if ok {
+		if ok && scope.Aged {
+			inFolder = true
+		} else if ok {
 			if err := db.Read().QueryRowContext(ctx, `
 				SELECT EXISTS(SELECT 1 FROM message_folder_state WHERE message_id = ? AND folder_id = ? AND is_deleted = 0)`,
 				messageID, target.folder.id).Scan(&inFolder); err != nil {
@@ -260,11 +302,14 @@ func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope M
 			result.Unchanged++
 			continue
 		}
-		outcome, err := target.runner.run(ctx, messageID, target.folder.id, models.MailRuleTriggerManual)
+		clear(target.runner.applied)
+		outcome, err := target.runner.run(ctx, messageID, target.folder.id, trigger)
 		if err != nil {
 			return result, err
 		}
-		if !outcome.Changed() {
+		// A move or copy to another account is only queued here, so no
+		// folder has changed yet.
+		if !outcome.Changed() && len(target.runner.applied) == 0 {
 			result.Unchanged++
 			continue
 		}
@@ -296,9 +341,9 @@ func (db *DB) RunMailRuleNow(ctx context.Context, userID, ruleID string, scope M
 	return result, nil
 }
 
-// RecordMailRuleRunSummary records in a rule's activity what a run by hand
-// did in one account.
-func (db *DB) RecordMailRuleRunSummary(ctx context.Context, userID, ruleID, accountID, detail string, changed int) error {
+// RecordMailRuleRunSummary records in a rule's activity what a run over many
+// messages did in one account, with what started it (a models.MailRuleTrigger).
+func (db *DB) RecordMailRuleRunSummary(ctx context.Context, userID, ruleID, accountID, trigger, detail string, changed int) error {
 	rule, err := db.GetMailRule(ctx, userID, ruleID)
 	if errors.Is(err, sql.ErrNoRows) {
 		// No name: the activity names a deleted rule in the reader's language.
@@ -311,7 +356,7 @@ func (db *DB) RecordMailRuleRunSummary(ctx context.Context, userID, ruleID, acco
 		status = models.MailRuleRunSkipped
 	}
 	if err := recordMailRuleRun(ctx, db.Write(), userID, models.MailRuleRun{
-		RuleID: rule.ID, RuleName: rule.Name, AccountID: accountID, Trigger: models.MailRuleTriggerManual, Status: status, Detail: detail,
+		RuleID: rule.ID, RuleName: rule.Name, AccountID: accountID, Trigger: trigger, Status: status, Detail: detail,
 	}); err != nil {
 		return err
 	}

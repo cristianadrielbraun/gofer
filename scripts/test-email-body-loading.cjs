@@ -15,6 +15,7 @@ function element(...classes) {
   const classNames = new Set(classes)
   return {
     childNodes: [],
+    style: {},
     classList: {
       add: name => classNames.add(name),
       remove: name => classNames.delete(name),
@@ -27,6 +28,7 @@ function element(...classes) {
 }
 
 const navigations = []
+const printedFrames = []
 const loader = element()
 let loaderAttached = true
 loader.remove = () => { loaderAttached = false }
@@ -62,6 +64,7 @@ const context = vm.createContext({
   window: {addEventListener: listen, location: {origin: 'https://example.test'}, matchMedia: () => ({matches: narrow})},
   document: {
     addEventListener: listen,
+    getElementById: () => null,
     querySelectorAll: selector => selector === '[data-email-body-frame]' && frame.isConnected ? [frame] : [],
     querySelector(selector) {
       if (selector === '[data-email-body-frame][data-email-id="7"]') return frame
@@ -70,11 +73,11 @@ const context = vm.createContext({
       return null
     },
     createElement: () => element(),
+    body: {appendChild(child) { printedFrames.push(child) }},
   },
   CustomEvent: class {},
   getEmailBodyBaseTheme: () => 'light',
   defaultEmailBodyMode: () => 'light',
-  emailBodyTextOnly: false,
   readEmailBodyPalette: () => ({}),
   updateEmailBodySchemeButton() {},
   goferT: key => key,
@@ -271,7 +274,7 @@ assert.equal(navigations.length, requestsBeforeResize + 3, 'a different language
 assert.equal(translateButton.disabled, true)
 
 const previousNavigationCount = navigations.length
-context.emailBodyTextOnly = true
+frame.dataset.bodyMode = 'text'
 frame.dataset.translationActive = 'true'
 frame.dataset.translationProvider = 'deepl'
 frame.dataset.translationTargetLanguage = 'tr'
@@ -293,5 +296,14 @@ const withRemote = new URL(translatedText)
 withRemote.searchParams.set('remote', 'true')
 assert.equal(context.setEmailBodyFrameSrc(frame, withRemote), false)
 assert.equal(navigations.length, previousNavigationCount + 1, 'TXT prevents a remote-image reload even when requested')
+
+const printStart = source.indexOf('function printEmail(emailId)')
+const printEnd = source.indexOf('// The source dialog', printStart)
+assert.ok(printStart >= 0 && printEnd > printStart, 'found the print action')
+vm.runInContext(source.slice(printStart, printEnd), context)
+context.printEmail('7')
+const printURL = new URL(printedFrames.at(-1).src, 'https://example.test')
+assert.equal(printURL.searchParams.get('mode'), 'text', 'printing preserves the active TXT style')
+assert.equal(printURL.searchParams.has('remote'), false, 'printing TXT does not request remote content')
 
 console.log('Email body loading tests passed')

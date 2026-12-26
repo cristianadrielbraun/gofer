@@ -98,12 +98,81 @@ func TestTextForReading(t *testing.T) {
 		t.Fatalf("plain body = %q", plain)
 	}
 	fallback := string(TextForReading("", html))
-	if !strings.Contains(fallback, "First &amp; second\nNext line\n- A list item\nChart\nConfirm &lt;https://example.test/confirm&gt;") {
-		t.Fatalf("HTML fallback lost readable text: %q", fallback)
+	for _, want := range []string{
+		"First &amp; second\nNext line\n- A list item\nChart\nConfirm &lt;",
+		`<a href="https://example.test/confirm" target="_blank" rel="noopener noreferrer">https://example.test/confirm</a>&gt;`,
+	} {
+		if !strings.Contains(fallback, want) {
+			t.Fatalf("HTML fallback lost %q: %q", want, fallback)
+		}
 	}
-	for _, excluded := range []string{"Hidden", "ignore()", "<img", "https://example.test/pixel", "<a"} {
+	for _, excluded := range []string{"Hidden", "ignore()", "<img", "https://example.test/pixel"} {
 		if strings.Contains(fallback, excluded) {
 			t.Errorf("HTML fallback includes %q: %q", excluded, fallback)
 		}
+	}
+}
+
+func TestHasUsefulTextPart(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{" \r\n", false},
+		{"  YOUR email client does not\n support HTML!  ", false},
+		{"Your email client does not support HTML. Here is the agenda.", true},
+		{"...", true},
+		{"An ordinary text alternative.", true},
+	} {
+		if got := HasUsefulTextPart(tc.text); got != tc.want {
+			t.Errorf("HasUsefulTextPart(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
+func TestTextForReadingHTMLTablesAndLinks(t *testing.T) {
+	rich := []byte(`<table>
+		<tr><th>Item</th><th>Quantity</th><th>Note</th></tr>
+		<tr><td>Oranges<br>large</td><td></td><td>Ripe</td></tr>
+		<tr hidden><td>Hidden row</td></tr>
+	</table>
+	<a href="https://actual.example/path?x=1&amp;y=2!">https://label.example/</a>
+	<a href="javascript:alert(1)">Unsafe target</a>
+	<a href="//example.test/offsite">Relative target</a>
+	<img src="https://example.test/pixel" alt="Receipt"><p>&amp;lt;literal&amp;gt;</p>`)
+	got := string(TextForReading("  Your email client does not support HTML.  ", rich))
+	for _, want := range []string{
+		"Item | Quantity | Note\nOranges large |  | Ripe",
+		`href="https://label.example/" target="_blank" rel="noopener noreferrer">https://label.example/</a>`,
+		`href="https://actual.example/path?x=1&amp;y=2!" target="_blank" rel="noopener noreferrer">https://actual.example/path?x=1&amp;y=2!</a>`,
+		"Unsafe target",
+		"Relative target",
+		"Receipt",
+		"&amp;lt;literal&amp;gt;",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("HTML fallback lost %q: %q", want, got)
+		}
+	}
+	for _, excluded := range []string{"does not support HTML", "javascript:", "//example.test/offsite", "https://example.test/pixel", "Hidden row"} {
+		if strings.Contains(got, excluded) {
+			t.Errorf("HTML fallback includes %q: %q", excluded, got)
+		}
+	}
+}
+
+func TestTextForReadingPlainLinksStayUnambiguous(t *testing.T) {
+	got := string(TextForReading("(https://example.test/wiki/Page_(topic)).\nhttps://user@other.test/ and https://example.test/path?one=1&two=2.", nil))
+	for _, want := range []string{
+		`href="https://example.test/wiki/Page_(topic)" target="_blank" rel="noopener noreferrer">https://example.test/wiki/Page_(topic)</a>).`,
+		"\nhttps://user@other.test/ and ",
+		`href="https://example.test/path?one=1&amp;two=2" target="_blank" rel="noopener noreferrer">https://example.test/path?one=1&amp;two=2</a>.`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Plain reader lost %q: %q", want, got)
+		}
+	}
+	if body := TextForReading(" \r\n", []byte("<p hidden>Hidden</p>")); len(body) != 0 {
+		t.Errorf("Empty body = %q, want none", body)
 	}
 }

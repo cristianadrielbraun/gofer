@@ -3,14 +3,17 @@ package e2e
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	netmail "net/mail"
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +24,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/store"
 )
 
 // SMTP is real TCP, with acceptance and loss of final acknowledgement under
@@ -298,6 +302,54 @@ func TestUserComposeDraftAttachmentsIsolationAndDiscard(t *testing.T) {
 	}
 }
 
+// Each save gives a draft's attachments new IDs. A window that reopened the
+// draft still has its file after several saves, and sends it.
+func TestUserComposeReopenedDraftKeepsItsFile(t *testing.T) {
+	f, _, _ := newUserComposeFixture(t)
+	id, _, err := f.blobs.StoreComposeAttachment(t.Context(), "alice", "report.txt", strings.NewReader("quarterly numbers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"draft_id": {"<report@example.com>"}, "to": {"recipient@example.com"}, "subject": {"Report"}, "body": {"Here it is"}, "attachment_id": {id}, "attachment_filename": {"report.txt"}, "attachment_content_type": {"text/plain"}}
+	f.compose(t, "alice", "/compose/draft", form)
+	var localID int64
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		var err error
+		localID, err = db.GetMessageLocalIDByInternetIDInternal(t.Context(), f.accounts["alice"].ID, form.Get("draft_id"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.request("alice", http.MethodGet, fmt.Sprintf("/api/drafts/%d", localID), "")
+	var draft struct {
+		Version     string `json:"draft_version"`
+		Attachments []struct {
+			ID, Filename string
+			Existing     bool
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &draft); err != nil || len(draft.Attachments) != 1 || draft.Attachments[0].Existing {
+		t.Fatalf("open draft: %d %s, %v", rec.Code, rec.Body.String(), err)
+	}
+	form.Set("attachment_id", draft.Attachments[0].ID)
+	form.Set("draft_version", draft.Version)
+	for _, body := range []string{"Here it is again", "Here is the new one"} {
+		form.Set("body", body)
+		form.Set("draft_version", fmt.Sprint(f.compose(t, "alice", "/compose/draft", form)["draft_version"]))
+		if err := f.imap.Sync(t.Context(), "alice", f.accounts["alice"].ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := f.sendStatus(t, "alice", fmt.Sprint(f.compose(t, "alice", "/compose", form)["send_id"]))
+	if raw := string(send.MIMEData); !strings.Contains(raw, "report.txt") || !strings.Contains(raw, base64.StdEncoding.EncodeToString([]byte("quarterly numbers"))) {
+		t.Fatalf("sent %s", raw)
+	}
+	// The copy is the user's alone.
+	if rec := f.request("bob", http.MethodPost, "/compose/draft", url.Values{"account_id": {f.accounts["bob"].ID}, "to": {"recipient@example.com"}, "subject": {"Report"}, "attachment_id": {draft.Attachments[0].ID}}.Encode()); rec.Code != http.StatusNotFound {
+		t.Fatalf("another user's file accepted: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestUserComposeSMTPAndSentCopyReleaseLeaseAndOwnEvents(t *testing.T) {
 	f, imap, smtp := newUserComposeFixture(t)
 	smtp.mu.Lock()
@@ -340,6 +392,67 @@ func TestUserComposeSMTPAndSentCopyReleaseLeaseAndOwnEvents(t *testing.T) {
 	}
 	if send := f.sendStatus(t, "alice", a["send_id"].(string)); len(send.MIMEData) != 0 {
 		t.Fatal("completed payload retained")
+	}
+}
+
+// The sender sees in Sent who a message was blind-copied to, and the people
+// who get it don't.
+func TestUserComposeSentCopyKeepsBcc(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	sent := f.compose(t, "alice", "/compose", url.Values{"to": {"sam@example.com"}, "bcc": {"Casey Moore <casey@example.com>"}, "subject": {"Lunch on Friday?"}, "body": {"See you there"}})
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	smtp.mu.Lock()
+	delivered := append([]string(nil), smtp.accepted["alice"]...)
+	smtp.mu.Unlock()
+	if len(delivered) != 1 || strings.Contains(delivered[0], "casey@example.com") {
+		t.Fatalf("delivered = %q, want one message that doesn't name its Bcc", delivered)
+	}
+	copies := imap.rawCopies("alice", "Sent")
+	if len(copies) != 1 || !strings.Contains(copies[0], "<casey@example.com>\r\n") {
+		t.Fatalf("Sent copies = %q, want one with its Bcc", copies)
+	}
+	if err := f.routing.WithAccountForUser(t.Context(), "alice", f.accounts["alice"].ID, func(db *storage.DB) error {
+		var bcc, rawPath string
+		if err := db.Read().QueryRow(`SELECT r.name || ' ' || r.email, m.raw_path FROM messages m JOIN message_recipients r ON r.message_id=m.id AND r.kind='bcc' WHERE m.subject='Lunch on Friday?'`).Scan(&bcc, &rawPath); err != nil {
+			return fmt.Errorf("saved Bcc: %w", err)
+		}
+		raw, err := store.ReadMessageFile(rawPath)
+		if err != nil {
+			return err
+		}
+		if bcc != "Casey Moore casey@example.com" || string(raw) != copies[0] {
+			t.Errorf("Bcc saved here = %q, message saved here:\n%s\nin Sent:\n%s", bcc, raw, copies[0])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A message with only a Bcc, or only a Cc, is sent now or later like any
+// other.
+func TestUserComposeSendsWithoutTo(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	sent := f.compose(t, "alice", "/compose", url.Values{"bcc": {"casey@example.com"}, "subject": {"Lunch on Friday?"}, "body": {"See you there"}})
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	smtp.mu.Lock()
+	delivered := append([]string(nil), smtp.accepted["alice"]...)
+	smtp.mu.Unlock()
+	if len(delivered) != 1 || strings.Contains(delivered[0], "casey@example.com") {
+		t.Fatalf("delivered = %q, want one message that doesn't name its Bcc", delivered)
+	}
+	if copies := imap.rawCopies("alice", "Sent"); len(copies) != 1 || !strings.Contains(copies[0], "Bcc: <casey@example.com>\r\n") {
+		t.Fatalf("Sent copies = %q, want one with its Bcc", copies)
+	}
+
+	at := time.Now().UTC().Add(time.Hour).Truncate(5 * time.Minute)
+	later := f.compose(t, "alice", "/compose/schedule", url.Values{"draft_id": {"<later@example.com>"}, "cc": {"sam@example.com"}, "subject": {"Plans"}, "body": {"Free on Saturday?"}, "schedule_timezone": {"UTC"}, "schedule_date": {at.Format("2006-01-02")}, "schedule_hour": {at.Format("15")}, "schedule_minute": {at.Format("04")}})
+	if send := f.sendStatus(t, "alice", later["send_id"].(string)); send.Status != storage.OutgoingSendPending || !slices.Equal(send.EnvelopeRecipients, []string{"sam@example.com"}) {
+		t.Fatalf("scheduled = %s to %q", send.Status, send.EnvelopeRecipients)
 	}
 }
 
@@ -583,6 +696,14 @@ func TestUserComposeScheduledEditsAndRecoveryControls(t *testing.T) {
 	if !strings.Contains(raw, "updated schedule") {
 		t.Fatal("old schedule contents were sent")
 	}
+	// Sent an hour before its time, it is dated when it went out.
+	parsed, err := netmail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dated, err := parsed.Header.Date(); err != nil || dated.After(time.Now()) {
+		t.Fatalf("sent now with the date %v, %v; want now, not the schedule's %v", dated, err, at)
+	}
 	form.Set("draft_id", "<cancel@example.com>")
 	f.compose(t, "alice", "/compose/schedule", form)
 	load()
@@ -698,5 +819,44 @@ func TestUserComposeDraftOpensWhenBodyIsNotDownloaded(t *testing.T) {
 	}
 	if draft["body"] != "draft body from the server" || draft["to"] != "ana@example.com" || draft["bcc"] != "bruno@example.com" {
 		t.Fatalf("draft = %v", draft)
+	}
+}
+
+func TestUserComposeSendAfterAutosave(t *testing.T) {
+	f, imap, smtp := newUserComposeFixture(t)
+	form := url.Values{"to": {"alex@example.com"}, "subject": {"Lunch"}, "body": {"Friday?"}, "compose_format": {"plain"}}
+	saved := f.compose(t, "alice", "/compose/draft", form)
+	form.Set("draft_id", saved["draft_id"].(string))
+	form.Set("body", "Friday at noon?")
+	saved = f.compose(t, "alice", "/compose/draft", form)
+	waitUserIMAP(t, func() bool {
+		drafts := imap.rawCopies("alice", "Drafts")
+		return len(drafts) == 1 && strings.Contains(drafts[0], "Friday at noon?")
+	})
+	version, _ := saved["draft_version"].(string)
+	form.Set("draft_version", version)
+	form.Set("body", "Friday at one?")
+	sent := f.compose(t, "alice", "/compose", form)
+	waitUserIMAP(t, func() bool {
+		return f.sendStatus(t, "alice", sent["send_id"].(string)).SentCopyStatus == storage.SentCopyComplete
+	})
+	if err := f.imap.Sync(t.Context(), "alice", f.accounts["alice"].ID); err != nil {
+		t.Fatal(err)
+	}
+	copies := imap.rawCopies("alice", "Sent")
+	if smtp.count("alice") != 1 || len(copies) != 1 || !strings.Contains(copies[0], "Friday at one?") {
+		t.Fatal("the last edit was not delivered exactly once")
+	}
+	if len(imap.rawCopies("alice", "Drafts")) != 0 {
+		t.Fatal("the previous autosave is still on the server")
+	}
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		info, err := db.GetDraftProviderInfoInternal(t.Context(), f.accounts["alice"].ID, form.Get("draft_id"))
+		if info != nil {
+			return fmt.Errorf("the previous autosave is still in Drafts")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

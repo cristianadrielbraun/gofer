@@ -107,6 +107,7 @@ type AdminUserMailboxData struct {
 	// Servers are where it connects, one per service: "IMAP", "imap.example.org:993".
 	Servers     []AdminUserMailboxServer
 	SyncEnabled bool
+	SyncPaused  bool
 	SyncError   string
 	SyncErrorAt *time.Time
 	Proxy       string
@@ -598,6 +599,10 @@ templ adminUserMailboxesTab(data AdminUserPageData) {
 									case !mailbox.SyncEnabled:
 										@adminBadge(adminToneNeutral) {
 											{ i18n.T(ctx, "admin.user.mailbox_paused") }
+										}
+									case mailbox.SyncPaused:
+										@adminBadge(adminToneNeutral) {
+											{ i18n.T(ctx, "sync.paused") }
 										}
 									case mailbox.SyncError != "":
 										@adminBadge(adminToneDanger) {

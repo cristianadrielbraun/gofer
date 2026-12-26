@@ -78,6 +78,9 @@ func (h *Handler) syncCalendarProviderWindow(ctx context.Context, userID string,
 	return h.syncCalendarScopedWindow(ctx, userID, start, end, provider, "")
 }
 
+// syncCalendarScopedWindow refreshes the user's synced calendars, those of
+// one provider or one account when given. Calendars of a paused account are
+// refreshed only when the account is the one asked for.
 func (h *Handler) syncCalendarScopedWindow(ctx context.Context, userID string, start, end time.Time, provider, accountID string) (int, error) {
 	sources, err := h.db.ListSelectedCalendarSources(ctx, userID)
 	if err != nil {
@@ -89,6 +92,9 @@ func (h *Handler) syncCalendarScopedWindow(ctx context.Context, userID string, s
 	var failures []error
 	for _, source := range sources {
 		if (provider != "" && source.Provider != provider) || (accountID != "" && source.AccountID != accountID) {
+			continue
+		}
+		if accountID == "" && source.SyncPaused {
 			continue
 		}
 		matched = true

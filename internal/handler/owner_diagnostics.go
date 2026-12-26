@@ -41,6 +41,7 @@ func (h *Handler) registerOwnerDiagnosticsRoutes(mux *http.ServeMux) {
 	owner("GET "+ownerDiagnosticsAPI+"/avatars/attempts", h.handleAvatarAttempts)
 	owner("GET "+ownerDiagnosticsAPI+"/avatars/senders", h.handleAvatarSenders)
 	owner("GET "+ownerDiagnosticsAPI+"/avatars/{hash}", h.handleAdminAvatarImage)
+	owner("GET "+ownerDiagnosticsAPI+"/avatars/contact-photo", h.handleAdminContactPhoto)
 	owner("POST "+ownerDiagnosticsAPI+"/avatars/senders/{hash}/recheck", h.handleRecheckAvatarSender)
 	owner("GET "+ownerDiagnosticsAPI+"/contacts/status", h.handleContactAdminStatus)
 	owner("GET "+ownerDiagnosticsAPI+"/labels/status", h.handleLabelAdminStatus)

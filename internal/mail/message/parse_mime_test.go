@@ -155,3 +155,36 @@ func TestParseMessageDoesNotDuplicateHTMLAlternative(t *testing.T) {
 		t.Fatalf("HTML body = %q, want a single HTML alternative %q", got, htmlBody)
 	}
 }
+
+// A message that has no text isn't an unreadable one, and a file next to text
+// that can't be read is kept.
+func TestParseMessageTellsMissingTextFromUnreadableText(t *testing.T) {
+	const file = "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=menu.pdf\r\n\r\nLunch\r\n"
+	for _, tc := range []struct {
+		name, content string
+		unreadable    bool
+		files         int
+	}{
+		{"text", "Content-Type: text/plain\r\n\r\nNoon?\r\n", false, 0},
+		{"empty text", "Content-Type: text/plain\r\n\r\n", false, 0},
+		{"empty HTML", "Content-Type: text/html\r\n\r\n", false, 0},
+		{"only a file", file, false, 1},
+		{"a file in parts", "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + file + "--b--\r\n", false, 1},
+		{"cut off", "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nNoon?", true, 0},
+		{"no boundary", "Content-Type: multipart/mixed\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nNoon?\r\n--b--\r\n", true, 0},
+		{"broken text", "Content-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%\r\n", true, 0},
+		{"broken HTML", "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%\r\n", true, 0},
+		{"broken text and a file", "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%\r\n--b\r\n" + file + "--b--\r\n", true, 1},
+		{"broken text and HTML", "Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\n%%%%\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Noon?</p>\r\n--b--\r\n", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, _ := parseTestMessage(t, testMailHeader+tc.content)
+			if err := parsed.Unreadable(); (err != nil) != tc.unreadable {
+				t.Errorf("Unreadable() = %v, want an error: %v", err, tc.unreadable)
+			}
+			if len(parsed.Attachments) != tc.files {
+				t.Errorf("Attachments = %+v, want %d", parsed.Attachments, tc.files)
+			}
+		})
+	}
+}

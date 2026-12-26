@@ -26,7 +26,7 @@ func (h *Handler) handleUserEmailBody(w http.ResponseWriter, r *http.Request) {
 	original := mode == "original"
 	textOnly := mode == "text"
 	requestedRemote := !textOnly && r.URL.Query().Get("remote") == "true"
-	remote := requestedRemote
+	alwaysRemote := false
 	var body, cached []byte
 	var rawPath, accountID string
 	attempted := false
@@ -34,7 +34,6 @@ func (h *Handler) handleUserEmailBody(w http.ResponseWriter, r *http.Request) {
 	var quoteSources []message.QuoteSource
 load:
 	body, cached, rawPath = nil, nil, ""
-	remote = requestedRemote
 	cidURLs = make(map[string]string)
 	err = h.withUserDB(ctx, owner, func(db *storage.DB) error {
 		info, err := db.GetMessageStorageInfoForUser(ctx, number, owner)
@@ -73,18 +72,7 @@ load:
 					}
 				}
 			}
-			if !textOnly && !remote {
-				remote = db.IsRemoteContentAllowedForMessageForUser(ctx, number, owner)
-				if !remote {
-					sender, err := db.GetMessageSenderEmailForUser(ctx, number, owner)
-					if err != nil {
-						return err
-					}
-					if sender != "" {
-						remote = db.IsRemoteContentAllowedForSenderForUser(ctx, sender, owner)
-					}
-				}
-			}
+			alwaysRemote = !textOnly && db.ShowsRemoteContentForUser(ctx, number, owner)
 			return nil
 		})
 	})
@@ -120,18 +108,25 @@ load:
 		h.writeEmailBodyError(w, ctx, owner, id, accountID, errors.New("message body is not cached yet"))
 		return
 	}
-	if remote {
-		body = message.RestoreRemoteContent(body, h.remoteContentLinks(r.Context(), owner, number))
+	var remoteScript []byte
+	if !textOnly {
+		body, remoteScript = h.bodyRemoteContent(ctx, body, owner, number, requestedRemote || alwaysRemote, alwaysRemote)
 	}
 	body = message.MarkThreadQuote(body, quoteSources)
-	body = h.signMessageFileLinks(r.Context(), body, owner, number)
+	if !textOnly {
+		body = h.signMessageFileLinks(r.Context(), body, owner, number)
+	}
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(id), r.URL.Query().Get("theme"), r.URL.Query().Get("bg"), r.URL.Query().Get("fg"), r.URL.Query().Get("link"), original, emailBodyTextSize(r), nonce)
-	if !textOnly && !remote {
-		doc = append(doc, scriptWithNonce(remoteImagesDetectScript(id), nonce)...)
+	if !textOnly {
+		doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
 	}
 	if emailBodyPrinting(r) {
 		doc = h.printBodyDocument(ctx, w, owner, id, doc, nonce)
 	}
 	_, _ = w.Write(doc)
+	if !attempted {
+		// EnsureBody records the messages it downloads as opened.
+		h.messageOpened(ctx, owner, number)
+	}
 }

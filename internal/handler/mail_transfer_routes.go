@@ -155,6 +155,7 @@ func (h *Handler) mailTransferJobViews(ctx context.Context, owner string) ([]vie
 		view := views.MailTransferJob{
 			ID: job.ID, Source: job.SourceEmail, Target: job.TargetEmail, Move: job.Move, ForGood: job.ForGood, State: job.State, Error: job.Error, StoppedByAdmin: job.StoppedByAdmin,
 			Processed: processed, Total: total, Copied: copied, Duplicates: duplicates, Failed: failed, Deleted: deleted,
+			SendsCanceled: job.Sends.Canceled, SendsSending: job.Sends.Sending, SendsUncertain: job.Sends.Uncertain,
 			Started: i18n.Dates(ctx).ShortDateTime(job.CreatedAt.Local()),
 		}
 		if job.State == mailJobRunning && h.mailTransfers.isWaiting(job.ID) {
@@ -224,6 +225,7 @@ type mailTransferStatus struct {
 	Failed     int    `json:"failed"`
 	Deleted    int    `json:"deleted"`
 	Error      string `json:"error,omitempty"`
+	storage.DeletedSendOutcome
 }
 
 // handleMailTransferStatus answers for the transfers named by id; one that
@@ -243,6 +245,7 @@ func (h *Handler) handleMailTransferStatus(w http.ResponseWriter, r *http.Reques
 		status := mailTransferStatus{
 			ID: job.ID, State: job.State, Error: job.Error,
 			Processed: processed, Total: total, Copied: copied, Duplicates: duplicates, Failed: failed, Deleted: deleted,
+			DeletedSendOutcome: job.Sends,
 		}
 		if job.State == mailJobRunning && h.mailTransfers.isWaiting(job.ID) {
 			status.Waiting = true
@@ -470,7 +473,7 @@ func (h *Handler) handleMessagesToAccount(w http.ResponseWriter, r *http.Request
 	}
 	var started []string
 	for accountID, ids := range bySource {
-		job, err := h.mailTransferMessages(ctx, owner, sources[accountID], target, destination, ids, mode)
+		job, err := h.mailTransferMessages(ctx, owner, sources[accountID], target, destination, ids, mode, false)
 		if err != nil {
 			log.Printf("mail transfer: start from the message list: %v", err)
 			http.Error(w, i18n.T(r.Context(), "server.error.the_emails_could_not_be_sent_to"), http.StatusInternalServerError)

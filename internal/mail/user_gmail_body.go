@@ -19,7 +19,7 @@ import (
 
 const userGmailRawMessageMaxBytes = mailmessage.MaxDownloadBytes
 
-func (s *UserIMAP) fetchGmailRaw(ctx context.Context, scope *userIMAPScope, providerID string) ([]byte, error) {
+func fetchGmailRaw(ctx context.Context, scope *userIMAPScope, providerID string) ([]byte, error) {
 	token, err := scope.tokens.GetOAuthTokenForAccount(ctx, scope.id)
 	if err != nil {
 		return nil, err

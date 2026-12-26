@@ -27,13 +27,7 @@ func startGoogleReset(t *testing.T, stack http.Handler, verifier *enrollmentGoog
 	request.Header.Set("Origin", "https://gofer.example")
 	recorder := httptest.NewRecorder()
 	stack.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusSeeOther {
-		t.Fatalf("Google reset start = %d %q", recorder.Code, recorder.Body.String())
-	}
-	authorization, err := url.Parse(recorder.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	authorization := mustOutsideAddress(t, recorder)
 	state := authorization.Query().Get("state")
 	verifier.nonce = authorization.Query().Get("nonce")
 	for _, cookie := range recorder.Result().Cookies() {
@@ -317,13 +311,7 @@ func startProviderReset(t *testing.T, stack http.Handler, provider resetProvider
 	request.Header.Set("Origin", "https://gofer.example")
 	recorder := httptest.NewRecorder()
 	stack.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusSeeOther {
-		t.Fatalf("%s reset start = %d %q", provider.name, recorder.Code, recorder.Body.String())
-	}
-	authorization, err := url.Parse(recorder.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	authorization := mustOutsideAddress(t, recorder)
 	state, nonce := authorization.Query().Get("state"), authorization.Query().Get("nonce")
 	for _, cookie := range recorder.Result().Cookies() {
 		if cookie.Name == "gofer_pre_auth" && cookie.MaxAge > 0 && cookie.Value == state && state != "" {

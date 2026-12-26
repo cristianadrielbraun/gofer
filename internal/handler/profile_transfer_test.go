@@ -142,6 +142,7 @@ func seedProfileSource(t *testing.T, h *Handler) (imapID, outlookID string) {
 		"sync_interval_minutes": "15",
 		"idle_folders":          `{"` + imap.ID + `":["inbox","` + imap.ID + `_f_0011aabb"],"outlook-account":["none"]}`,
 		storage.RemoteContentSenderSettingPrefix + strings.Repeat("ab", 32): "1",
+		storage.RemoteContentSenderSettingPrefix + strings.Repeat("cd", 32): "0",
 	}); err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
@@ -321,6 +322,9 @@ func TestProfileImportAddsAccountsWaitingForReconnect(t *testing.T) {
 	}
 	if allowed, _ := target.db.GetSetting(ctx, "default", storage.RemoteContentSenderSettingPrefix+strings.Repeat("ab", 32)); allowed != "1" {
 		t.Fatalf("allowed sender was not imported")
+	}
+	if blocked, _ := target.db.GetSetting(ctx, "default", storage.RemoteContentSenderSettingPrefix+strings.Repeat("cd", 32)); blocked != "0" {
+		t.Fatalf("blocked sender was not imported")
 	}
 	contacts, err := target.db.ListContactsForExport(ctx, "default")
 	if err != nil || len(contacts) != 1 || contacts[0].Email != "jordan@example.test" {
@@ -1373,7 +1377,7 @@ func TestProfileKeepContentRoundTrip(t *testing.T) {
 	source := newProfileTestHandler(t)
 	imapID, _ := seedProfileSource(t, source)
 	ctx := t.Context()
-	if err := source.db.SetAccountKeepContentGuarded(ctx, "default", imapID, models.KeepContent("days:90"), nil); err != nil {
+	if err := source.db.SetAccountKeepMailGuarded(ctx, "default", imapID, storage.KeepMailChange{Level: new(models.KeepContent("days:90")), Opened: new(models.KeepOpenedDays(30))}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, folder := range [][3]string{{"news", "INBOX/Newsletter", ""}, {"trash", "Trash", "trash"}, {"work", "Work", ""}} {
@@ -1397,7 +1401,7 @@ func TestProfileKeepContentRoundTrip(t *testing.T) {
 			exported = &file.Accounts[i]
 		}
 	}
-	want := &profileKeep{Level: "days:90", Folders: []profileFolderKeep{{Folder: "INBOX/Newsletter", Keep: false}, {Folder: "Trash", Keep: true}}}
+	want := &profileKeep{Level: "days:90", Opened: "days:30", Folders: []profileFolderKeep{{Folder: "INBOX/Newsletter", Keep: false}, {Folder: "Trash", Keep: true}}}
 	if exported == nil || !reflect.DeepEqual(exported.Keep, want) {
 		t.Fatalf("exported = %+v, want keep %+v", exported, want)
 	}
@@ -1413,6 +1417,9 @@ func TestProfileKeepContentRoundTrip(t *testing.T) {
 	accountID := accounts[0].ID
 	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != "days:90" {
 		t.Fatalf("imported level = %q (%v), want days:90", level, err)
+	}
+	if opened, err := target.db.AccountKeepOpened(ctx, "default", accountID); err != nil || opened != models.KeepOpenedDays(30) {
+		t.Fatalf("imported choice for opened mail = %q (%v), want days:30", opened, err)
 	}
 	// The first sync finds the folders and gives them their switches.
 	if err := target.db.UpsertFolders(ctx, []storage.UpsertFolderInput{
@@ -1446,5 +1453,16 @@ func TestProfileKeepContentRoundTrip(t *testing.T) {
 	}
 	if level, err := target.db.AccountKeepContent(ctx, "default", accountID); err != nil || level != models.KeepContentWhenOpened {
 		t.Fatalf("level after when_opened = %q (%v)", level, err)
+	}
+	// None of these said how long opened mail stays, as profiles from before
+	// that choice don't.
+	if opened, err := target.db.AccountKeepOpened(ctx, "default", accountID); err != nil || opened != models.KeepOpenedDays(30) {
+		t.Fatalf("choice for opened mail after profiles without one = %q (%v), want days:30", opened, err)
+	}
+	if err := importProfileKeep(ctx, target.db, "default", accountID, &profileKeep{Level: "when_opened", Opened: "always"}); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := target.db.AccountKeepOpened(ctx, "default", accountID); err != nil || opened != models.KeepOpenedAlways {
+		t.Fatalf("choice for opened mail after always = %q (%v)", opened, err)
 	}
 }

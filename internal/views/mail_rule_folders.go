@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -191,6 +192,55 @@ func mailRuleMoveFolders(ctx context.Context, index int, rule models.MailRule, t
 	f.Makes = true
 	f.Attrs = templ.Attributes{"data-mail-rule-rerender": ""}
 	return mailRuleChooseFolder(ctx, f, rule, accounts, mailRuleTargetValue(target), mailRuleRoleChoices(ctx, "inbox", "archive", "trash", "junk"))
+}
+
+// MailRuleCopiesTo reports whether a rule can copy mail to an account's
+// folders: only mail of another account is copied there.
+func MailRuleCopiesTo(rule models.MailRule, target models.MailRuleAccount, accounts []models.MailRuleAccount) bool {
+	for _, account := range accounts {
+		if account.ID != target.ID && mailRuleWatchable(account) && rule.WatchesAccount(account.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// mailRuleOffersCopy reports whether there is an account the rule can copy
+// mail to. Someone with one account and no Local folders has none.
+func mailRuleOffersCopy(rule models.MailRule, accounts []models.MailRuleAccount) bool {
+	return slices.ContainsFunc(accounts, func(account models.MailRuleAccount) bool {
+		return !account.Hidden && MailRuleCopiesTo(rule, account, accounts)
+	})
+}
+
+// mailRuleCopyFolders is the folder a Copy action copies mail to: any of an
+// account the rule can copy to, never Sent or Drafts. The folders every
+// account has aren't offered, as those are in the message's own account.
+func mailRuleCopyFolders(ctx context.Context, index int, rule models.MailRule, target *models.MailRuleFolderTarget, accounts []models.MailRuleAccount) folderField {
+	var offered []models.MailRuleAccount
+	for _, account := range accounts {
+		chosen := mailRuleTargetIn(target, account)
+		if chosen || (!account.Hidden && MailRuleCopiesTo(rule, account, accounts)) {
+			offered = append(offered, account)
+		}
+	}
+	f := mailRuleFolderField(ctx, fmt.Sprintf("mail-rule-act-folder-%d", index), "act_folder", offered)
+	f.Usable = func(folder models.Folder) bool { return folder.Role != "sent" && folder.Role != "drafts" }
+	f.Makes = true
+	f.Attrs = templ.Attributes{"data-mail-rule-rerender": ""}
+	return mailRuleChooseFolder(ctx, f, rule, accounts, mailRuleTargetValue(target), nil)
+}
+
+// mailRuleCopyHint says what a copy does and, when the rule is also for the
+// account of its folder, that mail of that account isn't copied.
+func mailRuleCopyHint(ctx context.Context, rule models.MailRule, target *models.MailRuleFolderTarget, accounts []models.MailRuleAccount) string {
+	hint := i18n.T(ctx, "rules.hint.copy")
+	for _, account := range accounts {
+		if mailRuleTargetIn(target, account) && mailRuleWatchable(account) && rule.WatchesAccount(account.ID) {
+			hint += " " + i18n.T(ctx, "rules.hint.copy_own_account", "account", mailRuleAccountTitle(account))
+		}
+	}
+	return hint
 }
 
 // mailRuleRunFolders is the folder a run by hand looks in: a folder every

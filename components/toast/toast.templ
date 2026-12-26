@@ -108,7 +108,7 @@ templ Toaster(props ...ToasterProps) {
 // themes) instead of shadcn's, as wide as its text. The content holds
 // Gofer's parts too: the bar that shows the time left, a progress bar and a
 // row of actions, each mounted only when the toast has it. The close button
-// is Gofer's small "x".
+// is Gofer's small "x". A title too long for a phone goes on to the next line.
 templ toastListItem() {
 	<div
 		data-slot="toast"
@@ -120,7 +120,7 @@ templ toastListItem() {
 		>
 			<div data-slot="toast-countdown" class="gofer-toast-progress-wrap"><div class="gofer-toast-progress"></div></div>
 			<span class="min-w-0 flex-1">
-				<p data-slot="toast-title" class="truncate text-sm font-semibold"></p>
+				<p data-slot="toast-title" class="wrap-anywhere text-sm font-semibold"></p>
 				<p data-slot="toast-description" class="mt-1 text-sm opacity-90"></p>
 				<div data-slot="toast-progress" class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
 					<div data-slot="toast-progress-bar" class="h-full rounded-full bg-primary transition-all"></div>

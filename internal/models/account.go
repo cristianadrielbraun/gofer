@@ -75,6 +75,8 @@ type EditAccountData struct {
 	ProxyID          string
 	SameSmtpAuth     bool
 	EmailSyncEnabled bool
+	// SyncPaused is set while the person has paused the account's sync.
+	SyncPaused bool
 	// ReconnectPending is set for an account imported from a profile that
 	// still needs its password or sign-in.
 	ReconnectPending bool
@@ -148,6 +150,9 @@ type AccountSyncStatus struct {
 	// IdleLimit is set for IMAP accounts: how many of their folders may be
 	// watched in real time.
 	IdleLimit *IdleLimitStatus
+	// Paused is set while the person has paused the account's sync, so none
+	// of its folders is checked.
+	Paused bool
 }
 
 // IdleLimitStatus is an IMAP account's real-time folder limit and, when Gofer
@@ -183,6 +188,9 @@ type OutlookPushSettings struct {
 	// SignInRequired is set when the account has to sign in again before its
 	// folders can be watched with IMAP IDLE.
 	SignInRequired bool
+	// Paused is set while the person has paused the account's sync, which
+	// ends its subscriptions.
+	Paused bool
 }
 
 // OutlookPushServiceState is the state of an Outlook account's calendar or
@@ -290,11 +298,11 @@ type AccountSignatureSettings struct {
 	ForwardPlacement   string `json:"forward_placement"`
 }
 
-// FolderRolesData is what the folder roles dialog of an IMAP account shows:
-// each role and its folder, and the folders a role can be given. Error says
-// why the last change failed; Saved is set right after a change, and Created
-// names a folder just made for a role. The account's folders follow either
-// at its next sync.
+// FolderRolesData is what the folder roles dialog of an IMAP account, or of
+// Local folders, shows: each role and its folder, and the folders a role can
+// be given. Error says why the last change failed; Saved is set right after a
+// change, and Created names a folder just made for a role. An IMAP account's
+// folders follow either at its next sync.
 type FolderRolesData struct {
 	Account Account
 	Roles   []FolderRole

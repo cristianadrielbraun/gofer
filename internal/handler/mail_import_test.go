@@ -10,6 +10,7 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,9 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/emersion/go-imap/v2/imapserver"
+
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 )
 
 type mailImportUploadFile struct {
@@ -603,5 +607,124 @@ func TestOutlookImportWriterSendsLargeAttachmentsAfterTheMessage(t *testing.T) {
 	}
 	if steps[len(steps)-1] != "delete" {
 		t.Fatalf("the half-made message was kept: %v", steps)
+	}
+}
+
+// When Gmail already has a message under the Message-ID uploaded, what it
+// answers with is read back: it only counts as saved when it's the same
+// message, which is then taken out of Trash and put under the label.
+func TestGmailImportReadsBackATakenMessageID(t *testing.T) {
+	raw := mailExportTestMessage("Garden plans", "The tomatoes go by the fence.")
+	for _, test := range []struct {
+		name    string
+		free    bool
+		saved   string
+		labels  []string
+		status  int
+		want    error
+		changes string
+	}{
+		{name: "Message-ID not taken", free: true, status: http.StatusInternalServerError},
+		{name: "saved as its own", saved: "Received: by mail.example.test\r\n" + raw, labels: []string{"Label_9"}},
+		{name: "same message in Trash", saved: raw, labels: []string{"TRASH"}, changes: `{"addLabelIds":["Label_9"],"removeLabelIds":["TRASH"]}`},
+		{name: "a different message", saved: mailExportTestMessage("Garden plans", "The tomatoes go by the shed after all."), labels: []string{"INBOX"}, want: mail.ErrImportKeptOther},
+		{name: "can't be read", status: http.StatusInternalServerError, want: errMailImportUnchecked},
+		{name: "far bigger", saved: raw + strings.Repeat("more\r\n", 1<<18), want: errMailImportUnchecked},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			previousDelay := mailJobRetryDelay
+			mailJobRetryDelay = time.Millisecond
+			t.Cleanup(func() { mailJobRetryDelay = previousDelay })
+			imports, changes := 0, ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "POST /upload/gmail/v1/users/me/messages/import":
+					imports++
+					_, _ = io.WriteString(w, `{"id":"m1"}`)
+				case "GET /gmail/v1/users/me/messages/m1":
+					if test.status != 0 {
+						w.WriteHeader(test.status)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "m1", "labelIds": test.labels, "raw": base64.URLEncoding.EncodeToString([]byte(test.saved))})
+				case "POST /gmail/v1/users/me/messages/m1/modify":
+					body, _ := io.ReadAll(r.Body)
+					changes = string(body)
+					_, _ = io.WriteString(w, `{}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			previous := gmailAPIBaseURL
+			gmailAPIBaseURL = server.URL + "/gmail/v1"
+			t.Cleanup(func() { gmailAPIBaseURL = previous })
+			writer := &gmailImportWriter{mailImportCaller{token: func(context.Context, bool) (string, error) { return "token", nil }}}
+			msg := prepareMailImportMessage([]byte(raw), "")
+			msg.IDTaken = !test.free
+			err := writer.upload(t.Context(), "Label_9", msg)
+			if !errors.Is(err, test.want) || (test.want == nil && err != nil) || (err != nil && !mailImportFinalError(err)) {
+				t.Fatalf("upload = %v, want %v", err, test.want)
+			}
+			if imports != 1 || changes != test.changes {
+				t.Fatalf("imported %d times, labels changed with %q", imports, changes)
+			}
+		})
+	}
+}
+
+// appendDroppingSession drops the connection when it is sent a message, and
+// saves nothing.
+type appendDroppingSession struct {
+	imapserver.Session
+	conn *imapserver.Conn
+}
+
+func (s *appendDroppingSession) Append(_ string, r goimap.LiteralReader, _ *goimap.AppendOptions) (*goimap.AppendData, error) {
+	_, _ = io.Copy(io.Discard, r)
+	_ = s.conn.NetConn().Close()
+	return nil, errors.New("connection lost")
+}
+
+// After a connection lost while saving, a message with the same Message-ID in
+// the folder only says that this one was saved when no other message has it.
+func TestIMAPImportDoesNotTrustATakenMessageID(t *testing.T) {
+	f := newMailExportFixture(t)
+	target, _ := f.addMailTransferTarget(t)
+	server := imapserver.New(&imapserver.Options{
+		NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+			return &appendDroppingSession{f.mem.NewSession(), conn}, nil, nil
+		},
+		InsecureAuth: true,
+	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := f.db.AddPrivateTargetException(t.Context(), "imap", "127.0.0.1", port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.AddPlaintextTransportException(t.Context(), "imap", "127.0.0.1", port, "administrator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Write().Exec(`UPDATE accounts SET imap_port = ? WHERE id = ?`, port, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg, password, err := f.h.mailAccountAccess(t.Context(), "owner", target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := &imapImportWriter{cfg: cfg, password: password}
+	defer writer.close()
+	msg := prepareMailImportMessage([]byte(mailExportTestMessage("Garden plans", "The tomatoes go by the shed after all.")), "")
+	if err := writer.upload(t.Context(), "INBOX", msg); err != nil {
+		t.Fatalf("with a copy of its own there: %v", err)
+	}
+	msg.IDTaken = true
+	if err := writer.upload(t.Context(), "INBOX", msg); err == nil {
+		t.Fatal("another message with the same Message-ID passed for this one")
 	}
 }

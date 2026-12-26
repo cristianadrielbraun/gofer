@@ -75,6 +75,11 @@ func canonicalCSRFAction(method, path string) (string, bool) {
 	return method + "\x00" + path, true
 }
 
+// requiresSessionCSRF reports whether r changes something only a page of
+// its own session may ask for. That covers the whole admin console, so a
+// new action there can't be left out. The console's sign-in pages come
+// before there is a session, and the admin API takes tokens instead of
+// one; the middleware lets both through before it asks.
 func requiresSessionCSRF(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
@@ -82,12 +87,7 @@ func requiresSessionCSRF(r *http.Request) bool {
 	return r.URL.Path == "/auth/logout" || r.URL.Path == RequiredPasswordChangePath ||
 		r.URL.Path == "/oauth/authorize" || strings.HasPrefix(r.URL.Path, "/api/settings/mcp/") ||
 		strings.HasPrefix(r.URL.Path, "/settings/security/") ||
-		strings.HasPrefix(r.URL.Path, "/admin/users/") ||
-		r.URL.Path == "/admin/groups" || strings.HasPrefix(r.URL.Path, "/admin/groups/") ||
-		r.URL.Path == "/admin/policies" || strings.HasPrefix(r.URL.Path, "/admin/policies/") ||
-		r.URL.Path == "/admin/service-accounts" || strings.HasPrefix(r.URL.Path, "/admin/service-accounts/") ||
-		strings.HasPrefix(r.URL.Path, "/admin/activity/") ||
-		strings.HasPrefix(r.URL.Path, "/admin/security/")
+		strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/api/admin/")
 }
 
 // sessionCSRFFormLimit is how large a form sent to path may be. Changes to

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	mailpkg "github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -418,6 +419,146 @@ func TestThreadSubItemsNameFoldersElsewhere(t *testing.T) {
 		}
 		if got := threadItemFolders(rec.Body.String()); !reflect.DeepEqual(got, tt.want) {
 			t.Fatalf("%s: folders %v, want %v", tt.path, got, tt.want)
+		}
+	}
+}
+
+func TestMailTableAccountInThreads(t *testing.T) {
+	h, db := newMailSearchHandler(t)
+	if _, err := db.Write().Exec(`
+		INSERT INTO shared_mailboxes(account_id, email, custom_name) VALUES ('victim-account', 'desk@example.org', 'Help desk');
+		UPDATE folders SET shared_mailbox='desk@example.org', shared_role='inbox' WHERE id='child';`); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	for _, tt := range []struct {
+		path, want string
+		group      bool
+	}{
+		{"/mail/folder/child/items?view=table", "Help desk", false},
+		{"/mail/folder/root/items?view=table", "Multiple mailboxes", true},
+		{"/mail/search/items?view=table&scope=folders&scope_folder_id=root&include_descendants=1", "Multiple mailboxes", true},
+		{"/mail/search/items?view=table&scope=folders&scope_folder_id=child", "Help desk", true},
+		{"/mail/thread/conversation/subitems", "", true},
+		{"/mail/search/thread/2/subitems?scope=folders&scope_folder_id=root&include_descendants=1", "", true},
+	} {
+		if err := db.MergeUISettings(t.Context(), "owner", map[string]string{"group_conversations": strconv.FormatBool(tt.group)}); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, ownerRequest(httptest.NewRequest("GET", tt.path, nil)))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tt.path, rec.Code, body)
+		}
+		if tt.want != "" {
+			if !strings.Contains(body, ">"+tt.want+"<") {
+				t.Errorf("%s: missing %q", tt.path, tt.want)
+			}
+			continue
+		}
+		chunks := strings.Split(body, `data-sub-email-id="`)[1:]
+		if len(chunks) < 2 {
+			t.Fatalf("%s: expected expanded messages", tt.path)
+		}
+		for _, chunk := range chunks {
+			id, _, _ := strings.Cut(chunk, `"`)
+			want := map[string]string{"1": "Owner", "2": "Help desk", "4": "Owner"}[id]
+			if want == "" || !strings.Contains(chunk, ">"+want+"<") {
+				t.Errorf("%s: message %s should name %q", tt.path, id, want)
+			}
+		}
+	}
+}
+
+func TestMailTableAccountFilteredSearchExpansion(t *testing.T) {
+	h, db := newMailSearchHandler(t)
+	if _, err := db.Write().Exec(`
+		INSERT INTO shared_mailboxes(account_id, email, custom_name) VALUES ('victim-account', 'desk@example.org', 'Help desk');
+		UPDATE folders SET shared_mailbox='desk@example.org', shared_role='inbox' WHERE id='child';
+		UPDATE messages SET from_name='Project' WHERE id IN (1, 4);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MergeUISettings(t.Context(), "owner", map[string]string{"group_conversations": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	for _, tt := range []struct {
+		path string
+		want []string
+	}{
+		{"/mail/search/items?view=table&from=Project", []string{`data-thread-count="2"`, `aria-label="Multiple mailboxes"`}},
+		{"/mail/search/thread/4/subitems?from=Project", []string{`data-sub-email-id="2"`, ">Help desk<", ">Owner<"}},
+		{"/mail/search/items?view=table&from=Project&scope=folders&scope_folder_id=root&scope_folder_id=trash", []string{`data-thread-count="2"`, `aria-label="Owner"`}},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, ownerRequest(httptest.NewRequest("GET", tt.path, nil)))
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `data-sub-email-id="3"`) {
+			t.Fatalf("%s: wrong status or foreign message, status %d", tt.path, rec.Code)
+		}
+		for _, want := range tt.want {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: missing %q", tt.path, want)
+			}
+		}
+	}
+}
+
+func TestMailTableAccountDisabledSharedMailbox(t *testing.T) {
+	h, db := newMailSearchHandler(t)
+	if _, err := db.Write().Exec(`
+		INSERT INTO shared_mailboxes(account_id, email, custom_name, enabled) VALUES ('victim-account', 'desk@example.org', 'Help desk', 0);
+		UPDATE folders SET name='Private desk', shared_mailbox='desk@example.org', shared_role='inbox' WHERE id='child';
+		UPDATE message_folder_state SET is_starred=1 WHERE message_id=2;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	h.RegisterRoutes(mux)
+	for _, tt := range []struct {
+		path   string
+		group  bool
+		locale i18n.Locale
+		want   string
+	}{
+		{"/mail/folder/child/items?view=table", false, "en", "Shared mailbox"},
+		{"/mail/folder/child/items?view=table&subject=reply", false, "de", "Freigegebenes Postfach"},
+		{"/mail/folder/starred/items?view=table", false, "en", "Shared mailbox"},
+		{"/mail/folder/root/items?view=table", true, "en", "Multiple mailboxes"},
+		{"/mail/thread/conversation/subitems?folder=root", true, "en", "Shared mailbox"},
+		{"/mail/search/items?view=table", true, "en", "Owner"},
+	} {
+		if err := db.MergeUISettings(t.Context(), "owner", map[string]string{"group_conversations": strconv.FormatBool(tt.group)}); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		req := ownerRequest(httptest.NewRequest("GET", tt.path, nil))
+		req = req.WithContext(i18n.WithLocale(req.Context(), tt.locale))
+		mux.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status=%d", tt.path, rec.Code)
+		}
+		for _, hidden := range []string{"Private desk", "Help desk", "desk@example.org"} {
+			if strings.Contains(body, hidden) {
+				t.Errorf("%s: exposed disabled mailbox %q", tt.path, hidden)
+			}
+		}
+		if strings.Contains(tt.path, "/subitems") {
+			_, row, found := strings.Cut(body, `data-sub-email-id="2"`)
+			if !found {
+				t.Fatal("missing cached message in expanded conversation")
+			}
+			body, _, _ = strings.Cut(row, `data-sub-email-id="`)
+		}
+		if !strings.Contains(body, `aria-label="`+tt.want+`"`) || !strings.Contains(body, ">"+tt.want+"<") {
+			t.Errorf("%s: missing %q", tt.path, tt.want)
+		}
+		if tt.want == i18n.T(req.Context(), "identities.shared.badge") && (!strings.Contains(body, `data-lucide="users"`) || strings.Contains(body, `aria-label="Owner"`)) {
+			t.Errorf("%s: expected a generic shared mailbox, not the personal account", tt.path)
 		}
 	}
 }

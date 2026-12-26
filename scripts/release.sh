@@ -3,7 +3,8 @@
 #
 #   1. bump the Helm chart (appVersion and chart version) and commit on master
 #   2. push a signed vX.Y.Z tag, which starts the Docker image build
-#   3. build the release archives in a worktree of the tag
+#   3. build the release archives in a worktree of the tag, and sign their
+#      checksums
 #   4. create a draft GitHub release with the notes and archives
 #   5. wait for the Docker image and check it can be pulled
 #   6. push a signed chart-vA.B.C tag, which publishes the chart
@@ -31,7 +32,7 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")"
 APP_VERSION="${VERSION#v}"
 
-for tool in git gh curl; do
+for tool in git gh curl gpg; do
   command -v "$tool" >/dev/null || fail "$tool is required"
 done
 gh auth status >/dev/null 2>&1 || fail "gh is not signed in; run: gh auth login"
@@ -44,6 +45,12 @@ if [[ "$(go env GOVERSION 2>/dev/null | cut -d- -f1)" != "$want_go" && -x "$HOME
   export PATH="$HOME/sdk/$want_go/bin:$PATH"
 fi
 [[ "$(go env GOVERSION | cut -d- -f1)" == "$want_go" ]] || fail "$want_go is required to build the archives"
+
+# checksums.txt is signed with the key that signs the tags. Look for it before
+# anything is pushed, not after the archives are built.
+SIGNING_KEY="$(git config user.signingkey || true)"
+[[ -n "$SIGNING_KEY" ]] || fail "git has no user.signingkey to sign the tags and checksums.txt with"
+gpg --list-secret-keys "$SIGNING_KEY" >/dev/null 2>&1 || fail "gpg has no secret key for git's user.signingkey, $SIGNING_KEY"
 
 remote_tag_exists() { git ls-remote --exit-code --tags origin "refs/tags/$1" >/dev/null 2>&1; }
 
@@ -109,6 +116,12 @@ else
   trap 'git -C "$ROOT" worktree remove --force "$build" >/dev/null 2>&1 || true' EXIT
   git worktree add --quiet --detach "$build" "$VERSION"
   (cd "$build" && VERSION="$VERSION" ./scripts/release-build.sh)
+
+  # checksums.txt lists every archive, so signing it covers them all. gpg may
+  # ask for the passphrase again here.
+  step "Signing checksums.txt"
+  gpg --armor --local-user "$SIGNING_KEY" --output "$build/dist/checksums.txt.asc" --detach-sign "$build/dist/checksums.txt" ||
+    fail "could not sign checksums.txt; run the same command again"
 
   if ! gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
     step "Creating the draft $VERSION release"

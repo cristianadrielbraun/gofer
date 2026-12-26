@@ -238,6 +238,10 @@ templ ContactsSidebarAccountSection(account models.Account, filters models.Conta
 			>
 				<div class="account-color-marker size-2.5 shrink-0" style={ accountColorStyle(account.Color) } data-account-marker={ account.ID }></div>
 				<span class="flex-1 truncate text-left group-hover/row:pr-6 group-focus-within/row:pr-6">{ contactSidebarAccountName(account) }</span>
+				// The row's menu button takes its place while it shows.
+				<span class="contents group-hover/row:hidden group-focus-within/row:hidden">
+					@sidebarAccountPaused(account)
+				</span>
 				@icon.ChevronDown(icon.Props{Class: "sidebar-account-chevron size-3.5 shrink-0 text-sidebar-foreground transition-transform duration-200"})
 			</button>
 		}
@@ -742,7 +746,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						} else {
-							<button type="button" disabled class="inline-flex h-8 w-8 items-center justify-center text-sidebar-foreground opacity-45 disabled:cursor-not-allowed" aria-label={ i18n.T(ctx, "calendar.sync.none_selected") }>
+							<button type="button" disabled data-calendar-sync-none class="inline-flex h-8 w-8 items-center justify-center text-sidebar-foreground opacity-45 disabled:cursor-not-allowed" aria-label={ i18n.T(ctx, "calendar.sync.none_selected") }>
 								@icon.RefreshCw(icon.Props{Class: "size-4"})
 							</button>
 						}
@@ -760,6 +764,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 						<button { popover.Trigger(ctx)... }
 							disabled?={ len(calendarConfiguredAccounts(accounts)) == 0 }
 							class="inline-flex h-8 w-7 items-center justify-center rounded-r-md border-l border-sidebar-border/70 text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:cursor-not-allowed disabled:opacity-50"
+							data-sync-account-menu
 							aria-label={ i18n.T(ctx, "sync.choose_account") }
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
@@ -843,6 +848,7 @@ templ SidebarSyncControls(accounts []models.Account, activeApp string) {
 					@popover.Popover() {
 						<button { popover.Trigger(ctx)... }
 							class="inline-flex h-8 w-7 items-center justify-center rounded-r-md border-l border-sidebar-border/70 text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+							data-sync-account-menu
 							aria-label={ i18n.T(ctx, "sync.choose_account") }
 						>
 							@icon.ChevronDown(icon.Props{Class: "size-3.5"})
@@ -1047,6 +1053,7 @@ templ SidebarAccountSection(account models.Account, activeFolder string, uiSetti
 			if strings.TrimSpace(account.EmailSyncError) != "" {
 				@SidebarAccountSyncErrorTooltip(account, uiSettings)
 			}
+			@sidebarAccountPaused(account)
 			@icon.ChevronDown(icon.Props{Class: "sidebar-account-chevron size-3.5 shrink-0 text-sidebar-foreground transition-transform duration-200"})
 		</button>
 		<div class="sidebar-account-folders" data-sidebar-account-folders={ account.ID }>
@@ -1277,6 +1284,28 @@ templ SidebarFolderLink(folder models.Folder, activeFolder string, accountID str
 	</a>
 }
 
+// sidebarAccountPaused marks an account whose sync the person paused, in the
+// sidebars of Mail, Contacts and Calendar.
+templ sidebarAccountPaused(account models.Account) {
+	if account.SyncPaused {
+		@tooltip.Tooltip() {
+			<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
+				<span
+					data-account-sync-paused={ account.ID }
+					class="inline-flex size-5 shrink-0 items-center justify-center text-sidebar-foreground"
+					role="img"
+					aria-label={ i18n.T(ctx, "sync.paused") }
+				>
+					@icon.Pause(icon.Props{Class: "size-3.5"})
+				</span>
+			</span>
+			@tooltip.Content(tooltip.ContentProps{Side: tooltip.SideRight, ShowArrow: true, Class: "sidebar-account-error-tooltip w-fit whitespace-nowrap border-sidebar-border bg-sidebar px-3 py-2 text-left text-xs leading-relaxed text-sidebar-foreground shadow-raised [&_[data-tooltip-arrow]]:bg-sidebar!"}) {
+				<span>{ i18n.T(ctx, "sync.paused") }</span>
+			}
+		}
+	}
+}
+
 templ SidebarAccountSyncErrorTooltip(account models.Account, uiSettings map[string]string) {
 	@tooltip.Tooltip() {
 		<span class="inline-flex shrink-0" { tooltip.Trigger(ctx)... }>
@@ -1366,6 +1395,8 @@ templ SidebarFooter() {
 						<div class="space-y-1 text-[12px] leading-relaxed">
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.next"), "j / "+i18n.T(ctx, "shortcuts.key.down"))
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.previous"), "k / "+i18n.T(ctx, "shortcuts.key.up"))
+							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.expand_thread"), "l / "+i18n.T(ctx, "shortcuts.key.right"))
+							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.collapse_thread"), "h / "+i18n.T(ctx, "shortcuts.key.left"))
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.open"), "Enter / o")
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.search"), "/")
 							@SidebarShortcutHint(i18n.T(ctx, "shortcuts.compose"), "c")
@@ -1389,7 +1420,7 @@ templ SidebarFooter() {
 
 templ SidebarShortcutHint(label string, keys string) {
 	<div class="flex items-center justify-between gap-3 rounded-md px-1.5 py-1 transition-colors hover:bg-sidebar-accent/25">
-		<span class="min-w-0 truncate text-sidebar-foreground">{ label }</span>
+		<span class="min-w-0 text-sidebar-foreground">{ label }</span>
 		<kbd class="shrink-0 rounded-md border border-sidebar-border bg-sidebar px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sidebar-accent-foreground shadow-[0_1px_0_rgba(0,0,0,0.18)]">{ keys }</kbd>
 	</div>
 }

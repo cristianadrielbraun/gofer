@@ -135,7 +135,7 @@ func mailRulesImportView(ctx context.Context, file *mailrules.File, content stri
 	for _, plan := range mailrules.PlanImport(file, data.Accounts, data.Rules) {
 		rule := models.MailRuleImportRule{
 			Index: plan.Index, Rule: plan.Rule, MissingAccounts: plan.MissingAccounts, MissingFolders: plan.MissingFolders,
-			TurnsOn: plan.TurnsOn, SameName: plan.SameName != "", Same: plan.Same,
+			TurnsOn: plan.TurnsOn, StaysOff: plan.StaysOff, SameName: plan.SameName != "", Same: plan.Same,
 		}
 		if errors.Is(plan.Err, mailrules.ErrFlagColor) {
 			rule.Problem = i18n.T(ctx, "mail.flag_color.choose")
@@ -158,10 +158,10 @@ func mailRulesImportView(ctx context.Context, file *mailrules.File, content stri
 
 // mailRulesImported counts what importing a rules file added: Imported
 // rules, of which Waiting turn on once the folders they're missing are
-// found and Off stay off until what they're missing is chosen, and the
-// rules Skipped.
+// found, Off stay off until what they're missing is chosen and Aged, rules on
+// the age of mail, until someone turns them on, and the rules Skipped.
 type mailRulesImported struct {
-	Imported, Waiting, Off, Skipped int
+	Imported, Waiting, Off, Aged, Skipped int
 }
 
 // chooseMailRulesImport is what importing view adds after existing, the
@@ -188,6 +188,8 @@ func chooseMailRulesImport(view *models.MailRuleImport, existing []models.MailRu
 			counts.Waiting++
 		case len(item.MissingAccounts) > 0 || len(item.MissingFolders) > 0:
 			counts.Off++
+		case item.StaysOff:
+			counts.Aged++
 		}
 		rules = append(rules, rule)
 	}
@@ -206,6 +208,9 @@ func mailRulesImportNotice(ctx context.Context, counts mailRulesImported) string
 	}
 	if counts.Off > 0 {
 		notice = append(notice, i18n.N(ctx, "rules.import.done_off", counts.Off, "count", i18n.Number(ctx, counts.Off)))
+	}
+	if counts.Aged > 0 {
+		notice = append(notice, i18n.N(ctx, "rules.import.done_aged", counts.Aged, "count", i18n.Number(ctx, counts.Aged)))
 	}
 	if counts.Skipped > 0 {
 		notice = append(notice, i18n.N(ctx, "rules.import.skipped", counts.Skipped, "count", i18n.Number(ctx, counts.Skipped)))

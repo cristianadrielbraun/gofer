@@ -3,8 +3,10 @@ package storage
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -429,7 +431,12 @@ func TestOutgoingSendUserSummaryAndRecoveryActions(t *testing.T) {
 	if err != nil || retried.Status != OutgoingSendPending || retried.LastError != "" {
 		t.Fatalf("RetryOutgoingSend() = %#v, %v", retried, err)
 	}
-	if _, err := db.RetryOutgoingSendNow(ctx, "default", queued.ID); err != nil {
+	// Only a scheduled message gets another date: this is a second attempt.
+	redate := func(OutgoingSend) ([]byte, []byte, error) {
+		t.Error("RetryOutgoingSendNow() dated a retry again")
+		return nil, nil, nil
+	}
+	if _, err := db.RetryOutgoingSendNow(ctx, "default", queued.ID, redate); err != nil {
 		t.Fatalf("RetryOutgoingSendNow() error = %v", err)
 	}
 	canceled, err := db.CancelOutgoingSend(ctx, "default", queued.ID)
@@ -477,11 +484,20 @@ func TestRetryOutgoingSendNowReleasesScheduledSend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueueOutgoingSend() error = %v", err)
 	}
-	released, err := db.RetryOutgoingSendNow(ctx, "default", queued.ID)
+	redate := func(send OutgoingSend) ([]byte, []byte, error) {
+		return append([]byte("Date: now\r\n"), send.MIMEData...), []byte(`{"dated":"now"}`), nil
+	}
+	if _, err := db.RetryOutgoingSendNow(ctx, "someone-else", queued.ID, redate); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("RetryOutgoingSendNow() of another user's send error = %v, want sql.ErrNoRows", err)
+	}
+	released, err := db.RetryOutgoingSendNow(ctx, "default", queued.ID, redate)
 	if err != nil {
 		t.Fatalf("RetryOutgoingSendNow() error = %v", err)
 	}
 	if released.IsScheduled || released.SendAfter.After(time.Now().UTC().Add(time.Minute)) || released.Status != OutgoingSendPending {
 		t.Fatalf("released scheduled send = %#v", released)
+	}
+	if !strings.HasPrefix(string(released.MIMEData), "Date: now\r\n") || string(released.MessageJSON) != `{"dated":"now"}` {
+		t.Fatalf("released with MIME data %q and snapshot %q, want them dated again", released.MIMEData, released.MessageJSON)
 	}
 }

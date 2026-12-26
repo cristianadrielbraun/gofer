@@ -81,7 +81,7 @@ func TestRenameFolderMovesFoldersInsideAndKeepsIDs(t *testing.T) {
 func TestRemoveDeletedFoldersDropsMessagesOnlyThere(t *testing.T) {
 	ctx := context.Background()
 	db := seedManagedFolders(t)
-	if err := db.RemoveDeletedFolders(ctx, "acc", FolderDiscoveryIMAP, []string{"acc_dunes", "acc_coast", "acc_trips"}); err != nil {
+	if _, err := db.RemoveDeletedFolders(ctx, "acc", FolderDiscoveryIMAP, []string{"acc_dunes", "acc_coast", "acc_trips"}); err != nil {
 		t.Fatalf("RemoveDeletedFolders() error = %v", err)
 	}
 	var removed int
@@ -200,7 +200,7 @@ func TestMoveFolderIntoTrash(t *testing.T) {
 	if err != nil || trash.ID != "acc_trash" {
 		t.Fatalf("TrashFolder() = %+v, %v", trash, err)
 	}
-	if err := db.MoveFolder(ctx, "acc", "acc_trips", "acc_trash", "Trips", "Trash/Trips", "Trips", '/'); err != nil {
+	if _, err := db.MoveFolder(ctx, "acc", "acc_trips", "acc_trash", "Trips", "Trash/Trips", "Trips", '/'); err != nil {
 		t.Fatalf("MoveFolder() error = %v", err)
 	}
 	for _, id := range []string{"acc_trips", "acc_dunes"} {
@@ -221,7 +221,7 @@ func TestMoveFolderIntoTrash(t *testing.T) {
 	if folder, _ := db.ManagedFolderForUser(ctx, "default", "acc_tripsx"); folder.InTrash {
 		t.Fatal("a folder outside Trash says it's in Trash")
 	}
-	if err := db.MoveFolder(ctx, "acc", "acc_trips", "", "Trash/Trips", "Trips", "Trips", '/'); err != nil {
+	if _, err := db.MoveFolder(ctx, "acc", "acc_trips", "", "Trash/Trips", "Trips", "Trips", '/'); err != nil {
 		t.Fatalf("MoveFolder(out) error = %v", err)
 	}
 	if folder, _ := db.ManagedFolderForUser(ctx, "default", "acc_trips"); folder.InTrash || folder.ParentID != "" {
@@ -259,7 +259,7 @@ func TestSharedMailboxFolderUsesItsMailboxTrash(t *testing.T) {
 	if own, err := db.TrashFolder(ctx, "default", "acc", "acc_trips"); err != nil || own.ID != "acc_trash" {
 		t.Fatalf("Trash for an own folder = %+v, %v; want the account's", own, err)
 	}
-	if err := db.MoveFolder(ctx, "acc", "acc_team_plans", "acc_team_bin", "Shared/team/Plans", "Shared/team/Deleted Items/Plans", "Plans", '/'); err != nil {
+	if _, err := db.MoveFolder(ctx, "acc", "acc_team_plans", "acc_team_bin", "Shared/team/Plans", "Shared/team/Deleted Items/Plans", "Plans", '/'); err != nil {
 		t.Fatalf("MoveFolder() error = %v", err)
 	}
 	if moved, err := db.ManagedFolderForUser(ctx, "default", "acc_team_plans"); err != nil || !moved.InTrash {

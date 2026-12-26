@@ -374,7 +374,11 @@ func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.Outgo
 		return err
 	}
 	if uid == 0 {
-		result, err := client.AppendMessage(ctx, remote, send.MIMEData, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
+		raw, err := snapshot.sentCopyMIME(send)
+		if err != nil {
+			return err
+		}
+		result, err := client.AppendMessage(ctx, remote, raw, []goimap.Flag{goimap.FlagSeen}, snapshot.Date)
 		if err != nil {
 			return err
 		}
@@ -408,8 +412,8 @@ func (s *userMailDeliveryScope) copySent(ctx context.Context, send storage.Outgo
 			}
 		}
 		local := &Handler{db: db, accountStore: accounts, auth: s.runner.h.auth, blobStore: s.runner.h.blobStore}
-		if send.DraftID != "" && local.deliveredSnapshotMatchesDraft(ctx, send) {
-			drafts, err := db.DiscardIMAPDraft(ctx, s.id, send.DraftID)
+		if send.DraftID != "" {
+			drafts, err := local.discardDeliveredDraft(ctx, send)
 			if err != nil {
 				return err
 			}
@@ -444,13 +448,16 @@ func (s *userMailDeliveryScope) fileProviderSent(ctx context.Context, send stora
 	if folder == "" || snapshot.MessageID == "" {
 		return errors.New("Sent copy identity is unavailable")
 	}
+	raw, err := snapshot.sentCopyMIME(send)
+	if err != nil {
+		return err
+	}
 	var providerID string
-	var err error
 	switch s.cfg.Provider {
 	case providers.ProviderGmail:
-		providerID, err = s.providerMail.FileGmailSentCopy(ctx, send.MIMEData, snapshot.MessageID)
+		providerID, err = s.providerMail.FileGmailSentCopy(ctx, raw, snapshot.MessageID)
 	case providers.ProviderJMAP:
-		providerID, err = mail.FileJMAPSentCopy(ctx, s.cfg, s.password, send.MIMEData, snapshot.MessageID, snapshot.Date)
+		providerID, err = mail.FileJMAPSentCopy(ctx, s.cfg, s.password, raw, snapshot.MessageID, snapshot.Date)
 	default:
 		err = errors.New("Gofer can't keep a Sent copy for this account")
 	}
@@ -471,10 +478,8 @@ func (s *userMailDeliveryScope) fileProviderSent(ctx context.Context, send stora
 		}
 		if send.DraftID != "" {
 			local := &Handler{db: db, accountStore: accounts, auth: s.runner.h.auth, blobStore: s.runner.h.blobStore}
-			if local.deliveredSnapshotMatchesDraft(ctx, send) {
-				if drafts, err = db.DiscardIMAPDraft(ctx, s.id, send.DraftID); err != nil {
-					return err
-				}
+			if drafts, err = local.discardDeliveredDraft(ctx, send); err != nil {
+				return err
 			}
 		}
 		return db.CompleteSentCopy(ctx, send.ID, 0, 0)
@@ -497,20 +502,17 @@ func (s *userMailDeliveryScope) cacheSent(ctx context.Context, send storage.Outg
 	msg := snapshot.outgoingMessage()
 	var id int64
 	err = s.call(ctx, func(db *storage.DB) error {
-		var to, cc []storage.Recipient
-		for _, a := range msg.To {
-			to = append(to, storage.Recipient{Name: a.Name, Email: a.Address})
-		}
-		for _, a := range msg.CC {
-			cc = append(cc, storage.Recipient{Name: a.Name, Email: a.Address})
-		}
-		if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: s.id, FolderID: folder, MessageID: msg.MessageID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, DateSent: msg.Date, Snippet: sentSnippet(msg.TextBody, msg.Subject), IsRead: true, ToRecipients: to, CCRecipients: cc}}); err != nil {
+		if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: s.id, FolderID: folder, MessageID: msg.MessageID, InReplyTo: msg.InReplyTo, References: msg.References, Subject: msg.Subject, FromName: msg.FromName, FromEmail: msg.FromEmail, DateSent: msg.Date, Snippet: sentSnippet(msg.TextBody, msg.Subject), IsRead: true, ToRecipients: draftRecipients(msg.To), CCRecipients: draftRecipients(msg.CC), BCCRecipients: draftRecipients(msg.Bcc)}}); err != nil {
 			return err
 		}
 		var err error
 		id, err = db.GetMessageLocalIDByInternetIDInternal(ctx, s.id, msg.MessageID)
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	raw, err := snapshot.sentCopyMIME(send)
 	if err != nil {
 		return err
 	}
@@ -524,7 +526,7 @@ func (s *userMailDeliveryScope) cacheSent(ctx context.Context, send storage.Outg
 			_ = candidate.DeleteMessage(s.id, id)
 		}
 	}()
-	p, err := message.ParseMessage(ctx, bytes.NewReader(send.MIMEData), candidate, s.id, id)
+	p, err := message.ParseMessage(ctx, bytes.NewReader(raw), candidate, s.id, id)
 	if err != nil {
 		return err
 	}

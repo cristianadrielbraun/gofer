@@ -865,7 +865,7 @@ func DAVAccountDialog(data DAVAccountDialogData) templ.Component {
 							return templ_7745c5c3_Err
 						}
 					} else {
-						templ_7745c5c3_Err = input.Input(input.Props{Name: "password", Type: input.TypePassword, Placeholder: "••••••••", Required: true, Attributes: templ.Attributes{"autocomplete": "current-password", "data-dav-login": ""}}).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = input.Input(input.Props{Name: "password", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "current-password", "data-dav-login": ""}}).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}

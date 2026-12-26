@@ -91,10 +91,10 @@ func TestAttachmentsWaitForABodyStillBeingStored(t *testing.T) {
 	// Another download of the same body keeps this one from being stored.
 	other := make(chan struct{})
 	h.bodyFetches[202] = other
-	h.persistParsedBodyAsync(202, "victim-account", &message.ParsedMessage{
+	h.persistParsedBodyAsync(202, "victim-account", &fetchedBody{ParsedMessage: &message.ParsedMessage{
 		TextBody:    "Sounds good",
 		Attachments: []message.AttachmentMeta{{Filename: "menu.pdf", ContentType: "application/pdf", Size: 4}},
-	})
+	}})
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	if body := get(ctx); strings.Contains(body, "menu.pdf") {

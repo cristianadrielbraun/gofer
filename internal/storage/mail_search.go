@@ -80,7 +80,7 @@ func (db *DB) mailSearchFoldersSQL(ctx context.Context, userID string, scope mod
 		// UNION terminates even with a cycle and deduplicates overlapping roots.
 		owned += ` UNION SELECT child.id, child.account_id FROM folders child
 			JOIN search_folders parent ON child.parent_id=parent.id AND child.account_id=parent.account_id
-			WHERE COALESCE(child.discovery_state, 'active')='active'`
+			WHERE COALESCE(child.discovery_state, 'active')='active' AND ` + sharedMailboxOnSQL("child")
 	}
 	return `search_folders(id, account_id) AS (` + owned + `), `, args, nil
 }
@@ -103,7 +103,7 @@ func (db *DB) mailSearchStatesSQL(ctx context.Context, userID string, scope mode
 		excluded += ` AND COALESCE(owner.hidden, 0) = 0`
 	}
 	query := `WITH RECURSIVE ` + folders + `search_copies AS (
-		SELECT s.message_id, s.folder_id,
+		SELECT s.message_id, s.folder_id, f.shared_mailbox,
 			MIN(s.is_read) OVER (PARTITION BY s.message_id) AS is_read,
 			MAX(s.is_starred) OVER (PARTITION BY s.message_id) AS is_starred,
 			ROW_NUMBER() OVER (PARTITION BY s.message_id ORDER BY ` + folderPlaceOrderSQL("f") + `) AS copy_rank
@@ -138,7 +138,7 @@ func (db *DB) mailSearchVisibleSQL(ctx context.Context, userID string, scope mod
 	query := states + parts.withClause + `visible AS (
 		SELECT m.id, m.account_id, a.color AS account_color, m.subject, m.from_name, m.from_email,
 			m.date_received, m.snippet, m.has_attachments, m.body_text_path, m.body_html_path,
-			mfs.folder_id, m.thread_id,
+			mfs.folder_id, m.thread_id, ss.shared_mailbox,
 			ROW_NUMBER() OVER (PARTITION BY ` + key + ` ORDER BY m.date_received DESC, m.id DESC) AS rn,
 			COUNT(*) OVER (PARTITION BY ` + key + `) AS thread_count,
 			MIN(ss.is_read) OVER (PARTITION BY ` + key + `) AS thread_is_read,
@@ -178,10 +178,17 @@ func (db *DB) GetMailSearchPageForUser(ctx context.Context, userID string, scope
 	if start > 0 {
 		from, count = start-1, limit+1
 	}
+	// Filters choose the row and its count. Expansion shows every member
+	// in search_states for this account and thread, even nonmatching replies.
 	rows, err := db.Read().QueryContext(ctx, query+`
 		SELECT id, account_id, account_color, subject, from_name, from_email, date_received,
 			snippet, has_attachments, body_text_path, body_html_path, thread_has_attachments,
-			folder_id, thread_is_read, thread_is_starred, thread_id, thread_count
+			folder_id, thread_is_read, thread_is_starred, thread_id, thread_count,
+			CASE WHEN thread_count > 1 AND thread_id != '' THEN EXISTS (
+				SELECT 1 FROM messages member JOIN search_states ss ON ss.message_id = member.id
+				WHERE member.account_id = results.account_id AND member.thread_id = results.thread_id
+				  AND ss.shared_mailbox != results.shared_mailbox
+			) ELSE 0 END, shared_mailbox != ''
 		FROM results ORDER BY `+emailOrderSQL(filters)+` LIMIT ? OFFSET ?`, append(args, count, from)...)
 	if err != nil {
 		return nil, fmt.Errorf("list mail search: %w", err)
@@ -272,8 +279,9 @@ func (db *DB) GetMailSearchRowIDsForUser(ctx context.Context, userID string, sco
 }
 
 type MailSearchMember struct {
-	MessageID int64
-	FolderID  string
+	MessageID       int64
+	FolderID        string
+	InSharedMailbox bool
 }
 
 // GetMailSearchMembersForUser resolves an action's message or conversation
@@ -286,7 +294,7 @@ func (db *DB) GetMailSearchMembersForUser(ctx context.Context, userID string, sc
 	}
 	query += `anchor AS (
 		SELECT m.account_id, m.thread_id FROM messages m JOIN search_states s ON s.message_id=m.id WHERE m.id=?
-	) SELECT s.message_id, s.folder_id FROM search_states s
+	) SELECT s.message_id, s.folder_id, s.shared_mailbox != '' FROM search_states s
 	JOIN messages m ON m.id=s.message_id CROSS JOIN anchor
 	WHERE m.id=? OR (? AND m.account_id=anchor.account_id AND m.thread_id=anchor.thread_id AND anchor.thread_id!='')
 	ORDER BY CASE WHEN m.id=? THEN 0 ELSE 1 END, m.date_received, m.id`
@@ -298,7 +306,7 @@ func (db *DB) GetMailSearchMembersForUser(ctx context.Context, userID string, sc
 	var members []MailSearchMember
 	for rows.Next() {
 		var member MailSearchMember
-		if err := rows.Scan(&member.MessageID, &member.FolderID); err != nil {
+		if err := rows.Scan(&member.MessageID, &member.FolderID, &member.InSharedMailbox); err != nil {
 			return nil, err
 		}
 		members = append(members, member)

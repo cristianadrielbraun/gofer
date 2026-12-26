@@ -96,3 +96,83 @@ func TestThreadMessagesKeepBcc(t *testing.T) {
 		t.Fatalf("Bcc %v, want Casey Moore <casey@example.com>", item.BCC)
 	}
 }
+
+// Someone who writes to themselves with a Bcc gets the message in their Inbox
+// too, and that copy, like one the server files in Sent itself, doesn't say
+// who the Bcc was. Syncing it keeps the Bcc saved when the message was sent.
+func TestIMAPSyncOfACopyWithoutBccKeepsTheSavedBcc(t *testing.T) {
+	db, id := seedMessageMutationTest(t, "imap", []UpsertFolderInput{
+		{ID: "sent", AccountID: "acc", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
+		{ID: "inbox", AccountID: "acc", RemoteID: "INBOX", Name: "Inbox", Role: "inbox", Selectable: true},
+	})
+	sync := func(folder string, uid uint32, to, bcc string) {
+		t.Helper()
+		msg := SyncMessage{
+			AccountID: "acc", FolderID: folder, RemoteUID: uid, MessageID: "<mutation@example.com>", Subject: "Mutation", FromEmail: "sender@example.com",
+			DateSent: time.Now(), ToRecipients: []Recipient{{Email: to}},
+		}
+		if bcc != "" {
+			msg.BCCRecipients = []Recipient{{Email: bcc}}
+		}
+		if err := db.UpsertSyncMessages(t.Context(), []SyncMessage{msg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync("sent", 0, "ana@example.com", "bruno@example.com")
+	sync("inbox", 7, "ana.new@example.com", "")
+	if got := messageRecipientKinds(t, db, id); got["to"] != "ana.new@example.com" || got["bcc"] != "bruno@example.com" {
+		t.Fatalf("recipients after a copy without Bcc = %v", got)
+	}
+	sync("sent", 9, "ana@example.com", "cara@example.com")
+	if got := messageRecipientKinds(t, db, id); got["to"] != "ana@example.com" || got["bcc"] != "cara@example.com" {
+		t.Fatalf("recipients after a copy with Bcc = %v", got)
+	}
+}
+
+// Microsoft files its own copy of mail sent over SMTP, which has no Bcc.
+func TestProviderSyncOfACopyWithoutBccKeepsTheSavedBcc(t *testing.T) {
+	db, id := seedMessageMutationTest(t, "outlook", []UpsertFolderInput{{ID: "sent", AccountID: "acc", RemoteID: "sentitems", Name: "Sent", Role: "sent", Selectable: true}})
+	sync := func(bcc []Recipient) {
+		t.Helper()
+		if _, err := db.UpsertProviderSyncMessages(t.Context(), []ProviderSyncMessage{{
+			AccountID: "acc", FolderID: "sent", ProviderMessageID: "m1", InternetMessageID: "<mutation@example.com>", Subject: "Mutation", FromEmail: "sender@example.com",
+			DateSent: time.Now(), DateReceived: time.Now(), ToRecipients: []Recipient{{Email: "ana@example.com"}}, BCCRecipients: bcc,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync([]Recipient{{Email: "bruno@example.com"}})
+	sync(nil)
+	if got := messageRecipientKinds(t, db, id); got["to"] != "ana@example.com" || got["bcc"] != "bruno@example.com" {
+		t.Fatalf("recipients = %v", got)
+	}
+}
+
+// Taking the Bcc out of a draft in another mail program takes it out here,
+// also when the program has already sent the draft by the time Gofer syncs.
+func TestSyncOfADraftWithoutBccRemovesIt(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		db, id := seedMessageMutationTest(t, "imap", []UpsertFolderInput{
+			{ID: "drafts", AccountID: "acc", RemoteID: "Drafts", Name: "Drafts", Role: "drafts", Selectable: true},
+			{ID: "sent", AccountID: "acc", RemoteID: "Sent", Name: "Sent", Role: "sent", Selectable: true},
+		})
+		msg := SyncMessage{
+			AccountID: "acc", FolderID: "drafts", RemoteUID: 1, MessageID: "<mutation@example.com>", Subject: "Mutation", FromEmail: "sender@example.com",
+			DateSent: time.Now(), IsDraft: true,
+			ToRecipients: []Recipient{{Email: "ana@example.com"}}, BCCRecipients: []Recipient{{Email: "bruno@example.com"}},
+		}
+		if err := db.UpsertSyncMessages(t.Context(), []SyncMessage{msg}); err != nil {
+			t.Fatal(err)
+		}
+		msg.BCCRecipients = nil
+		if sent {
+			msg.FolderID, msg.IsDraft = "sent", false
+		}
+		if err := db.UpsertSyncMessages(t.Context(), []SyncMessage{msg}); err != nil {
+			t.Fatal(err)
+		}
+		if got := messageRecipientKinds(t, db, id); got["to"] != "ana@example.com" || got["bcc"] != "" {
+			t.Fatalf("sent %v: recipients = %v", sent, got)
+		}
+	}
+}

@@ -51,7 +51,7 @@ const inputs = {
 const badge = {textContent: '', hidden: true}
 const setFilters = (folder, tags, more = {}) => {
   const attrs = {
-    'data-filter-folder': folder, 'data-filter-folder-pill': folder ? 'Moves mail to Receipts' : '', 'data-filter-tags': JSON.stringify(tags),
+    'data-filter-folder': folder, 'data-filter-folder-pill': folder ? 'Puts mail in Receipts' : '', 'data-filter-tags': JSON.stringify(tags),
     'data-filter-accounts': JSON.stringify(more.accounts || []), 'data-filter-status': more.status || '', 'data-filter-actions': JSON.stringify(more.actions || []),
   }
   filters = {

@@ -308,6 +308,8 @@ func (db *DB) listAdminAvatarEmails(ctx context.Context, owner string) ([]string
 	return emails, rows.Err()
 }
 
+// IsProviderAvatarURLVisibleToUser reports whether rawURL is the photo of one
+// of the user's contacts, those in Trash included, or the user's own picture.
 func (db *DB) IsProviderAvatarURLVisibleToUser(ctx context.Context, rawURL, userID string) (bool, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	userID = strings.TrimSpace(userID)
@@ -316,7 +318,7 @@ func (db *DB) IsProviderAvatarURLVisibleToUser(ctx context.Context, rawURL, user
 	}
 	if db.senderAvatarCache != nil {
 		var visible bool
-		if err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM contact_profiles WHERE user_id=? AND is_deleted=0 AND avatar_url=?)`, userID, rawURL).Scan(&visible); err != nil || visible {
+		if err := db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM contact_profiles WHERE user_id=? AND (is_deleted=0 OR trashed_at IS NOT NULL) AND avatar_url=?)`, userID, rawURL).Scan(&visible); err != nil || visible {
 			return visible, err
 		}
 		err := db.senderAvatarCache.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND avatar_url=? AND status='active' AND deletion_pending=0)`, userID, rawURL).Scan(&visible)
@@ -327,7 +329,7 @@ func (db *DB) IsProviderAvatarURLVisibleToUser(ctx context.Context, rawURL, user
 		SELECT CASE WHEN
 			EXISTS (
 				SELECT 1 FROM contact_profiles
-				WHERE user_id = ? AND is_deleted = 0 AND avatar_url = ?
+				WHERE user_id = ? AND (is_deleted = 0 OR trashed_at IS NOT NULL) AND avatar_url = ?
 			) OR EXISTS (
 				SELECT 1 FROM users WHERE id = ? AND avatar_url = ?
 			)

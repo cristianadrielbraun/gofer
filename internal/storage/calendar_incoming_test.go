@@ -38,6 +38,20 @@ func TestCalendarIncomingStorageMigrationScopeAndRecovery(t *testing.T) {
 	if err != nil || len(messages) != 1 || messages[0].ID != 1 {
 		t.Fatalf("candidate scope: %+v %v", messages, err)
 	}
+	// Guests' replies wait while the person has the account paused.
+	for _, paused := range []bool{true, false} {
+		if err := db.SetAccountSyncPausedGuarded(t.Context(), "owner", "account", paused, nil); err != nil {
+			t.Fatal(err)
+		}
+		all, err := db.ListCalendarIncomingMessages(t.Context(), 12)
+		if err != nil || (len(all) == 0) != paused {
+			t.Fatalf("paused %t: %+v %v", paused, all, err)
+		}
+		own, err := db.ListAccountCalendarIncomingMessages(t.Context(), "owner", "account", 12, func(*sql.Tx, string) error { return nil })
+		if err != nil || (len(own) == 0) != paused {
+			t.Fatalf("paused %t, the account's own: %+v %v", paused, own, err)
+		}
+	}
 	m := messages[0]
 	if err := db.FinishCalendarIncomingMessage(t.Context(), CalendarIncomingMessage{ID: 1, UserID: "foreign", AccountID: "account"}, "ignored", ""); err != nil {
 		t.Fatal(err)

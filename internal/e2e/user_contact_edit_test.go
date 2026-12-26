@@ -47,7 +47,7 @@ func TestUserContactEditHTTPAtomicOwnedQueueAndWakeRecovery(t *testing.T) {
 	form := editorForm("alice")
 	response := requestContactEditor(t.Context(), f, "alice", "/api/contacts?id=same-contact-id", form)
 	var result map[string]any
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || result["contact_sync_queued"] != true || result["refresh_detail"] != true || result["avatar_url"] != "https://avatar.test/alice" {
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != 200 || result["contact_sync_queued"] != true || result["refresh_detail"] != true || result["avatar_url"] != "/api/provider-avatar?url="+url.QueryEscape("https://avatar.test/alice") {
 		t.Fatal("editor response", response.Code, response.Body.String(), err)
 	}
 	if _, found := result["contact_sync_setup_url"]; found {

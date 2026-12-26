@@ -226,7 +226,7 @@ templ DAVAccountDialog(data DAVAccountDialogData) {
 							if editing && !data.NeedsPassword {
 								@input.Input(input.Props{Name: "password", Type: input.TypePassword, Placeholder: i18n.T(ctx, "dav.password_keep"), Attributes: templ.Attributes{"autocomplete": "current-password", "data-dav-login": ""}})
 							} else {
-								@input.Input(input.Props{Name: "password", Type: input.TypePassword, Placeholder: "••••••••", Required: true, Attributes: templ.Attributes{"autocomplete": "current-password", "data-dav-login": ""}})
+								@input.Input(input.Props{Name: "password", Type: input.TypePassword, Required: true, Attributes: templ.Attributes{"autocomplete": "current-password", "data-dav-login": ""}})
 							}
 						</div>
 					</div>

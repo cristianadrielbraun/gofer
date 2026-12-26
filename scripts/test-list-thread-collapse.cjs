@@ -2,6 +2,7 @@
 // pooled (hidden) row shell, which still holds the row it last showed, is
 // never taken for a row on screen. Taking its empty box dropped the rows
 // under a closed thread in from the top of the list.
+const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -67,4 +68,41 @@ function list(children) {
   assert.deepEqual(other.transforms, [], 'rows not on screen before have nowhere to move from')
 }
 
-console.log('List thread collapse tests passed')
+test('a cancelled load cannot reopen a thread or consume a newer request', async () => {
+  const l = list([])
+  const loads = []
+  let showPlaceholders
+  context.setTimeout = (fn, delay) => {
+    if (delay === context.THREAD_PLACEHOLDER_WAIT) showPlaceholders = fn
+  }
+  Object.assign(l, {
+    threadPlaceholderCount: () => 3,
+    indexById: new Map([['B', 1]]), cache: new Map([[1, {id: 'B'}]]),
+    expandedThreads: new Map(), threadFetches: new Map(),
+    getThreadDataAttr: () => 'thread', redrawThreads() {},
+    threadSubItemsHTML: html => ({html, count: 2}),
+    fetchHTML: () => new Promise((resolve, reject) => loads.push({resolve, reject})),
+  })
+  const toggle = () => l.toggleThreadExpand('B', {select: false})
+  const first = toggle()
+  toggle()
+  loads[0].resolve('cancelled')
+  await first
+  assert.equal(l.expandedThreads.size, 0)
+  const second = toggle()
+  toggle()
+  const third = toggle()
+  loads[1].resolve('stale')
+  await second
+  assert.equal(l.threadFetches.size, 1)
+  loads[2].resolve('current')
+  await third
+  assert.equal(l.expandedThreads.get('B').html, 'current')
+  await toggle()
+  const failed = toggle()
+  showPlaceholders()
+  assert.equal(l.expandedThreads.get('B').placeholder, true)
+  loads[3].reject(new Error('Offline'))
+  await failed
+  assert.equal(l.expandedThreads.size, 0)
+})

@@ -160,7 +160,7 @@ func (h *Handler) handleCredentialRedemptionProvider(provider resetProvider) htt
 			return
 		}
 		auth.SetPreAuthCookie(w, challenge.Token, h.auth.Config().SecureCookies, challenge.ExpiresAt.Sub(challenge.CreatedAt))
-		http.Redirect(w, r, authorizationURL, http.StatusSeeOther)
+		redirectFormOutside(w, r, authorizationURL, http.StatusSeeOther)
 	}
 }
 

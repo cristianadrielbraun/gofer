@@ -458,7 +458,7 @@ func TestMailRulesPanelForFolder(t *testing.T) {
 	rec := identityRequest(t, h, h.handleMailRulesPanel, http.MethodGet, "/api/settings/rules/panel?filter_folder=owner-receipts", nil, nil, true)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `data-filter-folder="owner-receipts"`) ||
-		!strings.Contains(body, "Moves mail to Receipts in owner@example.com") || !strings.Contains(body, `data-mail-rules-filter-remove="folder"`) {
+		!strings.Contains(body, "Puts mail in Receipts in owner@example.com") || !strings.Contains(body, `data-mail-rules-filter-remove="folder"`) {
 		t.Fatalf("panel for a folder = %d %q", rec.Code, body)
 	}
 	for _, want := range []string{`data-mail-rule-folders="[&#34;owner-receipts&#34;]"`, `data-mail-rule-folders="[&#34;owner-archive&#34;]"`, `data-mail-rule-folders="[]"`} {
@@ -468,7 +468,7 @@ func TestMailRulesPanelForFolder(t *testing.T) {
 	}
 	// A special folder is named as the sidebar names it.
 	rec = identityRequest(t, h, h.handleMailRulesPanel, http.MethodGet, "/api/settings/rules/panel?filter_folder=owner-archive", nil, nil, true)
-	if body := rec.Body.String(); !strings.Contains(body, "Moves mail to Archive in owner@example.com") {
+	if body := rec.Body.String(); !strings.Contains(body, "Puts mail in Archive in owner@example.com") {
 		t.Fatalf("panel for Archive = %d %q", rec.Code, body)
 	}
 	// A folder that isn't the user's, or no folder, shows every rule.
@@ -747,5 +747,77 @@ func TestMailRuleFormAccounts(t *testing.T) {
 				t.Fatalf("accounts = chosen %t %q, want chosen %t %q", rule.AccountsChosen, rule.AccountIDs, tc.chosen, tc.ids)
 			}
 		})
+	}
+}
+
+// Copy to folder is offered once there is another account to copy to. Its
+// folders are those of the other accounts, a rule for every account says
+// whose mail isn't copied, and what is saved copies to the folder chosen.
+func TestMailRuleCopyForm(t *testing.T) {
+	h, db := newMailRulesTestHandler(t)
+	form := func(fields map[string]string) string {
+		t.Helper()
+		rec := identityRequest(t, h, h.handleMailRuleForm, http.MethodPost, "/api/settings/rules/form", nil, mailRuleForm(fields), true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("form = %d %q", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	const offered = `data-templ-value="copy"`
+	if strings.Contains(form(nil), offered) {
+		t.Fatal("copying is offered with nowhere to copy to")
+	}
+	local, err := db.EnsureLocalFoldersAccount(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := storage.LocalFolderID(local, "archive")
+	if !strings.Contains(form(nil), offered) {
+		t.Fatal("copying isn't offered beside Local folders")
+	}
+
+	// Changing a move to a copy keeps a folder that takes copies, and drops
+	// one that doesn't.
+	body := form(map[string]string{"act_kind": "copy", "act_folder": "id:owner-receipts"})
+	if !strings.Contains(body, `data-folder-field-choice="id:`+archive+`"`) || strings.Contains(body, `data-folder-field-choice="id:owner-receipts"`) || strings.Contains(body, `data-folder-field-choice="role:`) ||
+		!strings.Contains(body, "The message stays where it is.") || strings.Contains(body, `value="id:owner-receipts"`) {
+		t.Fatalf("copy folders of a rule for one account: %q", body)
+	}
+	if body = form(map[string]string{"act_kind": "copy", "act_folder": "id:" + archive}); !strings.Contains(body, `value="id:`+archive+`"`) || strings.Contains(body, "copied, because") {
+		t.Fatalf("copy to Local folders: %q", body)
+	}
+
+	// With a second mail account, either one's folders take the other's mail.
+	if _, err := db.Write().Exec(`INSERT INTO accounts (id, user_id, provider, email_address) VALUES ('second-account', 'owner', 'imap', 'sky@example.org')`); err != nil {
+		t.Fatal(err)
+	}
+	if body = form(map[string]string{"account_ids": "all", "act_kind": "copy", "act_folder": "id:owner-receipts"}); !strings.Contains(body, `value="id:owner-receipts"`) ||
+		!strings.Contains(body, "Mail that arrives in owner@example.com isn&#39;t copied, because the folder is in that account.") {
+		t.Fatalf("copy for every account: %q", body)
+	}
+
+	save := func(fields map[string]string) string {
+		t.Helper()
+		rec := identityRequest(t, h, h.handleSaveMailRule, http.MethodPost, "/api/settings/rules", nil, mailRuleForm(fields), true)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save = %d %q", rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	if body = save(map[string]string{"act_kind": "copy"}); !strings.Contains(body, "Choose the folder to copy mail to.") {
+		t.Fatalf("copy with no folder: %q", body)
+	}
+	if body = save(map[string]string{"act_kind": "copy", "act_folder": "id:owner-receipts"}); !strings.Contains(body, "Choose a folder of another account to copy mail to.") {
+		t.Fatalf("copy within the rule's only account: %q", body)
+	}
+	if body = save(map[string]string{"act_kind": "copy", "act_folder": "id:" + archive}); !strings.Contains(body, "Copy to Archive in Local folders") {
+		t.Fatalf("saved copy in the list: %q", body)
+	}
+	rules, err := db.ListMailRules(t.Context(), "owner")
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules = %+v, %v", rules, err)
+	}
+	if action := rules[0].Actions[0]; action.Kind != models.MailRuleActionCopy || action.Folder.FolderID != archive || action.Folder.AccountID != local {
+		t.Fatalf("saved action = %+v, folder %+v", action, action.Folder)
 	}
 }

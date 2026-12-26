@@ -347,3 +347,52 @@ func TestMailSearchTagAcrossFolders(t *testing.T) {
 		})
 	}
 }
+
+func TestMailSearchMailboxSummaryUsesExpansionScope(t *testing.T) {
+	db := mailSearchTestDB(t)
+	if _, err := db.Write().Exec(`
+		UPDATE messages SET from_name = 'Project' WHERE id IN (1, 2);
+		UPDATE folders SET shared_mailbox = 'other@example.org' WHERE id IN ('b-inbox', 'private');
+		UPDATE folders SET shared_mailbox = 'desk@example.org' WHERE id = 'outside';
+		UPDATE messages SET thread_id = 'shared' WHERE id = 3;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name  string
+		scope models.MailSearchScope
+		mixed bool
+	}{
+		{"including nonmatching reply", models.MailSearchScope{Kind: models.MailSearchAll}, true},
+		{"only personal folders", models.MailSearchScope{Kind: models.MailSearchFolders, FolderIDs: []string{"root"}, IncludeDescendants: true}, false},
+		{"same thread in another account", models.MailSearchScope{Kind: models.MailSearchFolders, FolderIDs: []string{"root", "grandchild", "b-inbox"}}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := db.GetMailSearchPageForUser(t.Context(), "default", tt.scope, 0, 10, models.EmailFilters{From: "Project"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.TotalCount != 1 || len(page.Emails) != 1 || page.Emails[0].ID != "2" || page.Emails[0].ThreadCount != 2 {
+				t.Fatalf("the filter should still match just two messages in one row: %+v", page)
+			}
+			if page.Emails[0].MultipleMailboxes != tt.mixed {
+				t.Errorf("multiple mailboxes = %t, want %t", page.Emails[0].MultipleMailboxes, tt.mixed)
+			}
+		})
+	}
+}
+
+func TestMailSearchDescendantsExcludeDisabledSharedMailbox(t *testing.T) {
+	db := mailSearchTestDB(t)
+	if _, err := db.Write().Exec(`
+		UPDATE folders SET shared_mailbox = 'desk@example.org' WHERE id = 'grandchild';
+		INSERT INTO shared_mailboxes(account_id, email, enabled) VALUES ('a', 'desk@example.org', 0);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	scope := models.MailSearchScope{Kind: models.MailSearchFolders, FolderIDs: []string{"root"}, IncludeDescendants: true}
+	members, err := db.GetMailSearchMembersForUser(t.Context(), "default", scope, 1, true)
+	if err != nil || len(members) != 1 || members[0].MessageID != 1 {
+		t.Fatalf("expanded members = %+v, %v", members, err)
+	}
+}

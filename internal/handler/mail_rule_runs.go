@@ -26,6 +26,10 @@ import (
 // changes them a batch at a time. Its progress reaches the owner's pages as
 // events. Jobs live in memory; one cut short by a restart is run again, and
 // what it already changed needs nothing the second time.
+//
+// Turning on a rule on the age of mail is such a job too, on all the mail its
+// daily check looks at: it says how much the rule would change, and turns it on
+// once the owner confirms. What a restart leaves undone, the daily check does.
 const (
 	// At most this many runs work at once, across all users; others wait.
 	mailRuleRunWorkers = 2
@@ -218,12 +222,21 @@ func (h *Handler) restBetweenMailRuleBatches(ctx context.Context) error {
 // startMailRuleCount starts counting what a rule would change in a folder.
 func (h *Handler) startMailRuleCount(owner string, rule models.MailRule, scopeValue, scopeName string) *mailRuleRunJob {
 	scope, scopeValue := mailRuleRunScope(scopeValue)
+	return h.startMailRuleJob(owner, scope, models.MailRuleRunData{Rule: rule, Scope: scopeValue, ScopeName: scopeName})
+}
+
+// startMailRuleTurnOn starts counting what a rule on the age of mail would
+// change once it is turned on.
+func (h *Handler) startMailRuleTurnOn(owner string, rule models.MailRule) *mailRuleRunJob {
+	return h.startMailRuleJob(owner, storage.MailRuleRunScope{Aged: true}, models.MailRuleRunData{Rule: rule, TurnOn: true})
+}
+
+func (h *Handler) startMailRuleJob(owner string, scope storage.MailRuleRunScope, data models.MailRuleRunData) *mailRuleRunJob {
 	ctx, cancel := context.WithCancel(h.mailRuleRunContext())
-	job := &mailRuleRunJob{owner: owner, scope: scope, cancel: cancel, data: models.MailRuleRunData{
-		Rule: rule, JobID: newMailJobID(), Scope: scopeValue, ScopeName: scopeName, State: models.MailRuleRunCounting,
-	}}
 	// IDs sort by when jobs started, so the newest is found.
-	job.data.JobID = fmt.Sprintf("%016x", time.Now().UnixNano()) + job.data.JobID[:16]
+	data.JobID = fmt.Sprintf("%016x", time.Now().UnixNano()) + newMailJobID()[:16]
+	data.State = models.MailRuleRunCounting
+	job := &mailRuleRunJob{owner: owner, scope: scope, cancel: cancel, data: data}
 	h.mailRuleRuns.add(job)
 	go h.countMailRuleRun(ctx, job)
 	return job
@@ -236,11 +249,16 @@ func (h *Handler) countMailRuleRun(ctx context.Context, job *mailRuleRunJob) {
 	}
 	defer release()
 	var before int64
-	for {
+	aged := &storage.MailRuleAgeScan{}
+	for first := true; ; first = false {
 		var step storage.MailRuleScanStep
 		err := h.withMailRuleStore(ctx, job.owner, func(db *storage.DB, allow func(string) bool) ([]storage.FolderRef, error) {
 			var err error
-			step, err = db.ScanMailRuleRun(ctx, job.owner, job.data.Rule.ID, job.scope, allow, before, h.mailRuleRuns.scanBatch)
+			if job.scope.Aged {
+				step, err = db.ScanMailRuleAges(ctx, job.owner, job.data.Rule.ID, allow, aged, h.mailRuleRuns.scanBatch)
+			} else {
+				step, err = db.ScanMailRuleRun(ctx, job.owner, job.data.Rule.ID, job.scope, allow, before, h.mailRuleRuns.scanBatch)
+			}
 			return nil, err
 		})
 		if ctx.Err() != nil {
@@ -251,7 +269,7 @@ func (h *Handler) countMailRuleRun(ctx context.Context, job *mailRuleRunJob) {
 			return
 		}
 		h.updateMailRuleRun(job, func(job *mailRuleRunJob) {
-			if before == 0 {
+			if first {
 				job.data.Total = step.Total
 			}
 			job.data.Scanned += step.Scanned
@@ -330,7 +348,7 @@ func (h *Handler) applyMailRuleRun(ctx context.Context, job *mailRuleRunJob) {
 			job.data.Failed += result.Failed
 			job.data.Processed = job.data.Changed + job.data.Unchanged
 		})
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, storage.ErrMailRuleOff) {
 			h.stoppedMailRuleRun(job)
 			return
 		}
@@ -361,8 +379,11 @@ func (h *Handler) recordMailRuleRun(job *mailRuleRunJob, changed map[string]int)
 	defer cancel()
 	err := h.withMailRuleStore(ctx, job.owner, func(db *storage.DB, _ func(string) bool) ([]storage.FolderRef, error) {
 		for accountID, n := range changed {
-			detail := mailrules.EncodeNotes(mailrules.CountNote("run_by_hand", n, "scope", d.ScopeName))
-			if err := db.RecordMailRuleRunSummary(ctx, job.owner, d.Rule.ID, accountID, detail, n); err != nil {
+			note, trigger := mailrules.CountNote("run_by_hand", n, "scope", d.ScopeName), models.MailRuleTriggerManual
+			if d.TurnOn {
+				note, trigger = mailrules.CountNote("turned_on", n), models.MailRuleTriggerSchedule
+			}
+			if err := db.RecordMailRuleRunSummary(ctx, job.owner, d.Rule.ID, accountID, trigger, mailrules.EncodeNotes(note), n); err != nil {
 				return nil, err
 			}
 		}
@@ -394,6 +415,13 @@ func (h *Handler) failMailRuleRun(job *mailRuleRunJob, what string, err error) {
 			job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.gone")
 		case what == "count":
 			job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.count_failed")
+			if job.data.TurnOn {
+				job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.age_count_failed")
+			}
+		case what == "turn on":
+			job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.turn_on_failed")
+		case job.data.TurnOn:
+			job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.age_stopped")
 		default:
 			job.data.Error = i18n.Translate(i18n.English, "jobs.rule_run.stopped")
 		}
@@ -427,7 +455,9 @@ func (h *Handler) renderMailRuleRun(w http.ResponseWriter, r *http.Request, data
 }
 
 // handleMailRuleRunDialog opens the run dialog of a rule: with its run in
-// progress, or counting what it would change in the Inbox.
+// progress, or counting what it would change in the Inbox. With turn_on it is
+// for turning on a rule on the age of mail, and counts all the mail that is
+// old enough, unless the rule is on already and still going through it.
 func (h *Handler) handleMailRuleRunDialog(w http.ResponseWriter, r *http.Request) {
 	ctx, owner := r.Context(), h.userID(r.Context())
 	data, err := h.mailRuleRunDialogData(ctx, owner)
@@ -440,9 +470,20 @@ func (h *Handler) handleMailRuleRunDialog(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	job := h.mailRuleRuns.latest(owner, data.Rules[index].ID)
-	if job == nil || h.mailRuleRuns.snapshot(job).State != models.MailRuleRunRunning {
-		job = h.startMailRuleCount(owner, data.Rules[index], "role:inbox", views.MailRuleRunScopeName(ctx, "role:inbox", data.Accounts))
+	rule := data.Rules[index]
+	turnOn := r.FormValue("turn_on") != "" && rule.HasAge()
+	job := h.mailRuleRuns.latest(owner, rule.ID)
+	running := false
+	if job != nil {
+		run := h.mailRuleRuns.snapshot(job)
+		running = run.State == models.MailRuleRunRunning && (!turnOn || run.TurnOn && rule.Enabled)
+	}
+	switch {
+	case running:
+	case turnOn:
+		job = h.startMailRuleTurnOn(owner, rule)
+	default:
+		job = h.startMailRuleCount(owner, rule, "role:inbox", views.MailRuleRunScopeName(ctx, "role:inbox", data.Accounts))
 	}
 	h.renderMailRuleRun(w, r, data, job, true)
 }
@@ -479,9 +520,55 @@ func (h *Handler) handleMailRuleRunJob(w http.ResponseWriter, r *http.Request) {
 	h.mailRuleRunAction(w, r, nil)
 }
 
-// handleStartMailRuleRun changes what a run counted.
+// handleStartMailRuleRun changes what a run counted, and first turns the rule
+// on when that is what the run is for.
 func (h *Handler) handleStartMailRuleRun(w http.ResponseWriter, r *http.Request) {
+	job := h.mailRuleRuns.job(h.userID(r.Context()), r.PathValue("job"))
+	if job != nil && h.mailRuleRuns.snapshot(job).TurnOn {
+		h.confirmMailRuleTurnOn(w, r, job)
+		return
+	}
 	h.mailRuleRunAction(w, r, func(job *mailRuleRunJob) { h.startMailRuleRun(job) })
+}
+
+// mailRulesRefresh is the event that has the page draw the list of rules again
+// (settings.js), for a change made on another panel.
+const mailRulesRefresh = "mail-rules-refresh"
+
+// confirmMailRuleTurnOn turns on the rule a job counted the mail of, and starts
+// changing that mail; without any, the dialog closes. A rule changed since then
+// is counted again instead.
+func (h *Handler) confirmMailRuleTurnOn(w http.ResponseWriter, r *http.Request, job *mailRuleRunJob) {
+	ctx, counted := r.Context(), h.mailRuleRuns.snapshot(job)
+	if counted.State == models.MailRuleRunCounted {
+		err := h.turnOnMailRule(ctx, job)
+		switch {
+		case errors.Is(err, errMailRuleChanged):
+			data, err := h.mailRuleRunDialogData(ctx, job.owner)
+			if err != nil {
+				userAccountError(w, r, err)
+				return
+			}
+			index := slices.IndexFunc(data.Rules, func(rule models.MailRule) bool { return rule.ID == counted.Rule.ID })
+			if index < 0 || !data.Rules[index].HasAge() {
+				http.NotFound(w, r)
+				return
+			}
+			h.renderMailRuleRun(w, r, data, h.startMailRuleTurnOn(job.owner, data.Rules[index]), false)
+			return
+		case err != nil:
+			h.failMailRuleRun(job, "turn on", err)
+		case counted.Matches == 0:
+			h.updateMailRuleRun(job, func(job *mailRuleRunJob) { job.data.State = models.MailRuleRunDone })
+			w.Header().Set("HX-Trigger", `{"mail-rule-dialog-done":"","`+mailRulesRefresh+`":""}`)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		default:
+			h.startMailRuleRun(job)
+			w.Header().Set("HX-Trigger", mailRulesRefresh)
+		}
+	}
+	h.mailRuleRunAction(w, r, nil)
 }
 
 // handleStopMailRuleRun stops counting or running. What was changed stays

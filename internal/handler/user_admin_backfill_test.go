@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 func newOwnedAdminBackfillFixture(t *testing.T) *ownedAdminDiagnosticFixture {
@@ -30,9 +32,10 @@ func newOwnedAdminBackfillFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 func TestOwnedAdminManualContactBackfillHTTP(t *testing.T) {
 	f := newOwnedAdminBackfillFixture(t)
 	path := "/admin/contacts/backfill"
+	proof := csrfProofFromForm(t, f.request(views.AdminContactsPath).Body.String(), path)
 
 	request := func() *httptest.ResponseRecorder {
-		body := ""
+		body := url.Values{auth.CSRFFormFieldName: {proof}}.Encode()
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Accept", "application/json")

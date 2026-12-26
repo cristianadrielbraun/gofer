@@ -10,7 +10,7 @@ github.com/emersion/go-imap/v2,v2.0.0-beta.8.0.20260917142852-46e71ca79a54,MIT,h
 github.com/emersion/go-message,v0.18.2,MIT,https://github.com/emersion/go-message/blob/v0.18.2/LICENSE
 github.com/emersion/go-msgauth/dkim,v0.7.0,MIT,https://github.com/emersion/go-msgauth/blob/v0.7.0/LICENSE
 github.com/emersion/go-sasl,v0.0.0-20241020182733-b788ff22d5a6,MIT,https://github.com/emersion/go-sasl/blob/b788ff22d5a6/LICENSE
-github.com/emersion/go-smtp,v0.25.0,MIT,https://github.com/emersion/go-smtp/blob/v0.25.0/LICENSE
+github.com/emersion/go-smtp,v0.25.1,MIT,https://github.com/emersion/go-smtp/blob/v0.25.1/LICENSE
 github.com/emersion/go-vcard,v0.1.0,MIT,https://github.com/emersion/go-vcard/blob/v0.1.0/LICENSE
 github.com/fxamacker/cbor/v2,v2.9.2,MIT,https://github.com/fxamacker/cbor/blob/v2.9.2/LICENSE
 github.com/go-jose/go-jose/v4,v4.1.9,Apache-2.0,https://github.com/go-jose/go-jose/blob/v4.1.9/LICENSE

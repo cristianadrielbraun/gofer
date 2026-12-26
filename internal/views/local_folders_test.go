@@ -34,6 +34,10 @@ func TestSettingsShowLocalFoldersCard(t *testing.T) {
 			t.Fatalf("missing %q", want)
 		}
 	}
+	// Its menu opens the folder roles, for its Inbox and Spam folder.
+	if menu := strings.Index(html, `data-account-actions-menu="local"`); menu < 0 || !strings.Contains(html[menu:], `hx-get="/api/accounts/local/folder-roles/manage"`) {
+		t.Fatal("no Folder roles in the menu")
+	}
 	if strings.Contains(html, `name="shown" value="true" checked`) {
 		t.Fatal("switch on for hidden Local folders")
 	}

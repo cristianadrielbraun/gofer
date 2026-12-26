@@ -118,6 +118,8 @@ func bodyStyleLabel(ctx context.Context, value string) string {
 	switch value {
 	case "dark", "light", "original":
 		return i18n.T(ctx, "mail.body_style."+value)
+	case "text":
+		return i18n.T(ctx, "mail.body_style.text_label")
 	}
 	return i18n.T(ctx, "settings.messages.style.theme")
 }
@@ -206,7 +208,7 @@ func settingsJoinComma(ctx context.Context, items []string) string {
 // language.
 func folderRoleName(ctx context.Context, role string) string {
 	switch role {
-	case "sent", "drafts", "trash", "archive":
+	case "inbox", "sent", "drafts", "trash", "archive":
 		return i18n.T(ctx, "folder."+role)
 	case "junk":
 		return i18n.T(ctx, "folder.spam")

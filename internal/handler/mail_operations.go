@@ -371,7 +371,7 @@ func (h *Handler) changeMailAction(w http.ResponseWriter, r *http.Request, retry
 		if retry && changed > 0 {
 			h.signalMessageMutationWorker()
 			if h.syncer != nil {
-				h.syncer.SyncAccount(context.Background(), account)
+				h.syncer.RetryLabelChanges(account)
 			}
 		}
 	}
@@ -557,7 +557,7 @@ func (h *Handler) signalMailOperation(operation models.MailOperationSummary) {
 		h.signalOutgoingWorker()
 	case models.MailOperationLabelMutation:
 		if h.syncer != nil && operation.AccountID != "" {
-			h.syncer.SyncAccount(context.Background(), operation.AccountID)
+			h.syncer.RetryLabelChanges(operation.AccountID)
 		}
 	}
 }

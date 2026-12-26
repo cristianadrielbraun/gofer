@@ -160,7 +160,7 @@ func ComposeAccountData(accounts []models.Account) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		accounts = sendingAccounts(accounts)
+		accounts = SendingAccounts(accounts)
 		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<template id=\"compose-account-data\"><div data-compose-default-account=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err

@@ -71,7 +71,7 @@ func TestWriteTranslatedBodyTextMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := ownedContentRequest("alice", "/email/1/body/translated?mode=text&remote=true", "")
 			w := httptest.NewRecorder()
-			(&Handler{}).writeTranslatedBody(w, r, translation.Result{Text: tc.text}, tc.rich, true)
+			(&Handler{}).writeTranslatedBody(w, r, translation.Result{Text: tc.text}, tc.rich, true, true)
 
 			body := w.Body.String()
 			if w.Code != http.StatusOK || !strings.Contains(body, tc.want+"</pre>") {

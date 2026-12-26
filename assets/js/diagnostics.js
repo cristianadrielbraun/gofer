@@ -55,6 +55,12 @@
     return destination.pathname + destination.search
   }
 
+  // postForm sends a form with its fields, as the browser would: the
+  // console refuses one without its CSRF token.
+  function postForm(form) {
+    return fetch(form.action, { method: "POST", headers: { "Accept": "application/json" }, body: new URLSearchParams(new FormData(form)) })
+  }
+
   function percent(part, total) {
     if (!total || total <= 0) return 0
     return Math.min(100, Math.floor((part || 0) * 100 / total))
@@ -248,7 +254,7 @@
       event.preventDefault()
       var button = qs("button", form)
       if (button) button.disabled = true
-      fetch(form.action, { method: "POST", headers: { "Accept": "application/json" } })
+      postForm(form)
         .then(function () { refreshContactStatus() })
         .catch(function () { if (button) button.disabled = false })
     })
@@ -935,7 +941,7 @@
     if (!form) return
     form.addEventListener("submit", function (event) {
       event.preventDefault()
-      fetch(form.action, { method: "POST", headers: { "Accept": "application/json" } })
+      postForm(form)
         .then(function () { scheduleStatusRefresh() })
         .catch(function () {})
     })
@@ -948,7 +954,7 @@
       event.preventDefault()
       var button = qs("button", form)
       if (button) button.disabled = true
-      fetch(form.action, { method: "POST", headers: { "Accept": "application/json" } })
+      postForm(form)
         .then(function () { scheduleStatusRefresh() })
         .catch(function () { if (button) button.disabled = false })
     })

@@ -62,6 +62,13 @@ type MailTransferJob struct {
 	Started    string
 	Skipped    []string
 
+	// SendsCanceled, SendsSending and SendsUncertain count the moved messages
+	// that were still waiting to be sent, by what became of the send, as in
+	// storage.DeletedSendOutcome.
+	SendsCanceled  int
+	SendsSending   int
+	SendsUncertain int
+
 	// StoppedByAdmin is set on a canceled transfer an administrator
 	// stopped.
 	StoppedByAdmin bool
@@ -354,6 +361,15 @@ func mailTransferJobStatus(ctx context.Context, job MailTransferJob) string {
 			key = "transfer.move.status.deleted_for_good"
 		}
 		parts = append(parts, i18n.N(ctx, key, job.Deleted, "count", i18n.Number(ctx, job.Deleted), "account", job.Source))
+	}
+	if job.SendsCanceled > 0 {
+		parts = append(parts, mailExportCountOf(ctx, "js.mail.send_canceled", job.SendsCanceled))
+	}
+	if job.SendsUncertain > 0 {
+		parts = append(parts, mailExportCountOf(ctx, "js.mail.send_uncertain", job.SendsUncertain))
+	}
+	if job.SendsSending > 0 {
+		parts = append(parts, mailExportCountOf(ctx, "js.mail.send_already_sending", job.SendsSending))
 	}
 	parts = append(parts, i18n.T(ctx, "transfer.status.started", "date", job.Started))
 	return strings.Join(parts, " · ")

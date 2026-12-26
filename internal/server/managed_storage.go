@@ -104,6 +104,9 @@ func openManagedStorage(ctx context.Context, path string, maxOpen int) (result *
 	if s.layout.KeyFingerprint == "" || s.layout.KeyFingerprint != hex.EncodeToString(fingerprint[:]) {
 		return nil, errors.New("application key does not match the completed storage layout")
 	}
+	// Not before the layout and the key were checked: until then nothing shows
+	// that the files the layout names are Gofer's.
+	closeDataToOtherUsers(path, s.layout.SourcePath, s.layout.BlobDirectory)
 	if err := storage.VerifyUserStorageRuntimeBoundary(ctx, path); err != nil {
 		return nil, err
 	}
@@ -237,6 +240,8 @@ func initializeManagedStorage(ctx context.Context, path string) (err error) {
 }
 
 func migrateManagedStorage(ctx context.Context, source, path string, retry, restore bool) (err error) {
+	// The conversion can take minutes, or fail.
+	closeDataToOtherUsers(source, filepath.Join(filepath.Dir(source), "accounts"))
 	defer func() {
 		if err == nil {
 			return

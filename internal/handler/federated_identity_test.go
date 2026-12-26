@@ -112,13 +112,7 @@ func startGoogleIdentityLinkHandlerFlow(
 	started := postSecuritySettings(t, stack, securityGoogleIdentityLinkPath, url.Values{
 		auth.CSRFFormFieldName: {csrfProofForSession(t, manager, sessionCookie.Value, securityGoogleIdentityLinkPath)},
 	}, sessionCookie)
-	if started.Code != http.StatusSeeOther {
-		t.Fatalf("start Google identity link = %d %q", started.Code, started.Body.String())
-	}
-	location, err := url.Parse(started.Header().Get("Location"))
-	if err != nil {
-		t.Fatalf("parse Google identity authorization: %v", err)
-	}
+	location := mustOutsideAddress(t, started)
 	state, nonce := location.Query().Get("state"), location.Query().Get("nonce")
 	if state == "" || nonce == "" || location.Query().Get("code_challenge") == "" {
 		t.Fatalf("Google identity authorization query = %q", location.RawQuery)
@@ -340,13 +334,7 @@ func TestMicrosoftIdentityLinkRedirectUsesGETWithoutForwardingForm(t *testing.T)
 	}
 	form := url.Values{auth.CSRFFormFieldName: {csrfProofForSession(t, manager, cookie.Value, securityMicrosoftIdentityLinkPath)}}
 	started := postSecuritySettings(t, stack, securityMicrosoftIdentityLinkPath, form, cookie)
-	if started.Code != http.StatusSeeOther {
-		t.Fatalf("link redirect = %d; must switch POST to GET", started.Code)
-	}
-	location, err := url.Parse(started.Header().Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	location := mustOutsideAddress(t, started)
 	query := location.Query()
 	if query.Get("client_id") != "microsoft-client" || query.Get("state") == "" || query.Get("nonce") == "" || query.Get("code_challenge") == "" {
 		t.Fatal("authorization redirect missing OAuth parameters")
