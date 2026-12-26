@@ -74,6 +74,8 @@ The image differs from a plain binary in a few defaults: it runs in `personal` m
 
 The example publishes the port on `127.0.0.1` only, for an HTTPS reverse proxy on the same machine. That proxy reaches Gofer through the Docker network gateway, so set `GOFER_TRUSTED_PROXY_CIDRS: 172.16.0.0/12` to pass on the real client address. To reach Gofer from other machines without a proxy, publish `"8090:8090"` instead, and see [private network access](./lan-access.md).
 
+The example also limits what the container can do: its file system is read-only outside `/data` and `/tmp`, it runs without extra Linux capabilities and can't gain any, and only the last 30 MB of logs are kept. If you wrote your own `compose.yaml`, copy those lines and the `gofer-tmp` volume over.
+
 If the setup token is lost or expired, rotate it while Gofer is running:
 
 ```sh
