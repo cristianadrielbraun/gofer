@@ -18,7 +18,9 @@ import (
 )
 
 func avatarRecheckRequest(f *ownedAdminDiagnosticFixture, ctx context.Context, email string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, "/api/admin/avatars/senders/"+avatarresolver.GravatarHash(email)+"/recheck", nil).WithContext(ctx)
+	path := "/api/admin/avatars/senders/" + avatarresolver.GravatarHash(email) + "/recheck"
+	r := httptest.NewRequest(http.MethodPost, path, nil).WithContext(ctx)
+	r.Header.Set(auth.CSRFHeaderName, sessionCSRFProof(f.session.Token, path))
 	r.AddCookie(&http.Cookie{Name: "gofer_session", Value: f.session.Token})
 	w := httptest.NewRecorder()
 	f.http.ServeHTTP(w, r)
