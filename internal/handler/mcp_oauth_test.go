@@ -134,10 +134,10 @@ func TestMCPOAuthFlow(t *testing.T) {
 		}
 	}
 	rec := authorize(http.MethodPost, allow)
-	location, _ := url.Parse(rec.Header().Get("Location"))
+	location := mustOutsideAddress(t, rec)
 	code := location.Query().Get("code")
-	if rec.Code != http.StatusFound || code == "" || location.Query().Get("state") != "xyz" || location.Host != "claude.example" {
-		t.Fatalf("allow = %d %q", rec.Code, rec.Header().Get("Location"))
+	if code == "" || location.Query().Get("state") != "xyz" || location.Host != "claude.example" {
+		t.Fatalf("allow leads to %q", location)
 	}
 
 	exchange := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://claude.example/callback"}, "client_id": {clientID}, "code_verifier": {strings.Repeat("w", 50)}}
@@ -146,7 +146,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 	}
 	// A code is used once, even after a failed try; get another.
 	rec = authorize(http.MethodPost, allow)
-	location, _ = url.Parse(rec.Header().Get("Location"))
+	location = mustOutsideAddress(t, rec)
 	exchange.Set("code", location.Query().Get("code"))
 	exchange.Set("code_verifier", verifier)
 	status, tokens := postForm("/oauth/token", exchange)
@@ -181,7 +181,7 @@ func TestMCPOAuthFlow(t *testing.T) {
 		t.Fatal("the tokens of a code used twice still work")
 	}
 	rec = authorize(http.MethodPost, allow)
-	location, _ = url.Parse(rec.Header().Get("Location"))
+	location = mustOutsideAddress(t, rec)
 	exchange.Set("code", location.Query().Get("code"))
 	status, tokens = postForm("/oauth/token", exchange)
 	access, _ = tokens["access_token"].(string)
@@ -381,8 +381,8 @@ func TestMCPOAuthAllowNeedsRecentVerification(t *testing.T) {
 	}
 
 	rec = authorize(mcpOwnerSession(t, h, true), http.MethodPost, allow)
-	if location, _ := url.Parse(rec.Header().Get("Location")); rec.Code != http.StatusFound || location.Query().Get("code") == "" {
-		t.Fatalf("allow after verifying = %d %q", rec.Code, rec.Header().Get("Location"))
+	if location := mustOutsideAddress(t, rec); location.Query().Get("code") == "" {
+		t.Fatalf("allow after verifying leads to %q", location)
 	}
 }
 

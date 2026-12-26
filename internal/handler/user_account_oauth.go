@@ -128,7 +128,7 @@ func (h *Handler) handleUserAccountOAuthAuthorize(w http.ResponseWriter, r *http
 		http.Error(w, i18n.T(r.Context(), "server.error.mailbox_oauth_provider_is_not_configured"), 400)
 		return
 	}
-	http.Redirect(w, r, location, http.StatusSeeOther)
+	redirectFormOutside(w, r, location, http.StatusSeeOther)
 }
 
 func (h *Handler) handleUserAccountOAuthCallback(w http.ResponseWriter, r *http.Request, provider string) {

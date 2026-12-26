@@ -1,0 +1,41 @@
+package views
+
+import (
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/internal/assetver"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+)
+
+// LeavingPage opens address, which a submitted form leads to outside Gofer:
+// a website, named by place, or an app on the device, when place is empty.
+// The next page usually opens at once, so the text only shows when it takes
+// a moment, or when the browser leaves this page open behind the app.
+templ LeavingPage(address, place string) {
+	{{ title := i18n.T(ctx, "signin.leaving.app") }}
+	if place != "" {
+		{{ title = i18n.T(ctx, "signin.leaving.title", "place", place) }}
+	}
+	<!DOCTYPE html>
+	<html lang={ pageLang(ctx) } class="dark" data-theme="classic">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<meta http-equiv="refresh" content={ "0;url=" + address }/>
+			<title>{ title }</title>
+			@AppIcon()
+			<link rel="stylesheet" href={ assetver.URL("/assets/css/output.css") }/>
+		</head>
+		<body class="bg-background text-foreground antialiased surface-desk">
+			<main class="min-h-screen flex items-center justify-center p-4 animate-in fade-in-0 delay-700 fill-mode-backwards">
+				<div class="w-full max-w-sm space-y-4 text-center">
+					<img src={ assetver.URL("/assets/logo.svg") } alt="Gofer" class="h-12 w-auto mx-auto"/>
+					<h1 class="text-2xl font-semibold break-words">{ title }</h1>
+					<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "signin.leaving.hint") }</p>
+					@button.Button(button.Props{Href: address, Size: button.SizeLg, Attributes: templ.Attributes{"rel": "noreferrer", "data-leaving-link": ""}}) {
+						{ i18n.T(ctx, "common.continue") }
+					}
+				</div>
+			</main>
+		</body>
+	</html>
+}

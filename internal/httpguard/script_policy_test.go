@@ -10,14 +10,20 @@ import (
 )
 
 func TestPagesRunOnlyGoferScripts(t *testing.T) {
-	for _, directive := range []string{"script-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"} {
-		if !strings.Contains(PagePolicy, directive) {
-			t.Fatalf("page policy %q lacks %q", PagePolicy, directive)
+	directives := map[string]string{}
+	for _, directive := range strings.Split(PagePolicy, ";") {
+		name, sources, _ := strings.Cut(strings.TrimSpace(directive), " ")
+		if _, twice := directives[name]; twice {
+			t.Fatalf("page policy %q has %s twice; browsers ignore the second", PagePolicy, name)
 		}
+		directives[name] = sources
 	}
-	for _, unsafe := range []string{"unsafe-inline", "unsafe-eval", "unsafe-hashes", "*"} {
-		if strings.Contains(PagePolicy, unsafe) {
-			t.Fatalf("page policy %q allows %q", PagePolicy, unsafe)
+	for name, want := range map[string]string{
+		"script-src": "'self'", "object-src": "'none'", "base-uri": "'self'", "frame-ancestors": "'self'",
+		"connect-src": "'self'", "form-action": "'self'", "style-src": "'self' 'unsafe-inline'",
+	} {
+		if directives[name] != want {
+			t.Fatalf("page policy %q has %s %q, want %q", PagePolicy, name, directives[name], want)
 		}
 	}
 }
@@ -47,7 +53,7 @@ func TestScriptPolicyReportsAreLoggedBriefly(t *testing.T) {
 	for range 3 * scriptPolicyReportsPerMinute {
 		handleScriptPolicyReport(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, ScriptPolicyReportPath, strings.NewReader(body)))
 	}
-	if n := strings.Count(logged.String(), "script policy:"); n >= scriptPolicyReportsPerMinute {
+	if n := strings.Count(logged.String(), "page policy:"); n >= scriptPolicyReportsPerMinute {
 		t.Fatalf("logged %d reports in a minute", n)
 	}
 	if rec := httptest.NewRecorder(); func() int {

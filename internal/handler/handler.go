@@ -8681,7 +8681,7 @@ func (h *Handler) handleAccountOAuthAuthorize(w http.ResponseWriter, r *http.Req
 		}
 		authorizeURL = h.mailCredentials().MicrosoftAccountOAuthURL(state)
 	}
-	http.Redirect(w, r, authorizeURL, http.StatusSeeOther)
+	redirectFormOutside(w, r, authorizeURL, http.StatusSeeOther)
 }
 
 func (h *Handler) handleGoogleAccountCallback(w http.ResponseWriter, r *http.Request) {

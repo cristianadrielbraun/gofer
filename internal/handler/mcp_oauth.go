@@ -231,7 +231,7 @@ func oauthRedirect(w http.ResponseWriter, r *http.Request, redirectURI string, p
 		}
 	}
 	u.RawQuery = query.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	redirectFormOutside(w, r, u.String(), http.StatusFound)
 }
 
 func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
