@@ -6408,6 +6408,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "configurações salvas; o worker da agenda não foi atualizado, tente salvar de novo",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "configurações salvas; o worker de contatos não foi atualizado, tente salvar de novo",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "configurações salvas; o worker não foi atualizado, tente salvar de novo",
+  "server.error.settings_too_large": "as configurações são grandes demais para salvar",
   "server.error.settings_unavailable": "configurações indisponíveis",
   "server.error.signature_body_is_required": "o texto da assinatura é obrigatório",
   "server.error.signature_id_required": "o id da assinatura é obrigatório",

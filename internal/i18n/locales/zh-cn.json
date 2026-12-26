@@ -6408,6 +6408,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "设置已保存，但日历后台任务刷新失败，请重新保存",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "设置已保存，但联系人后台任务刷新失败，请重新保存",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "设置已保存，但后台任务刷新失败，请重新保存",
+  "server.error.settings_too_large": "设置内容过大，无法保存",
   "server.error.settings_unavailable": "设置不可用",
   "server.error.signature_body_is_required": "需要签名内容",
   "server.error.signature_id_required": "需要签名 ID",

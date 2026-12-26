@@ -6407,6 +6407,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "impostazioni salvate; aggiornamento del worker del calendario non riuscito, riprova a salvare",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "impostazioni salvate; aggiornamento del worker dei contatti non riuscito, riprova a salvare",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "impostazioni salvate; aggiornamento del worker non riuscito, riprova a salvare",
+  "server.error.settings_too_large": "le impostazioni sono troppo grandi per essere salvate",
   "server.error.settings_unavailable": "impostazioni non disponibili",
   "server.error.signature_body_is_required": "il corpo della firma è obbligatorio",
   "server.error.signature_id_required": "ID firma obbligatorio",

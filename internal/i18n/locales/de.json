@@ -6396,6 +6396,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "Einstellungen gespeichert; Aktualisierung des Kalenderprozesses fehlgeschlagen. Versuche erneut, die Einstellungen zu speichern.",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "Einstellungen gespeichert; Aktualisierung des Kontaktprozesses fehlgeschlagen. Versuche erneut, die Einstellungen zu speichern.",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "Einstellungen gespeichert; Aktualisierung des Prozesses fehlgeschlagen. Versuche erneut, die Einstellungen zu speichern.",
+  "server.error.settings_too_large": "Die Einstellungen sind zu groß zum Speichern",
   "server.error.settings_unavailable": "Einstellungen nicht verfügbar",
   "server.error.signature_body_is_required": "Der Signaturtext ist erforderlich",
   "server.error.signature_id_required": "Signatur-ID erforderlich",

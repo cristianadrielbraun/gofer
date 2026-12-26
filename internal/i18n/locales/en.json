@@ -6408,6 +6408,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "settings saved; calendar worker refresh failed, retry saving",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "settings saved; contact worker refresh failed, retry saving",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "settings saved; worker refresh failed, retry saving",
+  "server.error.settings_too_large": "the settings are too large to save",
   "server.error.settings_unavailable": "settings unavailable",
   "server.error.signature_body_is_required": "signature body is required",
   "server.error.signature_id_required": "signature id required",

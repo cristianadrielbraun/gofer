@@ -6408,6 +6408,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "la configuración se guardó, pero no se pudo actualizar el proceso del calendario; vuelve a guardar",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "la configuración se guardó, pero no se pudo actualizar el proceso de contactos; vuelve a guardar",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "la configuración se guardó, pero no se pudo actualizar el proceso; vuelve a guardar",
+  "server.error.settings_too_large": "la configuración es demasiado grande para guardarla",
   "server.error.settings_unavailable": "la configuración no está disponible",
   "server.error.signature_body_is_required": "el texto de la firma es obligatorio",
   "server.error.signature_id_required": "falta el ID de la firma",

@@ -9023,8 +9023,19 @@ func (db *DB) SetUISettings(ctx context.Context, userID string, settings map[str
 	return db.SetSetting(ctx, userID, "ui_settings", string(val))
 }
 
+// MaxUISettingsBytes is the most one person's UI settings may take, as stored.
+// It leaves plenty of room for a full list of Custom themes and columns and
+// collapsed folders of their own for many hundreds of folders.
+const MaxUISettingsBytes = 1 << 20
+
+// ErrUISettingsTooLarge is a change that would take someone's UI settings over
+// MaxUISettingsBytes. Every page loads them, so they can't grow without end.
+var ErrUISettingsTooLarge = errors.New("the settings are too large to save")
+
 // MergeUISettings serializes partial updates in the writer transaction so
 // simultaneous requests cannot overwrite each other's unrelated preferences.
+// One that would make the settings too large is ErrUISettingsTooLarge and
+// changes nothing.
 func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[string]string) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9066,6 +9077,10 @@ func (db *DB) MergeUISettings(ctx context.Context, userID string, updates map[st
 	payload, err := json.Marshal(current)
 	if err != nil {
 		return err
+	}
+	// Settings already over the limit can still be made smaller.
+	if len(payload) > MaxUISettingsBytes && len(payload) >= len(value) {
+		return ErrUISettingsTooLarge
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO app_settings (key, user_id, value, updated_at) VALUES ('ui_settings', ?, ?, CURRENT_TIMESTAMP)`, userID, string(payload)); err != nil {
 		return err

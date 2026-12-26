@@ -6396,6 +6396,7 @@
   "server.error.settings_saved_calendar_worker_refresh_failed_retry": "setările au fost salvate, dar serviciul de calendar din fundal nu a putut fi actualizat. Încearcă să salvezi din nou",
   "server.error.settings_saved_contact_worker_refresh_failed_retry": "setările au fost salvate, dar serviciul de contacte din fundal nu a putut fi actualizat. Încearcă să salvezi din nou",
   "server.error.settings_saved_worker_refresh_failed_retry_saving": "setările au fost salvate, dar serviciul din fundal nu a putut fi actualizat. Încearcă să salvezi din nou",
+  "server.error.settings_too_large": "setările sunt prea mari pentru a fi salvate",
   "server.error.settings_unavailable": "setări indisponibile",
   "server.error.signature_body_is_required": "textul semnăturii este obligatoriu",
   "server.error.signature_id_required": "identificatorul semnăturii este obligatoriu",

@@ -4818,7 +4818,14 @@ func (h *Handler) handleGetUISettings(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	var updates map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
+	// The page sends all of someone's settings each time, so a request may be
+	// as large as what is stored.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, storage.MaxUISettingsBytes)).Decode(&updates); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_json"), http.StatusBadRequest)
 		return
 	}
@@ -4832,7 +4839,10 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {
 		return db.MergeUISettings(r.Context(), userID, updates)
-	}); err != nil {
+	}); errors.Is(err, storage.ErrUISettingsTooLarge) {
+		http.Error(w, i18n.T(r.Context(), "server.error.settings_too_large"), http.StatusRequestEntityTooLarge)
+		return
+	} else if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.save_failed"), http.StatusInternalServerError)
 		return
 	}
@@ -5443,7 +5453,7 @@ func (h *Handler) handleAllowRemoteContent(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_body"), http.StatusBadRequest)
 		return
 	}
