@@ -9,6 +9,10 @@
   var pending = null
   var previous = null
   var serial = 0
+  // Whether the page is being refreshed or left, and the wait before a failed
+  // switch is undone meanwhile (see failed).
+  var leaving = false
+  var leavingWait = 0
   var held = null
   var queued = null
   var committed = { address: window.location.pathname + window.location.search, state: history.state }
@@ -78,7 +82,7 @@
       saved.scroll.forEach(function (scroll) { scroll.node.scrollTop = scroll.top; scroll.node.scrollLeft = scroll.left })
     })
     history.replaceState(previous.state, "", previous.address)
-    document.title = previous.title
+    var title = previous.title
     // A section kept as the switch began comes back whole: its panes may sit
     // deeper than the saved roots, as the sync controls do in the header.
     var back = route(previous.address)
@@ -92,6 +96,7 @@
     }
     previous = null
     window.GoferAppNavigation.restored()
+    document.title = title
   }
 
   function liveSection() {
@@ -280,6 +285,18 @@
 
   function failed(id) {
     if (!pending || pending.serial !== id) return
+    // While the page is refreshed, its old copy stays on screen until the new
+    // one arrives. Putting the last section back meanwhile would flash it, so
+    // that waits, in case the page isn't left after all. HTMX can report one
+    // failure twice, and the second report must wait as well.
+    if (leaving) {
+      clearTimeout(leavingWait)
+      leavingWait = setTimeout(function () {
+        leaving = false
+        failed(id)
+      }, 15000)
+      return
+    }
     pending = null
     restore()
     if (typeof showGoferToast === "function") showGoferToast({ title: goferT("js.app.page_failed"), description: goferT("js.common.please_try_again"), variant: "error", icon: "error" })
@@ -301,6 +318,8 @@
       return true
     }
     var id = ++serial
+    leaving = false
+    clearTimeout(leavingWait)
     var busy = window.GoferAppNavigation.busy()
     // Abort first, before installing the new skeleton. The previous request's
     // completion handlers must not roll back a newer navigation.
@@ -390,6 +409,10 @@
     // The address has changed already and nothing else handles these pages.
     else window.location.reload()
   }, true)
+
+  window.addEventListener("beforeunload", function () { leaving = true })
+  // Back on a page the browser had kept.
+  window.addEventListener("pageshow", function () { leaving = false })
 
   document.addEventListener("htmx:afterSettle", function () {
     if (!pending) committed = { address: window.location.pathname + window.location.search, state: history.state }
