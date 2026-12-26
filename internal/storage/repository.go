@@ -9606,6 +9606,27 @@ func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedU
 	return int(removed), nil
 }
 
+// keptOnUIDResetSQL matches the rows of message_folder_state that stay when
+// the server renumbers their folder: a move into the folder or a permanent
+// delete that still has to reach the server, and a message whose send isn't
+// finished. Dropping that last one would take the message away from its send,
+// which would then go out at its time without showing in Scheduled, where it
+// can be canceled.
+const keptOnUIDResetSQL = `(EXISTS (
+			SELECT 1 FROM message_mutations mm
+			WHERE mm.message_id = message_folder_state.message_id
+			  AND ((mm.kind = 'move' AND mm.destination_folder_id = message_folder_state.folder_id)
+			    OR (mm.kind = 'delete' AND mm.folder_id = message_folder_state.folder_id))
+		) OR (message_folder_state.is_deleted = 0 AND EXISTS (
+			SELECT 1 FROM outgoing_sends os
+			WHERE os.message_id = message_folder_state.message_id
+			  AND os.status IN ('pending', 'sending', 'failed', 'ambiguous')
+		)))`
+
+// ResetFolderUIDState starts a folder over after its UIDVALIDITY changed: the
+// UIDs stored for it no longer name the same messages, so its messages are
+// dropped and the next sync fetches them again. The rows keptOnUIDResetSQL
+// describes stay without a UID, and that sync gives them their new one.
 func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValidity uint32) error {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9623,35 +9644,25 @@ func (db *DB) ResetFolderUIDState(ctx context.Context, folderID string, uidValid
 
 	_, err = tx.ExecContext(ctx, `
 		DELETE FROM message_folder_state
-		WHERE folder_id = ?
-		  AND NOT EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		  )`, folderID, folderID, folderID)
+		WHERE folder_id = ? AND NOT `+keptOnUIDResetSQL, folderID)
 	if err != nil {
 		return fmt.Errorf("delete states: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE message_folder_state SET remote_uid = NULL, remote_keywords = NULL, synced_at = CURRENT_TIMESTAMP
-		WHERE folder_id = ? AND EXISTS (
-			SELECT 1 FROM message_mutations mm
-			WHERE mm.message_id = message_folder_state.message_id
-			  AND ((mm.kind = 'move' AND mm.destination_folder_id = ?) OR (mm.kind = 'delete' AND mm.folder_id = ?))
-		)`, folderID, folderID, folderID); err != nil {
-		return fmt.Errorf("reset pending location mutation UIDs: %w", err)
-	}
-
-	_, err = tx.ExecContext(ctx,
-		`DELETE FROM folder_thread_state WHERE folder_id = ?`, folderID)
-	if err != nil {
-		return fmt.Errorf("delete thread states: %w", err)
+		WHERE folder_id = ?`, folderID); err != nil {
+		return fmt.Errorf("reset kept message UIDs: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,
 		`DELETE FROM messages WHERE id NOT IN (SELECT message_id FROM message_folder_state)`)
 	if err != nil {
 		return fmt.Errorf("cleanup orphaned: %w", err)
+	}
+
+	// The kept messages stay in the folder's list.
+	if err := rebuildFolderThreadStateTx(ctx, tx, folderID); err != nil {
+		return fmt.Errorf("rebuild thread states: %w", err)
 	}
 
 	_, err = tx.ExecContext(ctx,
