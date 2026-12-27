@@ -164,6 +164,9 @@ func (m *Manager) completePasswordLogin(ctx context.Context, candidate *password
 			candidate.userID, candidate.authVersion, AuthenticationMethodPassword,
 			policy, m.config.BaseURL, now,
 		)
+		if errors.Is(err, ErrPasskeySignInRequired) {
+			return nil, m.refuseWithoutPasskey(ctx, candidate.userID, AuthenticationMethodPassword, nil)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -31,11 +32,12 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 	if err != nil {
 		return nil, err
 	}
+	// A refused sign-in uses up the provider's answer too.
+	var use func(*sql.Tx) error
+	if transition != nil {
+		use = func(tx *sql.Tx) error { return transition(tx, m.clock.Now().UTC()) }
+	}
 	if !policy.allowsSignInMethod(method) {
-		var use func(*sql.Tx) error
-		if transition != nil {
-			use = func(tx *sql.Tx) error { return transition(tx, m.clock.Now().UTC()) }
-		}
 		return nil, m.refuseSignInMethod(ctx, userID, "", method, use)
 	}
 	now := m.clock.Now().UTC()
@@ -47,6 +49,9 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 		challenge, continuation, err = m.preparePrimaryMFAContinuation(
 			ctx, m.db.Read(), userID, policy.AuthVersion, method, policy, m.config.BaseURL, now,
 		)
+		if errors.Is(err, ErrPasskeySignInRequired) {
+			return nil, m.refuseWithoutPasskey(ctx, userID, method, use)
+		}
 		if err != nil {
 			return nil, err
 		}

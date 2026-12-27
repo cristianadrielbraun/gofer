@@ -306,6 +306,9 @@ func (m *Manager) authenticateGoogleIdentity(ctx context.Context, claims *Google
 	if errors.Is(err, ErrSignInMethodNotAllowed) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
+	if errors.Is(err, ErrPasskeySignInRequired) {
+		return nil, nil, federatedLoginError(FederatedLoginFailurePasskeyRequired)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}
