@@ -473,10 +473,12 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 		preserveRemoteUID := remoteFolderID == destinationFolderID
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO message_folder_state (
-				message_id, folder_id, remote_uid, is_read, is_starred, is_flagged, is_draft, is_deleted, synced_at, remote_message_id
+				message_id, folder_id, remote_uid, is_read, is_starred, is_flagged, is_draft, is_deleted, synced_at, remote_message_id, is_further_copy
 			) VALUES (?, ?, NULL, ?, ?, 0, 0, 0, CURRENT_TIMESTAMP,
-				(SELECT NULLIF(source.remote_message_id, '') FROM message_folder_state source WHERE source.message_id = ? AND source.folder_id = ?))
+				(SELECT NULLIF(source.remote_message_id, '') FROM message_folder_state source WHERE source.message_id = ? AND source.folder_id = ?),
+				COALESCE((SELECT source.is_further_copy FROM message_folder_state source WHERE source.message_id = ? AND source.folder_id = ?), 0))
 			ON CONFLICT(message_id, folder_id) DO UPDATE SET
+				is_further_copy = excluded.is_further_copy,
 				remote_uid = CASE WHEN ? THEN message_folder_state.remote_uid ELSE NULL END,
 				remote_keywords = CASE WHEN ? THEN message_folder_state.remote_keywords END,
 				is_read = excluded.is_read,
@@ -484,7 +486,7 @@ func moveMessagesAndQueueTx(ctx context.Context, tx *sql.Tx, messageIDs []int64,
 				is_deleted = 0,
 				synced_at = CURRENT_TIMESTAMP,
 				remote_message_id = COALESCE(excluded.remote_message_id, message_folder_state.remote_message_id)`,
-			messageID, destinationFolderID, isRead, isStarred, messageID, sourceFolderID, boolInt(preserveRemoteUID), boolInt(preserveRemoteUID)); err != nil {
+			messageID, destinationFolderID, isRead, isStarred, messageID, sourceFolderID, messageID, sourceFolderID, boolInt(preserveRemoteUID), boolInt(preserveRemoteUID)); err != nil {
 			return nil, DeletedSendOutcome{}, fmt.Errorf("show destination folder for message %d: %w", messageID, err)
 		}
 		// The move takes the source's further copies along.

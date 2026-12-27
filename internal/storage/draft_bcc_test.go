@@ -120,7 +120,7 @@ func TestIMAPSyncOfACopyWithoutBccKeepsTheSavedBcc(t *testing.T) {
 	}
 	sync("sent", 0, "ana@example.com", "bruno@example.com")
 	sync("inbox", 7, "ana.new@example.com", "")
-	if got := messageRecipientKinds(t, db, id); got["to"] != "ana.new@example.com" || got["bcc"] != "bruno@example.com" {
+	if got := messageRecipientKinds(t, db, id); got["to"] != "ana@example.com" || got["bcc"] != "bruno@example.com" {
 		t.Fatalf("recipients after a copy without Bcc = %v", got)
 	}
 	sync("sent", 9, "ana@example.com", "cara@example.com")

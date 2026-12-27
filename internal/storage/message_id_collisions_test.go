@@ -107,7 +107,7 @@ func TestSyncJoinsCopiesOfTheSameMessage(t *testing.T) {
 	upsertSync(t, db, local)
 	upsertSync(t, db, invoiceCopy("sent", 1))
 	upsertSync(t, db, invoiceCopy("archive", 3))
-	reread := invoiceCopy("archive", 3)
+	reread := invoiceCopy("sent", 1)
 	reread.Subject = "Invoice 7731 (paid)"
 	upsertSync(t, db, reread)
 
