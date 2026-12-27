@@ -70,6 +70,18 @@ func ownerRequest(req *http.Request) *http.Request {
 	return req.WithContext(ctx)
 }
 
+// setTestAccountType makes a fixture's account another type, which an edit
+// can't do, so the test can give it that type's settings.
+func setTestAccountType(t *testing.T, h *Handler, owner, id, provider string) {
+	t.Helper()
+	if err := h.withProfileAccount(t.Context(), owner, id, func(_ *config.AccountStore, db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE accounts SET provider = ? WHERE id = ?`, provider, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 type victimMessageFixture struct {
 	messageID    int64
 	threadID     string

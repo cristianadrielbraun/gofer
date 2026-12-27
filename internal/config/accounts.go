@@ -41,9 +41,15 @@ var ErrPasswordForNewServer = errors.New("Enter the password again to sign in to
 // with Google or Microsoft: its sign-in is only for their own servers.
 var ErrOAuthServersFixed = errors.New("The servers of an account that signs in with Google or Microsoft can't be changed.")
 
+// ErrAccountTypeFixed refuses an update that would turn an account into one of
+// another type, such as an IMAP account into JMAP. Its saved password and
+// servers belong to the type it has.
+var ErrAccountTypeFixed = errors.New("this account connection method is not available yet")
+
 // SavedServers are the servers an account's saved passwords were entered for,
-// and which of those passwords there are.
+// the account's type, and which of those passwords there are.
 type SavedServers struct {
+	Provider                                         string
 	IMAPHost, SMTPHost, SMTPUsername, JMAPSessionURL string
 	// OAuth is set for an account that signs in with Google or Microsoft.
 	OAuth                        bool
@@ -129,16 +135,30 @@ func (s *AccountStore) SavedPasswordServers(ctx context.Context, accountID strin
 	var saved SavedServers
 	var authMethod string
 	err := s.db.Read().QueryRowContext(ctx, `
-		SELECT COALESCE(imap_host, ''), COALESCE(smtp_host, ''), COALESCE(smtp_username, ''), COALESCE(jmap_session_url, ''),
+		SELECT provider, COALESCE(imap_host, ''), COALESCE(smtp_host, ''), COALESCE(smtp_username, ''), COALESCE(jmap_session_url, ''),
 			COALESCE(auth_method, ''), COALESCE(LENGTH(encrypted_password), 0) > 0, COALESCE(LENGTH(encrypted_smtp_password), 0) > 0
 		FROM accounts WHERE id = ? AND COALESCE(is_deleting, 0) = 0`, accountID).Scan(
-		&saved.IMAPHost, &saved.SMTPHost, &saved.SMTPUsername, &saved.JMAPSessionURL,
+		&saved.Provider, &saved.IMAPHost, &saved.SMTPHost, &saved.SMTPUsername, &saved.JMAPSessionURL,
 		&authMethod, &saved.HasPassword, &saved.HasSMTPPassword)
 	if err != nil {
 		return SavedServers{}, err
 	}
 	saved.OAuth = authMethod == "oauth2"
 	return saved, nil
+}
+
+// changesAccountType reports whether req names another type than the saved
+// account's; no type in req keeps the saved one. A Gmail account from before
+// Gofer had a type for it, IMAP with a Google sign-in, may become one when it
+// is reconnected.
+func changesAccountType(saved SavedServers, req *models.CreateAccountRequest) bool {
+	wanted, current := strings.TrimSpace(req.Provider), strings.TrimSpace(saved.Provider)
+	if wanted == "" || strings.EqualFold(wanted, current) {
+		return false
+	}
+	return !(saved.OAuth && req.AuthMethod == "oauth2" &&
+		strings.EqualFold(current, providers.ProviderIMAP) && strings.EqualFold(wanted, providers.ProviderGmail) &&
+		SameServerHost(saved.IMAPHost, providers.GmailIMAPHost))
 }
 
 type AccountDeletionProgress struct {
@@ -1033,12 +1053,18 @@ func (s *AccountStore) updateAccount(ctx context.Context, accountID, userID stri
 	if err := s.checkUpdatedMailbox(ctx, accountID, userID, req); err != nil {
 		return err
 	}
-	if accountProviderKeepsMailTransports(req.Provider) || accountProviderUsesJMAP(req.Provider) {
-		saved, err := s.SavedPasswordServers(ctx, accountID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("read the account's servers: %w", err)
+	// These hold for every type of account, whatever type the request says
+	// it is.
+	saved, err := s.SavedPasswordServers(ctx, accountID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the account's servers: %w", err)
+	}
+	if err == nil {
+		if changesAccountType(saved, req) {
+			return ErrAccountTypeFixed
 		}
-		if err == nil {
+		// An Outlook account keeps no servers, so any named are dropped below.
+		if !accountProviderUsesGraphMail(req.Provider) {
 			if err := CheckSavedPasswordServers(saved, req); err != nil {
 				return err
 			}

@@ -346,6 +346,7 @@ func TestOwnedAdminSecurityListsJMAPAccounts(t *testing.T) {
 	if _, err := f.system.Write().Exec(`UPDATE users SET status='active' WHERE id='bob'`); err != nil {
 		t.Fatal(err)
 	}
+	setTestAccountType(t, f.h, "alice", f.accounts["alice"].ID, "jmap")
 	if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", f.accounts["alice"].ID, &models.CreateAccountRequest{Provider: "jmap", EmailAddress: "robin@example.test", JMAPSessionURL: "http://jmap.lab.test:8080/.well-known/jmap", Username: "robin@example.test", Password: "robin-secret"}); err != nil {
 		t.Fatal(err)
 	}

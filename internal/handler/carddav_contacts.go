@@ -238,6 +238,14 @@ func (h *Handler) handleSaveAccountContactSync(w http.ResponseWriter, r *http.Re
 				htmlStatus(w, r, http.StatusInternalServerError, "Could not save contact sync settings.")
 				return
 			}
+			// The server's own address isn't contacted here, only its address
+			// books, but the saved password goes to it later.
+			if cfg.BaseURL != "" {
+				if err := checkSavedPasswordURL(ctx, cfg.BaseURL); err != nil {
+					htmlStatus(w, r, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
 		}
 		if err := h.accountStore.BindDAVLogin(ctx, accountID, password, cfg.Username); err != nil {
 			htmlStatus(w, r, http.StatusBadGateway, err.Error())

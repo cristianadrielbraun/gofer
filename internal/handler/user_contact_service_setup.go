@@ -84,8 +84,15 @@ func (h *Handler) handleUserSaveAccountContactSync(w http.ResponseWriter, r *htt
 			}
 			if password == "" {
 				// The saved password only goes to the servers the account
-				// already uses.
+				// already uses. The server's own address isn't contacted
+				// here, only its address books, so it is checked now.
 				ctx = withSavedPasswordHosts(ctx, savedHosts)
+				if cfg.BaseURL != "" {
+					if err := checkSavedPasswordURL(ctx, cfg.BaseURL); err != nil {
+						inputMessage = err.Error()
+						return nil
+					}
+				}
 			}
 			password, err = snapshot.ContactSyncPassword(password)
 			if err != nil || password == "" {

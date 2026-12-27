@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -545,6 +546,13 @@ func TestProfileImportReplacesConnectedAccountSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// It already uses the profile's contacts and calendar servers.
+	if err := target.accountStore.SaveContactSyncConfig(ctx, "default", current.ID, models.ContactSyncConfig{Provider: "carddav", BaseURL: "https://dav.example.test/", Username: "robin"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := target.accountStore.SaveCalDAVConfig(ctx, "default", current.ID, "https://cal.example.test/", "", "", true); err != nil {
+		t.Fatal(err)
+	}
 	options := profileImportOptions{Signatures: true, Accounts: map[string]bool{}, AccountActions: map[string]string{}}
 	for _, account := range file.Accounts {
 		options.AccountActions[account.Ref] = profileConflictReplace
@@ -640,6 +648,69 @@ func TestProfileImportKeepsAConnectedAccountsServers(t *testing.T) {
 	}
 	if accounts[0].Name != "Old Name" {
 		t.Fatalf("the refused account was renamed to %q", accounts[0].Name)
+	}
+}
+
+// The same goes for contacts and calendars: neither their server nor an
+// address book or calendar with an address of its own can be on a server the
+// account doesn't use.
+func TestProfileImportKeepsAConnectedAccountsContactAndCalendarServers(t *testing.T) {
+	const known, other = "https://dav.example.com/", "https://dav.other.example/"
+	f := newUserContactPushFixture(t, "carddav", http.NotFoundHandler())
+	shared := newProfileTestHandler(t)
+	account, err := shared.accountStore.CreateAccount(t.Context(), "default", &models.CreateAccountRequest{
+		Provider: "imap", EmailAddress: "alice@example.com", DisplayName: "alice", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com",
+		Username: "alice", Password: "synthetic", AuthMethod: "plain",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []struct {
+		name, owner, id string
+		h               *Handler
+	}{
+		{"shared store", "default", account.ID, shared},
+		{"user stores", "alice", f.accounts["alice"].ID, f.h},
+	} {
+		if err := mode.h.withProfileAccount(t.Context(), mode.owner, mode.id, func(store *config.AccountStore, _ *storage.DB) error {
+			if err := store.SaveContactSyncConfig(t.Context(), mode.owner, mode.id, models.ContactSyncConfig{Provider: "carddav", BaseURL: known, Username: "alice"}, ""); err != nil {
+				return err
+			}
+			return store.SaveCalDAVConfig(t.Context(), mode.owner, mode.id, known, "", "", true)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, change := range map[string]func(*profileAccount){
+			"contacts server": func(account *profileAccount) { account.Contacts.BaseURL = other },
+			"address book":    func(account *profileAccount) { account.Contacts.AddressBooks[0].URL = other + "books/alice/" },
+			"unreadable address book": func(account *profileAccount) {
+				account.Contacts.AddressBooks[0].URL = "https://dav.example.com:port/books/alice/"
+			},
+			"calendar server": func(account *profileAccount) { account.Calendar.CalDAVBaseURL = other },
+			"calendar":        func(account *profileAccount) { account.Calendar.Calendars[0].RemoteID = other + "cal/alice/" },
+		} {
+			t.Run(mode.name+"/"+name, func(t *testing.T) {
+				account := profileAccount{
+					Provider: "imap", EmailAddress: "alice@example.com", DisplayName: "Renamed", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com", Username: "alice",
+					Contacts: &profileContactSync{Enabled: true, BaseURL: known, Username: "alice", AddressBooks: []profileAddressBook{{URL: known + "books/alice/", Name: "Alice", Default: true}}},
+					Calendar: &profileCalendarSync{CalDAVBaseURL: known, CalDAVUseAccountCredentials: true, Calendars: []profileCalendar{{RemoteID: known + "cal/alice/", Name: "Alice", Selected: true}}},
+				}
+				if err := mode.h.checkProfileDAVServers(t.Context(), mode.owner, mode.id, account); err != nil {
+					t.Fatalf("the account's own servers: %v", err)
+				}
+				change(&account)
+				if err := mode.h.replaceProfileAccount(t.Context(), mode.owner, mode.id, account, nil); !errors.Is(err, config.ErrPasswordForNewServer) {
+					t.Fatalf("replaceProfileAccount() error = %v, want %v", err, config.ErrPasswordForNewServer)
+				}
+				data, err := mode.h.accountEditData(t.Context(), mode.owner, mode.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if data.DisplayName != "alice" || data.ContactSync.BaseURL != known || data.CalendarSync.CalDAVBaseURL != known || len(data.CalendarSync.Sources) != 0 {
+					t.Fatalf("the refused account changed: %q, %+v, %+v", data.DisplayName, data.ContactSync, data.CalendarSync)
+				}
+			})
+		}
 	}
 }
 
