@@ -1720,6 +1720,8 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 			Payload:    completePayload,
 		})
 	}()
+	// One folder's message must not keep the others from syncing.
+	defer recoverSyncPanic(accountID+"/"+folder.RemoteID, &syncErr)
 	storedValidity, err := o.imapRepository().GetStoredUIDValidity(ctx, folder.ID)
 	if err != nil {
 		return err
@@ -2537,6 +2539,7 @@ func (o *SyncOrchestrator) SyncAccount(ctx context.Context, accountID string) bo
 }
 
 func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, includeIDLEFolders bool) (err error) {
+	defer recoverSyncPanic(accountID, &err)
 	// Syncing yields to what the reader is doing on the same mailbox.
 	ctx = providerquota.Background(ctx)
 	if o.imapScope == nil && !o.db.IsEmailSyncEnabled(ctx, accountID) {
@@ -2546,8 +2549,6 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	if err != nil {
 		return err
 	}
-	// Mail an earlier sync set aside for the rules and didn't get to them.
-	o.runMailRules(ctx, accountID)
 	// The addresses the account may send from follow a sync that worked.
 	defer func() {
 		if err == nil {
@@ -2555,6 +2556,10 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 			o.correctAttachmentFlags(ctx, accountID, o.shouldUseGmailAPIMail(cfg))
 		}
 	}()
+	// Recovered here too, so a panic isn't a sync that worked above.
+	defer recoverSyncPanic(accountID, &err)
+	// Mail an earlier sync set aside for the rules and didn't get to them.
+	o.runMailRules(ctx, accountID)
 	if cfg.Provider == providers.ProviderJMAP {
 		return o.syncJMAPAccount(ctx, accountID, cfg)
 	}
@@ -2817,6 +2822,13 @@ func (o *SyncOrchestrator) trySyncIncremental(ctx context.Context, accountID, fo
 }
 
 func (o *SyncOrchestrator) syncIncremental(syncCtx context.Context, accountID, folderID, remoteName string) {
+	var panicked error
+	defer func() {
+		if panicked != nil {
+			o.markAccountSyncError(syncCtx, accountID, panicked)
+		}
+	}()
+	defer recoverSyncPanic(accountID+"/"+remoteName, &panicked)
 	storedUIDValidity, err := o.db.GetStoredUIDValidity(syncCtx, folderID)
 	if err != nil {
 		log.Printf("incremental %s/%s: get UIDVALIDITY: %v", accountID, remoteName, err)

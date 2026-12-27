@@ -334,6 +334,36 @@ func TestParseIconLinks(t *testing.T) {
 	}
 }
 
+type panickingBody struct{}
+
+func (panickingBody) Read([]byte) (int, error) { panic("a bug in Gofer") }
+func (panickingBody) Close() error             { return nil }
+
+// Senders choose what these lookups download, and they run in the background,
+// so a panic while reading one is a failed lookup and Gofer keeps running.
+func TestAvatarLookupPanicIsAFailedLookup(t *testing.T) {
+	r := NewResolver()
+	r.lookupIPAddr = publicLookupIPAddr
+	r.lookupTXT = func(context.Context, string) ([]string, error) {
+		return []string{"v=BIMI1; l=https://brand.example/logo.svg"}, nil
+	}
+	r.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"image/svg+xml"}}, Body: panickingBody{}}, nil
+	})}
+	if _, found, err := r.ResolveDomainIcon(t.Context(), "alex@brand.example"); err == nil || found {
+		t.Errorf("ResolveDomainIcon() = %v, %v, want an error", found, err)
+	}
+	if _, found, err := r.ResolveBIMI(t.Context(), "alex@brand.example"); err == nil || found {
+		t.Errorf("ResolveBIMI() = %v, %v, want an error", found, err)
+	}
+	r.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/html"}}, Body: panickingBody{}}, nil
+	})
+	if _, err := r.discoverDomainIconURLs(t.Context(), "brand.example"); err == nil {
+		t.Error("discoverDomainIconURLs() error = nil, want one")
+	}
+}
+
 func TestResolveDomainIconDiscoversLinkedIcon(t *testing.T) {
 	r := NewResolver()
 	r.lookupIPAddr = publicLookupIPAddr
