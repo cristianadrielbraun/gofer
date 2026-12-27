@@ -6776,12 +6776,17 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 
 // composeSourceCIDReferences turns the quoted message's inline parts back
 // from their Gofer addresses to cid: references, which compose attaches
-// again. A Gofer address would reach the recipient as a broken link.
+// again. A Gofer address would reach the recipient as a broken link. The
+// sender chooses the Content-IDs, so each is cleaned, in inlineImages too, as
+// it is when the reply is sent, and written as text: one with quotes or tags
+// in it could otherwise add to the HTML, which was already sanitized.
 func composeSourceCIDReferences(body string, messageID int64, inlineImages []composeSourceAttachment) string {
-	for _, att := range inlineImages {
-		local := inlineContentURL(messageID, att.ContentID)
-		body = strings.ReplaceAll(body, local, "cid:"+att.ContentID)
-		body = strings.ReplaceAll(body, html.EscapeString(local), "cid:"+html.EscapeString(att.ContentID))
+	for i := range inlineImages {
+		local := inlineContentURL(messageID, inlineImages[i].ContentID)
+		inlineImages[i].ContentID = cleanContentID(inlineImages[i].ContentID)
+		reference := "cid:" + html.EscapeString(inlineImages[i].ContentID)
+		body = strings.ReplaceAll(body, local, reference)
+		body = strings.ReplaceAll(body, html.EscapeString(local), reference)
 	}
 	return body
 }
