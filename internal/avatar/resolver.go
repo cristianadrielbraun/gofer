@@ -840,24 +840,26 @@ func linkRelHasIcon(rel string) bool {
 }
 
 func looksLikeSVG(data []byte) bool {
-	s := strings.TrimPrefix(strings.TrimSpace(string(data)), "\ufeff")
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "\ufeff"))
 	for {
-		lower := strings.ToLower(strings.TrimSpace(s))
+		// lower only says what s starts with. Some letters change size in
+		// lower case, so a place in it isn't the same place in s.
+		lower := strings.ToLower(s)
 		switch {
 		case strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(lower, "<?"):
-			idx := strings.Index(lower, "?>")
+			idx := strings.Index(s, "?>")
 			if idx < 0 {
 				return false
 			}
 			s = strings.TrimSpace(s[idx+2:])
 		case strings.HasPrefix(lower, "<!--"):
-			idx := strings.Index(lower, "-->")
+			idx := strings.Index(s, "-->")
 			if idx < 0 {
 				return false
 			}
 			s = strings.TrimSpace(s[idx+3:])
 		case strings.HasPrefix(lower, "<!doctype"):
-			idx := strings.Index(lower, ">")
+			idx := strings.Index(s, ">")
 			if idx < 0 {
 				return false
 			}

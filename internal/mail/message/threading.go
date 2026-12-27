@@ -149,7 +149,9 @@ func BaseSubject(subject string) string {
 		} else if rest, ok := cutChineseSubjectPrefix(s); ok {
 			s = strings.TrimSpace(rest)
 		} else {
-			idx := strings.Index(lower, ":")
+			// Found in s, not in lower: some letters change size in lower
+			// case, so a place in one isn't the same place in the other.
+			idx := strings.Index(s, ":")
 			if idx > 2 && (strings.HasPrefix(lower, "re[") || strings.HasPrefix(lower, "fw[")) {
 				s = strings.TrimSpace(s[idx+1:])
 			}

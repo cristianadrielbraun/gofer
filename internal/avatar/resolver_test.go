@@ -137,6 +137,13 @@ func TestLooksLikeSVG(t *testing.T) {
 		{name: "bom xml doctype svg", data: "\ufeff<?xml version=\"1.0\"?><!DOCTYPE svg><svg></svg>", want: true},
 		{name: "html", data: `<html><body>not found</body></html>`, want: false},
 		{name: "broken declaration", data: `<?xml version="1.0"<svg></svg>`, want: false},
+		// Ⱥ takes more bytes in lower case, and so does a byte that isn't
+		// UTF-8 once lowercasing replaces it.
+		{name: "only a declaration, with letters that grow in lower case", data: "<?\u023a\u023a?>", want: false},
+		{name: "only a comment, with letters that grow in lower case", data: "<!--\u023a\u023a\u023a\u023a-->", want: false},
+		{name: "only a doctype, with letters that grow in lower case", data: "<!doctype\u023a\u023a>", want: false},
+		{name: "svg after a comment with letters that grow in lower case", data: "<!-- \u023a\u023a --><svg></svg>", want: true},
+		{name: "svg after a comment that isn't UTF-8", data: "<!-- \xff\xff --><svg></svg>", want: true},
 	}
 
 	for _, tt := range tests {

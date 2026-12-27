@@ -129,3 +129,32 @@ func TestBuildBodyDocumentLimitsWideContentToThePane(t *testing.T) {
 		})
 	}
 }
+
+// Some letters change size in lower case: Ⱥ and bytes that aren't UTF-8 grow,
+// the Kelvin sign shrinks. Gofer's styles and scripts still go right before
+// </head> and </body>, and the message opens.
+func TestMessageViewWithLettersThatChangeSizeInLowerCase(t *testing.T) {
+	resize := []byte(`<script>resize()</script>`)
+	for name, letter := range map[string]string{"grow": "\u023a", "not UTF-8": "\xff", "shrink": "\u212a"} {
+		text := strings.Repeat(letter, 200)
+		body := "<!DOCTYPE html><html><head><title>" + text + "</title></HEAD><BODY class=\"copy\"><p>" + text + "</p></BODY></html>"
+		for _, original := range []bool{false, true} {
+			got := string(buildBodyDocument(t.Context(), []byte(body), resize, "light", "", "", "", original, 14, ""))
+			// The normal view's script for colors comes first.
+			before := "<style>@media screen{"
+			if !original {
+				before = "<script"
+			}
+			if !strings.Contains(got, "<p>"+text+"</p>"+before) || !strings.HasSuffix(got, "</script></BODY></html>") {
+				t.Errorf("%s, original %v: Gofer's scripts are not right before </body>", name, original)
+			}
+			if !original && !strings.Contains(got, "<title>"+text+"</title><style>:root{") {
+				t.Errorf("%s: Gofer's styles are not right before </head>", name)
+			}
+		}
+		printed := string(insertAfterBodyOpen([]byte(body), []byte("<header>From</header>")))
+		if !strings.Contains(printed, `<BODY class="copy"><header>From</header><p>`) {
+			t.Errorf("%s: the printed header is not at the start of the body", name)
+		}
+	}
+}

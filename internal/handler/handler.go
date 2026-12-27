@@ -2337,14 +2337,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 	if strings.Contains(s, ">"+i18n.CalendarOnlyBody+"<") {
 		s = strings.Replace(s, ">"+i18n.CalendarOnlyBody+"<", ">"+template.HTMLEscapeString(i18n.T(ctx, "mail.calendar_only_body"))+"<", 1)
 	}
-	lower := strings.ToLower(s)
+	lower := lowerASCII(s)
 	if strings.Contains(lower, "<html") && !hasLeadingHTMLDoctype(s) {
 		// Full email documents often omit a doctype. Without one, browsers use
 		// quirks mode, where percentage heights on nested elements can resolve
 		// against the viewport and make the iframe resize itself repeatedly.
 		// Fragments already receive a standards doctype in the wrapper below.
 		s = emailBodyAlmostStandardsDoctype + s
-		lower = strings.ToLower(s)
+		lower = lowerASCII(s)
 	}
 	isDark := theme == "dark"
 	// Mobile uses a bounded iframe. Desktop measures its content height.
@@ -2411,7 +2411,7 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		} else {
 			s = baseStyles + s
 		}
-		lowerAfter := strings.ToLower(s)
+		lowerAfter := lowerASCII(s)
 		if idx := strings.LastIndex(lowerAfter, "</body>"); idx != -1 {
 			if isDark {
 				injection = nonced(buildDarkModeScript(bgColor, fgColor)) + injection
