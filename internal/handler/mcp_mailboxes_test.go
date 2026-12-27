@@ -387,6 +387,149 @@ func TestMCPLimitedTokenCannotSeeOtherMailboxesSends(t *testing.T) {
 	}
 }
 
+// Space around a folder's ID doesn't get a limited token into it: the routes
+// ignore the space, so the check does too.
+func TestMCPLimitedTokenSpacesAroundAFolderID(t *testing.T) {
+	_, db, ticket, call := mcpWriteSessionFor(t, []string{mcpOwnMailboxKey("victim-account")}, MCPScopeMailRead, MCPScopeMailOrganize)
+	ctx := t.Context()
+	if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "support-trash", InternetMessageID: "<old@example.net>", FromEmail: "customer@example.net", Subject: "Old question", ToRecipients: []storage.Recipient{{Email: "support@example.com"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET is_read = 0 WHERE message_id = ?`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	for _, space := range []string{" ", "\t", "\u00a0"} {
+		for _, try := range []struct {
+			tool   string
+			folder string
+		}{{"list_messages", "support-inbox"}, {"mark_folder_read", "support-inbox"}, {"empty_folder", "support-trash"}, {"list_messages", "inbox"}, {"mark_folder_read", "inbox"}} {
+			for _, id := range []string{space + try.folder, try.folder + space} {
+				args := map[string]any{"folder_id": id}
+				if try.tool == "empty_folder" {
+					args["confirm"] = true
+				}
+				if _, isErr, text := call(try.tool, args); !isErr || !strings.Contains(text, "mailboxes") {
+					t.Errorf("%s of %q: %v %s", try.tool, id, isErr, text)
+				}
+			}
+		}
+	}
+	var unread, trashed int
+	if err := db.Read().QueryRowContext(ctx, `
+		SELECT (SELECT COUNT(*) FROM message_folder_state WHERE message_id = ? AND is_read = 0),
+		       (SELECT COUNT(*) FROM message_folder_state WHERE folder_id = 'support-trash' AND is_deleted = 0)`, ticket).Scan(&unread, &trashed); err != nil {
+		t.Fatal(err)
+	}
+	if unread != 1 || trashed != 1 {
+		t.Fatalf("the shared mailbox has %d unread and %d in Trash, want 1 and 1", unread, trashed)
+	}
+	// A folder it may reach still opens with a space.
+	if _, isErr, text := call("list_messages", map[string]any{"folder_id": " own-inbox"}); isErr {
+		t.Fatalf("list_messages of its own Inbox: %s", text)
+	}
+}
+
+// A token without the shared mailbox can't send or save a draft as its
+// address, however it is written and whether or not Gofer has a From address
+// for it, and can't see or cancel what is sent as it.
+func TestMCPLimitedTokenCannotSendAsTheSharedMailbox(t *testing.T) {
+	for _, state := range []struct {
+		name  string
+		setup string
+	}{
+		{"with a From address", ""},
+		{"without a From address", `DELETE FROM account_identities WHERE LOWER(email) = 'support@example.com'`},
+		{"with a From address of the person's own", `DELETE FROM shared_mailbox_identities WHERE mailbox_email = 'support@example.com'`},
+		{"turned off", `UPDATE shared_mailboxes SET enabled = 0 WHERE email = 'support@example.com'`},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			_, db, _, call := mcpWriteSessionFor(t, []string{mcpOwnMailboxKey("victim-account")}, MCPScopeMailSend)
+			ctx := t.Context()
+			if state.setup != "" {
+				if result, err := db.Write().ExecContext(ctx, state.setup); err != nil {
+					t.Fatal(err)
+				} else if n, _ := result.RowsAffected(); n != 1 {
+					t.Fatalf("the setup changed %d rows", n)
+				}
+			}
+			for _, from := range []string{"support@example.com", " support@example.com", "support@example.com\t", " Support@Example.com "} {
+				for _, tool := range []string{"send_message", "save_draft"} {
+					for _, account := range []string{"", "victim-account"} {
+						if _, isErr, _ := call(tool, map[string]any{"account_id": account, "from": from, "to": []string{"alex@example.org"}, "subject": "Refund", "body": "Approved."}); !isErr {
+							t.Errorf("%s as %q with account_id %q went through", tool, from, account)
+						}
+					}
+				}
+			}
+			var saved int
+			if err := db.Read().QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM outgoing_sends) + (SELECT COUNT(*) FROM messages WHERE subject = 'Refund')`).Scan(&saved); err != nil || saved != 0 {
+				t.Fatalf("%d sends and drafts were made, %v", saved, err)
+			}
+
+			mine, isErr, text := call("send_message", map[string]any{"from": " owner@example.com", "to": []string{"alex@example.org"}, "subject": "Lunch on Friday?", "body": "Noon?"})
+			if isErr || mine["from"] != "owner@example.com" {
+				t.Fatalf("send as its own address: %+v %s", mine, text)
+			}
+			id := fmt.Sprint(mine["send_id"])
+			if _, isErr, text := call("get_send_status", map[string]any{"send_id": id}); isErr {
+				t.Fatalf("get_send_status of its own: %s", text)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE outgoing_sends SET envelope_from = 'support@example.com' WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, isErr, _ := call("get_send_status", map[string]any{"send_id": id, "cancel": true}); !isErr {
+				t.Fatal("canceled what the shared mailbox sends")
+			}
+		})
+	}
+}
+
+// A draft moved to another mailbox belongs to that mailbox from then on: a
+// token for the mailbox it left can't change, send or discard it, and one for
+// the mailbox it is in can.
+func TestMCPLimitedTokenDraftMovedToAnotherMailbox(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	for _, tc := range []struct {
+		name, mailbox, from string
+		allowed             bool
+	}{
+		{"the mailbox it left", own, "owner@example.com", false},
+		{"the mailbox it is in", shared, "support@example.com", true},
+	} {
+		for _, tool := range []string{"save_draft", "send_message", "discard_draft"} {
+			t.Run(tc.name+"/"+tool, func(t *testing.T) {
+				_, db, _, call := mcpWriteSessionFor(t, []string{tc.mailbox}, MCPScopeMailRead, MCPScopeMailSend)
+				ctx := t.Context()
+				if _, err := db.SaveDraftMessage(ctx, storage.DraftMessageInput{AccountID: "victim-account", FolderID: "own-drafts", InternetMessageID: "<plan@example.com>", FromEmail: "owner@example.com", Subject: "Team plan"}); err != nil {
+					t.Fatal(err)
+				}
+				id, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<plan@example.com>")
+				if err := db.MoveMessagesAndQueueForUser(ctx, []int64{id}, "own-drafts", "support-drafts", "owner"); err != nil {
+					t.Fatal(err)
+				}
+				args := map[string]any{"account_id": "victim-account", "draft_id": "<plan@example.com>"}
+				if tool != "discard_draft" {
+					args["from"], args["to"], args["subject"], args["body"] = tc.from, []string{"alex@example.org"}, "Changed plan", "New text"
+				}
+				_, isErr, text := call(tool, args)
+				if tc.allowed {
+					if isErr {
+						t.Fatalf("%s in its own mailbox: %s", tool, text)
+					}
+					return
+				}
+				if !isErr || !strings.Contains(text, "no draft with that ID") {
+					t.Fatalf("%s of a draft now in another mailbox: %v %s", tool, isErr, text)
+				}
+				var subject, folder string
+				if err := db.Read().QueryRowContext(ctx, `SELECT m.subject, mfs.folder_id FROM messages m JOIN message_folder_state mfs ON mfs.message_id = m.id AND mfs.is_deleted = 0 WHERE m.id = ?`, id).Scan(&subject, &folder); err != nil || subject != "Team plan" || folder != "support-drafts" {
+					t.Fatalf("the draft is now %q in %q, %v", subject, folder, err)
+				}
+			})
+		}
+	}
+}
+
 // How much mail an account keeps on the server is counted for all of its
 // mailboxes, so a token for only some of them doesn't get it.
 func TestManagedMCPLimitedTokenKeptMailNumbers(t *testing.T) {

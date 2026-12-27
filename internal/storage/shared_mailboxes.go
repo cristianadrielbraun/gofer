@@ -258,7 +258,7 @@ func (db *DB) SharedMailboxOff(ctx context.Context, accountID, address string) (
 // of the account's own folders.
 func (db *DB) FolderSharedMailbox(ctx context.Context, folderID string) (string, error) {
 	var mailbox string
-	err := db.Read().QueryRowContext(ctx, `SELECT shared_mailbox FROM folders WHERE id = ?`, folderID).Scan(&mailbox)
+	err := db.Read().QueryRowContext(ctx, `SELECT shared_mailbox FROM folders WHERE id = ?`, strings.TrimSpace(folderID)).Scan(&mailbox)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

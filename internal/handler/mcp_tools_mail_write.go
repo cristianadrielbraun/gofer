@@ -503,7 +503,11 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if err != nil {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
-				if mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom) != nil {
+				allows, err := h.mcpSenders(ctx, &accounts[0])
+				if err != nil {
+					return nil, mcpChangeOut{}, err
+				}
+				if !allows(send.EnvelopeFrom) {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
 			}
@@ -724,7 +728,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			form.Set("from_email", in.From)
 			form.Set("from_name", in.FromName)
 		}
-		sender = in.From
+		sender = strings.TrimSpace(in.From)
 	}
 	for key, values := range extra {
 		if key == "identity_id" && form.Get("identity_id") == "" && form.Get("from_email") == "" {
@@ -740,7 +744,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			form[key] = append(form[key], values...)
 		}
 	}
-	if err := mcpCheckSender(ctx, account, sender); err != nil {
+	if err := h.mcpCheckSender(ctx, account, sender); err != nil {
 		return mcpSendOut{}, err
 	}
 	// Sending or saving over a draft changes it too, so a limited token may
