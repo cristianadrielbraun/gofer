@@ -9998,7 +9998,8 @@ const (
 // ShowsRemoteContentForUser reports whether a message's remote content shows
 // without asking. What the user chose for the message comes first, then for
 // its sender, and then the setting for all mail. The setting leaves out mail
-// in Spam, and mail that names no sender, who couldn't be blocked again.
+// in Spam, a shared mailbox's included, and mail that names no sender, who
+// couldn't be blocked again.
 func (db *DB) ShowsRemoteContentForUser(ctx context.Context, messageID int64, userID string) bool {
 	if db.IsRemoteContentAllowedForMessageForUser(ctx, messageID, userID) {
 		return true
@@ -10022,7 +10023,7 @@ func (db *DB) ShowsRemoteContentForUser(ctx context.Context, messageID int64, us
 			SELECT 1
 			FROM message_folder_state mfs
 			JOIN folders f ON f.id = mfs.folder_id
-			WHERE mfs.message_id = ? AND COALESCE(mfs.is_deleted, 0) = 0 AND f.role IN ('spam', 'junk')
+			WHERE mfs.message_id = ? AND COALESCE(mfs.is_deleted, 0) = 0 AND `+effectiveFolderRoleSQL("f")+` IN ('spam', 'junk')
 		)`, messageID).Scan(&inSpam)
 	return err == nil && inSpam == 0
 }
