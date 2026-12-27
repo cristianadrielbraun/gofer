@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const changedPasswordTestValue = "a different excellent local passphrase"
@@ -332,25 +330,35 @@ func TestChangePasswordRequiresActiveSessionWithLocalCredential(t *testing.T) {
 	}
 }
 
-// A password change ends the AI access tokens made before it, as it ends
-// the user's other sessions.
-func TestChangePasswordEndsMCPTokens(t *testing.T) {
-	manager, clock, current, _ := newPasswordChangeFixture(t)
-	_, secret, err := manager.db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "person", Name: "Laptop", Scopes: []string{"mail.read"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.db.VerifyMCPToken(t.Context(), secret, clock.now); err != nil {
-		t.Fatalf("token before the change: %v", err)
-	}
-	if _, err := manager.ChangePassword(t.Context(), PasswordChangeOptions{
-		SessionToken:    current.Token,
-		CurrentPassword: passwordLoginTestPassword,
-		NewPassword:     changedPasswordTestValue,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := manager.db.VerifyMCPToken(t.Context(), secret, clock.now); !errors.Is(err, storage.ErrMCPTokenInvalid) {
-		t.Fatalf("token after the change: %v, want ErrMCPTokenInvalid", err)
+// Changing the password ends the user's AI apps and access tokens, whether an
+// administrator asked for the change or the user chose it, and leaves other
+// people's alone.
+func TestChangePasswordEndsMCPAccess(t *testing.T) {
+	for name, required := range map[string]bool{"required change": true, "own choice": false} {
+		t.Run(name, func(t *testing.T) {
+			manager, clock, current, _ := newPasswordChangeFixture(t)
+			if _, err := manager.db.Write().ExecContext(t.Context(), `UPDATE password_credentials SET must_change = ? WHERE user_id = 'person'`, required); err != nil {
+				t.Fatal(err)
+			}
+			if session, err := manager.GetSessionByToken(t.Context(), current.Token); err != nil || session == nil || session.PasswordChangeRequired != required {
+				t.Fatalf("session before the change = %#v, %v", session, err)
+			}
+			insertActiveUser(t, manager, "other-person", false, clock.now)
+			access := createMCPAccess(t, manager, "person", clock.now)
+			other := createMCPAccess(t, manager, "other-person", clock.now)
+			result, err := manager.ChangePassword(t.Context(), PasswordChangeOptions{
+				SessionToken:    current.Token,
+				CurrentPassword: passwordLoginTestPassword,
+				NewPassword:     changedPasswordTestValue,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			access.requireEnded(t, manager, clock.now)
+			other.requireWorking(t, manager, clock.now)
+			if session, err := manager.GetSessionByToken(t.Context(), result.Session.Token); err != nil || session == nil {
+				t.Fatalf("session after the change = %#v, %v", session, err)
+			}
+		})
 	}
 }

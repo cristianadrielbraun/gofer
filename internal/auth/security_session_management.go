@@ -190,7 +190,9 @@ func (m *Manager) RevokeOtherSecuritySessions(
 
 // revokeMCPAccess revokes every AI app (OAuth grant) and access token the
 // user has for the MCP server, and returns how many apps and personal tokens
-// it ended; an app's own short-lived tokens go with it uncounted.
+// it ended; an app's own short-lived tokens go with it uncounted. An app the
+// user has just let in, but that hasn't traded its code for tokens yet, can't
+// do so any more.
 func revokeMCPAccess(ctx context.Context, tx *sql.Tx, userID string, now time.Time) (int64, error) {
 	grants, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_grants SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, now, userID)
 	if err != nil {
@@ -202,6 +204,9 @@ func revokeMCPAccess(ctx context.Context, tx *sql.Tx, userID string, now time.Ti
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND kind = 'oauth' AND revoked_at IS NULL`, now, userID); err != nil {
 		return 0, fmt.Errorf("revoke AI app tokens: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_oauth_codes SET used_at = ? WHERE user_id = ? AND used_at IS NULL`, now, userID); err != nil {
+		return 0, fmt.Errorf("revoke AI app sign-ins: %w", err)
 	}
 	apps, err := grants.RowsAffected()
 	if err != nil {

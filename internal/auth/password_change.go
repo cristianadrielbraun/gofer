@@ -33,7 +33,9 @@ type passwordChangeCandidate struct {
 
 // ChangePassword verifies the current local credential and atomically replaces
 // it, revokes every other session, rotates the current session, and emits a
-// credential event. Single-factor accounts receive fresh password step-up
+// credential event. The user's AI apps and access tokens for the MCP server
+// stop working too, whether the change was required or the user's own choice.
+// Single-factor accounts receive fresh password step-up
 // metadata; MFA-required accounts must present and preserve a recent strong
 // step-up.
 func (m *Manager) ChangePassword(ctx context.Context, options PasswordChangeOptions) (*PasswordChangeResult, error) {
@@ -150,15 +152,17 @@ func (m *Manager) ChangePassword(ctx context.Context, options PasswordChangeOpti
 		}
 
 		if current.PasswordChangeRequired {
-			// Retire outstanding reset links and login continuations with the forced change.
+			// Retire outstanding reset links with the forced change.
 			if _, err := tx.ExecContext(ctx, `UPDATE user_enrollment_tokens SET revoked_at = ? WHERE user_id = ? AND purpose = 'credential_reset' AND used_at IS NULL AND revoked_at IS NULL`, now, current.UserID); err != nil {
 				return fmt.Errorf("revoke forced-change reset tokens: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET auth_version = auth_version + 1 WHERE id = ?`, current.UserID); err != nil {
-				return fmt.Errorf("invalidate forced-change continuations: %w", err)
-			}
-			current.AuthVersion++
 		}
+		// Sign-ins half done with the old password, and the user's AI apps
+		// and access tokens, only work for the auth version they began under.
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET auth_version = auth_version + 1 WHERE id = ?`, current.UserID); err != nil {
+			return fmt.Errorf("raise auth version for password change: %w", err)
+		}
+		current.AuthVersion++
 
 		result, err := tx.ExecContext(ctx, `
 			UPDATE password_credentials

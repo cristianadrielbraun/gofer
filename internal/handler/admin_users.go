@@ -614,7 +614,11 @@ func (h *Handler) handleSignOutAdminUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if result.RevokedSessions == 0 {
-		h.redirectAdminUsers(w, r, i18n.T(r.Context(), "auth.admin.users.not_signed_in"))
+		notice := i18n.T(r.Context(), "auth.admin.users.not_signed_in")
+		if result.RevokedAIAccess > 0 {
+			notice = i18n.T(r.Context(), "auth.admin.users.signed_out_ai")
+		}
+		h.redirectAdminUsers(w, r, notice)
 		return
 	}
 	h.redirectAdminUsers(w, r, i18n.N(r.Context(), "auth.admin.users.signed_out", int(result.RevokedSessions), "count", i18n.Number(r.Context(), int(result.RevokedSessions))))

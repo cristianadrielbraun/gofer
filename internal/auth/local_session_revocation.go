@@ -13,10 +13,13 @@ var ErrLocalSessionRevocationTargetInvalid = errors.New("user is not eligible fo
 type LocalSessionRevocationResult struct {
 	UserID          string
 	RevokedSessions int64
+	// RevokedAIAccess is how many AI apps and access tokens stopped working.
+	RevokedAIAccess int64
 }
 
-// RevokeUserSessionsLocally signs the target out everywhere without changing
-// credentials, reset tokens, lifecycle status, or auth version. The caller
+// RevokeUserSessionsLocally signs the target out everywhere, their AI apps and
+// access tokens included, without changing credentials, reset tokens,
+// lifecycle status, or auth version. The caller
 // must enforce exact operator confirmation and hold Gofer's exclusive runtime
 // lock for the complete transition.
 func (m *Manager) RevokeUserSessionsLocally(ctx context.Context, userID string) (*LocalSessionRevocationResult, error) {
@@ -54,6 +57,9 @@ func (m *Manager) RevokeUserSessionsLocally(ctx context.Context, userID string) 
 		result.RevokedSessions, err = revoked.RowsAffected()
 		if err != nil {
 			return fmt.Errorf("count local operator sessions: %w", err)
+		}
+		if result.RevokedAIAccess, err = revokeMCPAccess(ctx, tx, userID, now); err != nil {
+			return err
 		}
 
 		metadata, err := localSessionRevocationEventJSON(result.RevokedSessions)

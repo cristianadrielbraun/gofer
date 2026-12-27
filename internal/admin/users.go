@@ -133,7 +133,8 @@ func (s *Service) RequirePasswordChange(ctx context.Context, actor Actor, userID
 	})
 }
 
-// SignOut ends every session someone else has. They can sign in again
+// SignOut ends every session someone else has, and their AI apps and access
+// tokens. They can sign in again
 // straight away: nothing else about them changes.
 func (s *Service) SignOut(ctx context.Context, actor Actor, userID string) (*auth.SignOutAdministratorUserResult, error) {
 	return s.auth.SignOutAdministratorUser(ctx, auth.SignOutAdministratorUserOptions{
