@@ -1831,14 +1831,33 @@ func cardDAVPropfind(ctx context.Context, endpoint, username, password, depth, b
 	return multi, nil
 }
 
+const (
+	// davMultiStatusMaxBytes caps a server's answer, which is read whole. An
+	// address book with its photos comes in one answer.
+	davMultiStatusMaxBytes = 128 << 20
+	// davMultiStatusMaxTags caps the tags in it: a contact has about 14, and
+	// an empty one can take 20 times its size in memory.
+	davMultiStatusMaxTags = 1500000
+)
+
+var errDAVAnswerTooLarge = errors.New("the server sent more data at once than Gofer reads")
+
+// decodeDAVMultiStatus reads a CalDAV or CardDAV server's answer. One too
+// large to hold in memory is errDAVAnswerTooLarge.
 func decodeDAVMultiStatus(r io.Reader) (davMultiStatus, error) {
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.LimitReader(r, davMultiStatusMaxBytes+1))
 	if err != nil {
 		return davMultiStatus{}, err
+	}
+	if len(data) > davMultiStatusMaxBytes || bytes.Count(data, []byte("<")) > davMultiStatusMaxTags {
+		return davMultiStatus{}, errDAVAnswerTooLarge
 	}
 	var multi davMultiStatus
 	if err := xml.Unmarshal(data, &multi); err == nil {
 		return multi, nil
+	}
+	if len(data)+4*bytes.Count(data, []byte("&")) > davMultiStatusMaxBytes {
+		return davMultiStatus{}, errDAVAnswerTooLarge // Escaped, it could be.
 	}
 	data = escapeInvalidXMLAmpersands(data)
 	multi = davMultiStatus{}

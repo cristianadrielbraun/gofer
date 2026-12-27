@@ -97,6 +97,9 @@ func (r *Responses) Get(callID string, out any) error {
 		if out == nil {
 			return nil
 		}
+		if countItems(resp.Args) > maxResponseItems {
+			return fmt.Errorf("jmap: call %s (%s): %w", callID, resp.Name, ErrTooMuch)
+		}
 		if err := json.Unmarshal(resp.Args, out); err != nil {
 			return fmt.Errorf("jmap: call %s (%s): decode: %w", callID, resp.Name, err)
 		}
