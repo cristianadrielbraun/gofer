@@ -7227,6 +7227,7 @@
   "server.text.the_teams_link_could_not_be_loaded_toggle": "无法加载 Teams 链接。请关闭再重新开启 Teams，以重新准备链接。",
   "server.text.the_transfer_could_not_be_started": "无法开始传输。",
   "server.text.the_zip_file_could_not_be_read": "无法读取 ZIP 文件。",
+  "server.text.the_zip_file_unpacks_to_far_more_than": "该 ZIP 文件解压后远大于正常邮件的大小，因此 Gofer 没有读取它。",
   "server.text.this_account_can_t_send_from_that_address": "此账户无法从该地址发送。请选择其他发送方式或其他地址。",
   "server.text.this_account_can_t_write_to_its_calendar": "此账户无法写入其日历。请在“账户”中检查。",
   "server.text.this_account_doesn_t_sync_calendars_set_up": "此账户不同步日历。请先在“账户”中设置其日历。",

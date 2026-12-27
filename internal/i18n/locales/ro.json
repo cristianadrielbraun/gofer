@@ -7216,6 +7216,7 @@
   "server.text.the_teams_link_could_not_be_loaded_toggle": "Linkul Teams nu a putut fi încărcat. Dezactivează și reactivează Teams pentru a-l pregăti din nou.",
   "server.text.the_transfer_could_not_be_started": "Transferul nu a putut fi pornit.",
   "server.text.the_zip_file_could_not_be_read": "Fișierul ZIP nu a putut fi citit.",
+  "server.text.the_zip_file_unpacks_to_far_more_than": "Dezarhivat, fișierul ZIP ocupă mult mai mult decât ocupă e-mailurile, așa că Gofer nu l-a citit.",
   "server.text.this_account_can_t_send_from_that_address": "Contul nu poate trimite de la acea adresă. Alege alt mod de trimitere sau altă adresă.",
   "server.text.this_account_can_t_write_to_its_calendar": "Contul nu poate scrie în calendarul său. Verifică-l în Conturi.",
   "server.text.this_account_doesn_t_sync_calendars_set_up": "Contul nu sincronizează calendare. Configurează-i mai întâi calendarele în Conturi.",

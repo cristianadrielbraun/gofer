@@ -7227,6 +7227,7 @@
   "server.text.the_teams_link_could_not_be_loaded_toggle": "The Teams link could not be loaded. Toggle Teams off and on to prepare it again.",
   "server.text.the_transfer_could_not_be_started": "The transfer could not be started.",
   "server.text.the_zip_file_could_not_be_read": "The ZIP file could not be read.",
+  "server.text.the_zip_file_unpacks_to_far_more_than": "The ZIP file unpacks to far more than mail does, so Gofer didn't read it.",
   "server.text.this_account_can_t_send_from_that_address": "This account can't send from that address. Choose another way to send it, or another address.",
   "server.text.this_account_can_t_write_to_its_calendar": "This account can't write to its calendar. Check it in Accounts.",
   "server.text.this_account_doesn_t_sync_calendars_set_up": "This account doesn't sync calendars. Set up its calendars in Accounts first.",

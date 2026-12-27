@@ -7227,6 +7227,7 @@
   "server.text.the_teams_link_could_not_be_loaded_toggle": "No se pudo cargar el enlace de Teams. Desactiva y activa Teams para prepararlo de nuevo.",
   "server.text.the_transfer_could_not_be_started": "No se pudo iniciar la transferencia.",
   "server.text.the_zip_file_could_not_be_read": "No se pudo leer el archivo ZIP.",
+  "server.text.the_zip_file_unpacks_to_far_more_than": "El archivo ZIP ocupa al descomprimirse mucho más de lo que ocupa el correo, así que Gofer no lo leyó.",
   "server.text.this_account_can_t_send_from_that_address": "Esta cuenta no puede enviar desde esa dirección. Elige otra forma de enviarlo u otra dirección.",
   "server.text.this_account_can_t_write_to_its_calendar": "Esta cuenta no puede escribir en su calendario. Revísala en Cuentas.",
   "server.text.this_account_doesn_t_sync_calendars_set_up": "Esta cuenta no sincroniza calendarios. Primero configura sus calendarios en Cuentas.",

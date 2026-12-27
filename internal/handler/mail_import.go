@@ -274,12 +274,42 @@ func countMbox(in io.Reader) (int, error) {
 	}
 }
 
+const (
+	// mailImportManifestMaxBytes caps the list of folders in an export. It
+	// takes many times its size in memory.
+	mailImportManifestMaxBytes = 4 << 20
+	// mailImportZipFreeBytes can always be unpacked from a ZIP; more only up
+	// to mailImportZipMaxRatio times its own size. Mail shrinks a few times,
+	// and what was made to unpack for hours, up to a thousand.
+	mailImportZipFreeBytes = 1 << 30
+	mailImportZipMaxRatio  = 200
+)
+
+// mailImportZipTooLarge reports whether a ZIP of size bytes unpacks to far
+// more than mail does. The sizes are what the ZIP says, and reading a file
+// past its own fails.
+func mailImportZipTooLarge(files []*zip.File, size int64) bool {
+	left := max(mailImportZipFreeBytes, uint64(size)*mailImportZipMaxRatio)
+	for _, file := range files {
+		if file.UncompressedSize64 > left {
+			return true
+		}
+		left -= file.UncompressedSize64
+	}
+	return false
+}
+
 func scanMailImportZip(name string, file int, job *mailImportJob) error {
 	archive, err := zip.OpenReader(name)
 	if err != nil {
 		return errMailImportBadZip
 	}
 	defer archive.Close()
+	if info, err := os.Stat(name); err != nil {
+		return err
+	} else if mailImportZipTooLarge(archive.File, info.Size()) {
+		return errMailImportZipTooLarge
+	}
 	// A Gofer export names each folder and its role.
 	described := map[string]mailExportManifestFolder{}
 	for _, entry := range archive.File {
@@ -291,7 +321,7 @@ func scanMailImportZip(name string, file int, job *mailImportJob) error {
 			break
 		}
 		var manifest mailExportManifest
-		err = json.NewDecoder(io.LimitReader(reader, 16<<20)).Decode(&manifest)
+		err = json.NewDecoder(io.LimitReader(reader, mailImportManifestMaxBytes)).Decode(&manifest)
 		_ = reader.Close()
 		if err == nil && manifest.Format == mailExportFormat {
 			job.ExportedFrom = manifest.Account.Email
@@ -355,6 +385,9 @@ func scanMailImportZip(name string, file int, job *mailImportJob) error {
 }
 
 var errMailImportBadZip = errors.New("the ZIP file could not be read")
+
+// errMailImportZipTooLarge is a ZIP mailImportZipTooLarge refuses.
+var errMailImportZipTooLarge = errors.New("the ZIP file unpacks to far more than mail does")
 
 // guessMailImportRole tells the role of a folder from its name in other mail
 // apps' exports.

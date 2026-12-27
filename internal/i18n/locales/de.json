@@ -7216,6 +7216,7 @@
   "server.text.the_teams_link_could_not_be_loaded_toggle": "Der Teams-Link konnte nicht geladen werden. Schalte Teams aus und wieder ein, um ihn erneut vorzubereiten.",
   "server.text.the_transfer_could_not_be_started": "Die Übertragung konnte nicht gestartet werden.",
   "server.text.the_zip_file_could_not_be_read": "Die ZIP-Datei konnte nicht gelesen werden.",
+  "server.text.the_zip_file_unpacks_to_far_more_than": "Die ZIP-Datei ist entpackt viel größer, als E-Mails es sind. Gofer hat sie deshalb nicht gelesen.",
   "server.text.this_account_can_t_send_from_that_address": "Dieses Konto kann nicht über diese Adresse senden. Wähle eine andere Versandmethode oder eine andere Adresse.",
   "server.text.this_account_can_t_write_to_its_calendar": "Dieses Konto kann nicht in seinen Kalender schreiben. Prüfe dies unter Konten.",
   "server.text.this_account_doesn_t_sync_calendars_set_up": "Dieses Konto synchronisiert keine Kalender. Richte zuerst unter Konten seine Kalender ein.",
