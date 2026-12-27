@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -581,11 +582,20 @@ func (db *DB) setMessageStateAndQueue(ctx context.Context, messageIDs []int64, k
 		if err := tx.QueryRowContext(ctx, query, args...).Scan(&accountID, &provider); err != nil {
 			return fmt.Errorf("load message %d for mutation: %w", messageID, err)
 		}
+		// A caller limited to some mailboxes leaves the copies elsewhere alone.
+		reachable, limited, err := reachableCopiesTx(ctx, tx, accountID, messageID)
+		if err != nil {
+			return err
+		}
 		providerType := messageMutationProviderType(provider)
 		scopes := []string{""}
 		if providerType == MessageMutationProviderLocal {
 			// Nothing to send anywhere.
 			scopes = nil
+		} else if limited && providerType != MessageMutationProviderIMAP {
+			if scopes, err = reachableProviderCopyScopesTx(ctx, tx, messageID, reachable); err != nil {
+				return err
+			}
 		} else if providerType != MessageMutationProviderIMAP {
 			// A message with copies under different provider ids gets the
 			// change once per copy, each through a folder it is in.
@@ -604,6 +614,9 @@ func (db *DB) setMessageStateAndQueue(ctx context.Context, messageIDs []int64, k
 			scopes, err = messageMutationFolderScopesTx(ctx, tx, messageID)
 			if err != nil {
 				return err
+			}
+			if limited {
+				scopes = slices.DeleteFunc(scopes, func(folderID string) bool { return !slices.Contains(reachable, folderID) })
 			}
 			if len(scopes) == 0 {
 				return fmt.Errorf("message %d has no IMAP folder identity", messageID)
@@ -629,7 +642,13 @@ func (db *DB) setMessageStateAndQueue(ctx context.Context, messageIDs []int64, k
 		if kind == MessageMutationStarred {
 			column = "is_starred"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE message_folder_state SET `+column+` = ? WHERE message_id = ?`, boolInt(target), messageID); err != nil {
+		update, updateArgs := `UPDATE message_folder_state SET `+column+` = ? WHERE message_id = ?`, []any{boolInt(target), messageID}
+		if limited {
+			list, folderArgs := folderListSQL(reachable)
+			update += ` AND folder_id IN (` + list + `)`
+			updateArgs = append(updateArgs, folderArgs...)
+		}
+		if _, err := tx.ExecContext(ctx, update, updateArgs...); err != nil {
 			return fmt.Errorf("update local %s state for message %d: %w", kind, messageID, err)
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT folder_id FROM message_folder_state WHERE message_id = ?`, messageID)

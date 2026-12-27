@@ -530,6 +530,155 @@ func TestMCPLimitedTokenDraftMovedToAnotherMailbox(t *testing.T) {
 	}
 }
 
+// mcpTwoCopies puts the ticket in the person's own Inbox too, unread and not
+// starred, while the shared mailbox's copy is read and starred.
+func mcpTwoCopies(t *testing.T, db *storage.DB, ticket string) {
+	t.Helper()
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_folder_state SET remote_uid = 7, is_read = 1, is_starred = 1, is_draft = 0 WHERE message_id = ?`, ticket); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(t.Context(), `INSERT INTO message_folder_state (message_id, folder_id, remote_uid, is_read, is_starred) VALUES (?, 'own-inbox', 77, 0, 0)`, ticket); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mcpCopies describes a message's copies, as "folder read starred" each.
+func mcpCopies(t *testing.T, db *storage.DB, ticket string) string {
+	t.Helper()
+	rows, err := db.Read().QueryContext(t.Context(), `SELECT folder_id, is_read, is_starred FROM message_folder_state WHERE message_id = ? AND is_deleted = 0 ORDER BY folder_id`, ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var folder string
+		var read, starred int
+		if err := rows.Scan(&folder, &read, &starred); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s %d %d", folder, read, starred))
+	}
+	return strings.Join(out, ", ")
+}
+
+// A message in two mailboxes is one message to Gofer. A limited token sees
+// and changes the copy in its own mailbox, and the other stays as it was.
+func TestMCPLimitedTokenMessageInTwoMailboxes(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	const ownCopy, sharedCopy = "own-inbox 0 0", "support-inbox 1 1"
+	scopes := []string{MCPScopeMailRead, MCPScopeMailOrganize, MCPScopeMailSend}
+
+	t.Run("read", func(t *testing.T) {
+		for _, tc := range []struct {
+			mailbox, folder string
+			state           bool
+		}{{own, "own-inbox", false}, {shared, "support-inbox", true}} {
+			_, db, ticket, call := mcpWriteSessionFor(t, []string{tc.mailbox}, scopes...)
+			mcpTwoCopies(t, db, ticket)
+			read, isErr, text := call("read_message", map[string]any{"message_id": ticket})
+			if isErr || read["folder_id"] != tc.folder || read["read"] != tc.state || (read["starred"] == true) != tc.state {
+				t.Errorf("read_message for %s: %+v %s", tc.folder, read, text)
+			}
+			found, isErr, text := call("search_messages", map[string]any{"query": "Ticket"})
+			messages, _ := found["messages"].([]any)
+			if isErr || len(messages) != 1 {
+				t.Fatalf("search_messages for %s: %+v %s", tc.folder, found, text)
+			}
+			if row := messages[0].(map[string]any); row["folder_id"] != tc.folder || row["read"] != tc.state || (row["starred"] == true) != tc.state {
+				t.Errorf("search_messages for %s: %+v", tc.folder, row)
+			}
+		}
+	})
+
+	for _, tc := range []struct {
+		name      string
+		mailboxes []string
+		tool      string
+		args      map[string]any
+		want      string
+	}{
+		{"mark its own", []string{own}, "mark_messages", map[string]any{"read": true, "starred": false}, "own-inbox 1 0, " + sharedCopy},
+		{"mark the shared mailbox's", []string{shared}, "mark_messages", map[string]any{"read": false, "starred": false}, ownCopy + ", support-inbox 0 0"},
+		{"mark with every mailbox", nil, "mark_messages", map[string]any{"read": true, "starred": false}, "own-inbox 1 0, support-inbox 1 0"},
+		{"mark with both mailboxes", []string{own, shared}, "mark_messages", map[string]any{"read": true, "starred": false}, "own-inbox 1 0, support-inbox 1 0"},
+		{"delete its own", []string{own}, "delete_messages", nil, "own-trash 0 0, " + sharedCopy},
+		{"delete the shared mailbox's", []string{shared}, "delete_messages", nil, ownCopy + ", support-trash 1 1"},
+		{"delete the shared mailbox's for good", []string{shared}, "delete_messages", map[string]any{"permanent": true, "confirm": true}, ownCopy},
+		{"move the shared mailbox's", []string{shared}, "move_messages", map[string]any{"folder_id": "support-trash"}, ownCopy + ", support-trash 1 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, ticket, call := mcpWriteSessionFor(t, tc.mailboxes, scopes...)
+			mcpTwoCopies(t, db, ticket)
+			args := map[string]any{"message_ids": []string{ticket}}
+			for key, value := range tc.args {
+				args[key] = value
+			}
+			if _, isErr, text := call(tc.tool, args); isErr {
+				t.Fatalf("%s: %s", tc.tool, text)
+			}
+			if got := mcpCopies(t, db, ticket); got != tc.want {
+				t.Fatalf("the copies are now %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("mark a folder read", func(t *testing.T) {
+		_, db, ticket, call := mcpWriteSessionFor(t, []string{own}, scopes...)
+		mcpTwoCopies(t, db, ticket)
+		if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_folder_state SET is_read = 0 WHERE message_id = ?`, ticket); err != nil {
+			t.Fatal(err)
+		}
+		if _, isErr, text := call("mark_folder_read", map[string]any{"folder_id": "own-inbox"}); isErr {
+			t.Fatalf("mark_folder_read: %s", text)
+		}
+		if got := mcpCopies(t, db, ticket); got != "own-inbox 1 0, support-inbox 0 1" {
+			t.Fatalf("the copies are now %q", got)
+		}
+	})
+
+	// It was sent to the shared mailbox, and a rule on the server copied it to
+	// the person: each token answers as the mailbox it is for.
+	t.Run("reply", func(t *testing.T) {
+		for mailbox, from := range map[string]string{own: "owner@example.com", shared: "support@example.com"} {
+			_, db, ticket, call := mcpWriteSessionFor(t, []string{mailbox}, scopes...)
+			mcpTwoCopies(t, db, ticket)
+			if _, err := db.Write().ExecContext(t.Context(), `UPDATE message_recipients SET email = 'support@example.com' WHERE message_id = ? AND kind = 'to'`, ticket); err != nil {
+				t.Fatal(err)
+			}
+			out, isErr, text := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "On it."})
+			if isErr || out["from"] != from {
+				t.Errorf("reply with a token for %s: %+v %s", mailbox, out, text)
+			}
+		}
+	})
+
+	// A tag, and on JMAP the word to the server that it is spam, go on every
+	// copy, so those are refused rather than reaching the other mailbox.
+	t.Run("changes to every copy", func(t *testing.T) {
+		_, db, ticket, call := mcpWriteSessionFor(t, []string{own}, scopes...)
+		mcpTwoCopies(t, db, ticket)
+		for _, remove := range []bool{false, true} {
+			if _, isErr, text := call("tag_messages", map[string]any{"message_ids": []string{ticket}, "tag": "Urgent", "remove": remove}); !isErr || !strings.Contains(text, "every copy") {
+				t.Errorf("tag_messages with remove %v: %v %s", remove, isErr, text)
+			}
+		}
+		if _, err := db.Write().ExecContext(t.Context(), `UPDATE accounts SET provider = 'jmap' WHERE id = 'victim-account'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, isErr, text := call("mark_spam", map[string]any{"message_ids": []string{ticket}}); !isErr || !strings.Contains(text, "every copy") {
+			t.Errorf("mark_spam on JMAP: %v %s", isErr, text)
+		}
+		if got := mcpCopies(t, db, ticket); got != ownCopy+", "+sharedCopy {
+			t.Errorf("the copies are now %q", got)
+		}
+		var labels int
+		if err := db.Read().QueryRowContext(t.Context(), `SELECT (SELECT COUNT(*) FROM message_labels WHERE message_id = ?) + (SELECT COUNT(*) FROM label_mutation_queue)`, ticket).Scan(&labels); err != nil || labels != 0 {
+			t.Errorf("%d tags were set, %v", labels, err)
+		}
+	})
+}
+
 // How much mail an account keeps on the server is counted for all of its
 // mailboxes, so a token for only some of them doesn't get it.
 func TestManagedMCPLimitedTokenKeptMailNumbers(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -202,7 +204,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Read == nil && in.Starred == nil {
@@ -245,7 +247,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if strings.TrimSpace(in.FolderID) == "" {
@@ -269,7 +271,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Unarchive {
@@ -291,7 +293,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Permanent && !in.Confirm {
@@ -321,7 +323,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			// A JMAP server learns from a keyword Gofer sets on every copy.
+			if err := h.mcpCheckEveryCopy(ctx, userID, targets, "marking spam tells the mail server about every copy of a message. Move it to the Spam folder instead", func(info storage.MessageMutationInfo) bool {
+				return info.AccountProvider == providers.ProviderJMAP
+			}); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.NotSpam {
@@ -343,11 +351,14 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if strings.TrimSpace(in.Tag) == "" {
 				return nil, mcpChangeOut{}, errors.New("tag is required")
+			}
+			if err := h.mcpCheckEveryCopy(ctx, userID, targets, "a tag goes on every copy of a message", func(storage.MessageMutationInfo) bool { return true }); err != nil {
+				return nil, mcpChangeOut{}, err
 			}
 			if in.Remove {
 				out, err := h.mcpChange(ctx, "/api/messages/unlabel", messageBulkRequest{Targets: targets, Label: in.Tag})
@@ -583,7 +594,8 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	}
 	// A token limited to some mailboxes may not even make Gofer download
 	// a message of another.
-	if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
+	folderID, err := h.mcpMessageFolder(ctx, userID, id)
+	if err != nil {
 		return nil, nil, replySender{}, err
 	}
 	if err := h.mcpFetchBody(ctx, userID, id); err != nil {
@@ -595,7 +607,7 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	folderMailbox := ""
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error
-		if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(id, 10), userID); err != nil || email == nil {
+		if email, err = mcpEmail(ctx, db, id, folderID, userID); err != nil || email == nil {
 			return err
 		}
 		if strings.TrimSpace(email.TextBody) == "" || email.TextBody == email.Preview {
@@ -628,7 +640,18 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 		return nil, nil, replySender{}, errors.New("the message's account is not available")
 	}
 	account := &accounts[0]
-	return email, account, replyFrom(account, identities, email, folderMailbox, domains), nil
+	allows, err := h.mcpSenders(ctx, account)
+	if err != nil {
+		return nil, nil, replySender{}, err
+	}
+	// The addresses of mailboxes out of reach are not the token's to answer
+	// from, also when the message was sent to one of them as well.
+	identities = slices.DeleteFunc(identities, func(identity models.Identity) bool { return !allows(identity.Email) })
+	from := replyFrom(account, identities, email, folderMailbox, domains)
+	if from.Address != "" && !allows(from.Address) {
+		from.Address = ""
+	}
+	return email, account, from, nil
 }
 
 // mcpReplyFrom sends a reply or forward as from says, unless the caller

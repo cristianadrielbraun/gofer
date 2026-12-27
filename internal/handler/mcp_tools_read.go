@@ -490,7 +490,8 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			}
 			// A token limited to some mailboxes may not even make Gofer
 			// download a message of another.
-			if err := h.mcpCheckMessage(ctx, userID, msgID); err != nil {
+			folderID, err := h.mcpMessageFolder(ctx, userID, msgID)
+			if err != nil {
 				return nil, mcpMessage{}, err
 			}
 			if err := h.mcpFetchBody(ctx, userID, msgID); err != nil {
@@ -501,7 +502,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 			err = h.withMCPStore(ctx, func(db *storage.DB) error {
 				ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
 				var err error
-				if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(msgID, 10), userID); err != nil || email == nil {
+				if email, err = mcpEmail(ctx, db, msgID, folderID, userID); err != nil || email == nil {
 					return err
 				}
 				if mcpPolicy(ctx).Limited() && email.ThreadCount > 1 {
