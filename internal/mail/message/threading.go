@@ -123,15 +123,18 @@ func CleanListID(value string) string {
 	return collapseSpaces(DecodeHeader(strings.TrimSpace(value)))
 }
 
+// BaseSubject returns subject in lower case without the words that mark
+// replies and forwards, so that a message and its replies have the same one.
+// A subject can hold any number of them, so a step only looks at its two ends.
 func BaseSubject(subject string) string {
 	s := collapseSpaces(subject)
 	for {
 		prev := s
 		s = strings.TrimSpace(s)
-		for strings.HasSuffix(strings.ToLower(s), "(fwd)") {
+		for len(s) >= 5 && strings.EqualFold(s[len(s)-5:], "(fwd)") {
 			s = strings.TrimSpace(s[:len(s)-5])
 		}
-		lower := strings.ToLower(s)
+		lower := lowerSubjectStart(s)
 		if strings.HasPrefix(lower, "[fwd:") && strings.HasSuffix(s, "]") {
 			s = strings.TrimSpace(s[5 : len(s)-1])
 			continue
@@ -142,7 +145,7 @@ func BaseSubject(subject string) string {
 				break
 			}
 			s = strings.TrimSpace(s[end+1:])
-			lower = strings.ToLower(s)
+			lower = lowerSubjectStart(s)
 		}
 		if n := replySubjectPrefixLen(lower); n > 0 {
 			s = strings.TrimSpace(s[n:])
@@ -161,6 +164,12 @@ func BaseSubject(subject string) string {
 		}
 	}
 	return strings.ToLower(collapseSpaces(s))
+}
+
+// lowerSubjectStart returns the start of s in lower case. It is enough to tell
+// every prefix below, whose letters can take four bytes each in s.
+func lowerSubjectStart(s string) string {
+	return strings.ToLower(s[:min(len(s), 32)])
 }
 
 func IsReplyOrForwardSubject(subject string) bool {

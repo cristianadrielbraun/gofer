@@ -61,11 +61,10 @@ func readMailInvitation(raw []byte, uid, account string, forwarded bool) (invita
 	if err != nil {
 		return invitation, calendarInvitationRefusal("the email has no single sender")
 	}
-	reader, err := mail.CreateReader(bytes.NewReader(raw))
+	reader, err := message.CreatePartReader(bytes.NewReader(raw))
 	if err != nil {
 		return invitation, calendarInvitationRefusal("the invitation could not be read")
 	}
-	defer reader.Close()
 	for count := 0; count < 64; count++ {
 		part, err := reader.NextPart()
 		if err != nil {

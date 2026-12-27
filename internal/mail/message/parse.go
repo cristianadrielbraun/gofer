@@ -88,7 +88,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		RawPath: rawPath,
 	}
 
-	msgReader, err := createPartReader(bytes.NewReader(raw))
+	msgReader, err := CreatePartReader(bytes.NewReader(raw))
 	// An unknown charset still leaves a reader that can be used, which
 	// ExtractHTMLBody already relies on.
 	if err != nil && !message.IsUnknownCharset(err) {
@@ -284,12 +284,12 @@ func ExtractHTMLBody(r io.Reader) ([]byte, error) {
 			return nil, fmt.Errorf("parse message: %w", err)
 		}
 	}
-	return extractHTMLFromEntity(entity)
+	return extractHTMLFromEntity(entity, 0)
 }
 
 // extractHTMLFromEntity preserves the order of HTML fragments inside mixed
 // multiparts while selecting one representation from multipart/alternative.
-func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
+func extractHTMLFromEntity(entity *message.Entity, depth int) ([]byte, error) {
 	disposition, _, _ := entity.Header.ContentDisposition()
 	if disposition == "attachment" {
 		return nil, nil
@@ -305,6 +305,9 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 			return nil, fmt.Errorf("read HTML part: %w", err)
 		}
 		return content, nil
+	}
+	if depth >= maxPartDepth {
+		return nil, errPartDepth
 	}
 
 	contentType, _, _ := entity.Header.ContentType()
@@ -325,7 +328,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 				return selected, fmt.Errorf("read MIME part: %w", err)
 			}
 		}
-		body, err := extractHTMLFromEntity(part)
+		body, err := extractHTMLFromEntity(part, depth+1)
 		if len(body) > 0 {
 			if selectAlternative {
 				// MIME alternatives are ordered from least to most preferred.

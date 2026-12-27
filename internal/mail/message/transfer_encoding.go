@@ -3,6 +3,7 @@ package message
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -149,23 +150,32 @@ func nextEntity(mr *textproto.MultipartReader) (*message.Entity, error) {
 	return newEntity(p.Header, p)
 }
 
-// partReader returns the parts of a message the way mail.Reader does: the
+// maxPartDepth is how many parts inside parts are read. Every level is read
+// again by each one around it, so a small message with thousands of them would
+// take minutes. Real mail has a handful.
+const maxPartDepth = 50
+
+var errPartDepth = errors.New("the message has too many parts inside parts")
+
+// PartReader returns the parts of a message the way mail.Reader does: the
 // same parts in the same order, with the same header types and errors. It
-// differs only in reading a part whose Content-Transfer-Encoding has a typo,
-// where mail.Reader stops (see newEntity).
-type partReader struct {
+// differs in reading a part whose Content-Transfer-Encoding has a typo, where
+// mail.Reader stops (see newEntity), and in stopping with an error at parts
+// more than maxPartDepth deep.
+type PartReader struct {
 	Header  mail.Header
 	single  *message.Entity
 	readers []*textproto.MultipartReader
 }
 
-// createPartReader is mail.CreateReader for a partReader.
-func createPartReader(r io.Reader) (*partReader, error) {
+// CreatePartReader is mail.CreateReader for a PartReader. With an unknown
+// charset it returns an error and a PartReader that can be used.
+func CreatePartReader(r io.Reader) (*PartReader, error) {
 	e, err := readEntity(r)
 	if err != nil && !message.IsUnknownCharset(err) {
 		return nil, err
 	}
-	pr := &partReader{Header: mail.Header{Header: e.Header}}
+	pr := &PartReader{Header: mail.Header{Header: e.Header}}
 	if mr := partsReader(e); mr != nil {
 		pr.readers = append(pr.readers, mr)
 	} else {
@@ -175,7 +185,7 @@ func createPartReader(r io.Reader) (*partReader, error) {
 }
 
 // NextPart is mail.Reader.NextPart.
-func (r *partReader) NextPart() (*mail.Part, error) {
+func (r *PartReader) NextPart() (*mail.Part, error) {
 	if e := r.single; e != nil {
 		r.single = nil
 		return mailPart(e), nil
@@ -190,6 +200,9 @@ func (r *partReader) NextPart() (*mail.Part, error) {
 			return nil, err
 		}
 		if mr := partsReader(e); mr != nil {
+			if len(r.readers) >= maxPartDepth {
+				return nil, errPartDepth
+			}
 			r.readers = append(r.readers, mr)
 			continue
 		}
