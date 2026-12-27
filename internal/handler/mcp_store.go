@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 
-	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -30,19 +29,4 @@ func (h *Handler) mcpAccountIdentities(ctx context.Context, userID, accountID st
 		return err
 	})
 	return identities, err
-}
-
-// withMCPMessages runs fn with a handler that finds the caller's messages
-// as the selection bar's actions do (userMessageMutationHandler): in
-// managed mode one on the caller's own store, leased for fn; elsewhere h.
-// fn only reads: what it would change is never delivered.
-func (h *Handler) withMCPMessages(ctx context.Context, fn func(*Handler) error) error {
-	if h.userAccounts == nil {
-		return fn(h)
-	}
-	state := &userMessageMutationState{owner: h.userID(ctx), routing: h.userStorage, checked: make(map[string]bool), credentials: h.userCredentials != nil}
-	return h.userAccounts.WithUser(ctx, state.owner, func(accounts *config.AccountStore, db *storage.DB) error {
-		state.accounts = accounts
-		return fn(&Handler{db: db, auth: h.auth, userMutationState: state})
-	})
 }

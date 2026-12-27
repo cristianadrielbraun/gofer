@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"strings"
 )
 
@@ -24,6 +25,74 @@ func threadItemFolderSQL(message string) string {
 		JOIN folders f ON f.id = copy.folder_id AND f.account_id = ` + message + `.account_id
 		WHERE copy.message_id = ` + message + `.id AND copy.is_deleted = 0
 		ORDER BY ` + sharedMailboxOnSQL("f") + ` DESC, ` + folderPlaceOrderSQL("f") + ` LIMIT 1)`
+}
+
+// MessageCopy is a message as one folder shows it. Mail sent to oneself is one
+// message with two of them, in Sent and in the Inbox.
+type MessageCopy struct {
+	Subject    string
+	AccountID  string
+	FolderID   string
+	FolderName string
+	// FolderRole is the folder's role as it acts: a shared mailbox's Trash
+	// is Trash.
+	FolderRole string
+	// SharedMailbox is the shared mailbox the folder is in, or "" for the
+	// account's own.
+	SharedMailbox string
+	// CopyID is the provider's ID of the copy, or "" for one it hasn't named
+	// or on a server without them.
+	CopyID string
+	// OneEmail is set when JMAP has this copy and another one, in any mailbox,
+	// as one email in several folders: deleting it for good takes it from all.
+	OneEmail bool
+	// Unsynced is set while this copy can't be told from another one: neither
+	// has an ID yet, or both have the same one on Outlook, where a message is
+	// in one folder and the next sync of it leaves only that one.
+	Unsynced bool
+}
+
+// MessageCopiesForUser lists the folders that show one of the user's
+// messages: those of the account's own mailbox first, and in each mailbox the
+// Inbox first. A shared mailbox turned off is left out. A message that isn't
+// the user's has none.
+func (db *DB) MessageCopiesForUser(ctx context.Context, messageID int64, userID string) ([]MessageCopy, error) {
+	role := effectiveFolderRoleSQL("f")
+	rows, err := db.Read().QueryContext(ctx, `SELECT COALESCE(m.subject, ''), m.account_id, f.id, f.name, COALESCE(`+role+`, ''), f.shared_mailbox,
+			a.provider, `+providerCopyIDSQL("s")+`, EXISTS (
+				SELECT 1 FROM message_folder_state other
+				WHERE other.message_id = s.message_id AND other.folder_id != s.folder_id AND other.is_deleted = 0
+				  AND (`+providerCopyIDSQL("other")+` = `+providerCopyIDSQL("s")+` OR other.remote_message_id IN (
+					SELECT remote_message_id FROM message_folder_copies WHERE message_id = s.message_id AND folder_id = s.folder_id)))
+		FROM message_folder_state s
+		JOIN messages m ON m.id = s.message_id
+		JOIN folders f ON f.id = s.folder_id
+		JOIN accounts a ON a.id = m.account_id
+		WHERE s.message_id = ? AND s.is_deleted = 0 AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0
+		  AND COALESCE(f.discovery_state, 'active') = 'active' AND `+sharedMailboxOnSQL("f")+`
+		ORDER BY f.shared_mailbox, COALESCE(`+role+`, '') != 'inbox', `+folderPlaceOrderSQL("f"), messageID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list message copies: %w", err)
+	}
+	defer rows.Close()
+	var copies []MessageCopy
+	for rows.Next() {
+		var c MessageCopy
+		var provider string
+		var sharesID bool
+		if err := rows.Scan(&c.Subject, &c.AccountID, &c.FolderID, &c.FolderName, &c.FolderRole, &c.SharedMailbox, &provider, &c.CopyID, &sharesID); err != nil {
+			return nil, err
+		}
+		switch messageMutationProviderType(provider) {
+		case MessageMutationProviderJMAP:
+			c.OneEmail = sharesID && c.CopyID != ""
+			c.Unsynced = sharesID && c.CopyID == ""
+		case MessageMutationProviderOutlook:
+			c.Unsynced = sharesID
+		}
+		copies = append(copies, c)
+	}
+	return copies, rows.Err()
 }
 
 // ThreadItemFolder is a folder a conversation's message is filed in.

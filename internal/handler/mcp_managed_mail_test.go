@@ -165,6 +165,8 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		{"list_messages", map[string]any{"folder_id": theirs.inboxID}, map[string]any{"folder_id": "no-such-folder"}, []string{theirs.inboxID, "no-such-folder"}},
 		{"list_folders", map[string]any{"account_id": theirs.accountID}, map[string]any{"account_id": "no-such-account"}, []string{theirs.accountID, "no-such-account"}},
 		{"tag_messages", map[string]any{"message_ids": []string{message}, "tag": "Travel"}, map[string]any{"message_ids": []string{"987654"}, "tag": "Travel"}, []string{message, "987654"}},
+		{"delete_messages", toTrash(message), toTrash("987654"), []string{message, "987654"}},
+		{"delete_messages_for_good", forGood(message, "Lunch"), forGood("987654", "Lunch"), []string{message, "987654"}},
 		{"mark_messages", map[string]any{"message_ids": []string{message}, "read": true, "starred": true}, map[string]any{"message_ids": []string{"987654"}, "read": true, "starred": true}, []string{message, "987654"}},
 		{"reply_to_message", map[string]any{"message_id": message, "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, map[string]any{"message_id": "987654", "recipients": []string{"alex@example.com"}, "body": "Sure.", "draft_only": true}, []string{message, "987654"}},
 		{"discard_draft", map[string]any{"account_id": theirs.accountID, "draft_id": theirs.draftID}, map[string]any{"account_id": "no-such-account", "draft_id": "<none@example.com>"}, []string{theirs.accountID, theirs.draftID, "no-such-account", "<none@example.com>"}},
@@ -183,6 +185,10 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		if err != nil || email == nil || email.IsRead || email.IsStarred || len(email.Labels) != 0 {
 			t.Errorf("Alex's message is now %+v, %v", email, err)
 		}
+		id, _ := strconv.ParseInt(message, 10, 64)
+		if copies, err := db.MessageCopiesForUser(ctx, id, managedMCPAlex); err != nil || len(copies) != 1 || copies[0].FolderID != theirs.inboxID {
+			t.Errorf("Alex's message is now in %+v, %v", copies, err)
+		}
 		if id, err := db.GetMessageLocalIDByInternetIDInternal(ctx, theirs.accountID, theirs.draftID); err != nil || id == 0 {
 			t.Errorf("Alex's draft is gone: %d, %v", id, err)
 		}
@@ -192,6 +198,40 @@ func TestManagedMCPToolsCannotReachAnotherUsersMail(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// Deleting works on the caller's own store: to Trash, then from Trash for good.
+func TestManagedMCPDeletesTheUsersMail(t *testing.T) {
+	f := newManagedMCPFixture(t)
+	alex := f.session(t, managedMCPAlex)
+	mailbox := f.seedMailbox(t, managedMCPAlex, "alex", "me@example.org", "Lunch on Friday?", "Re: the report")
+	lunch := mailbox.messageIDs[0]
+	if _, result := mcpCall[mcpChangeOut](t, alex, "delete_messages", toTrash(lunch)); !result.IsError || !strings.Contains(mcpResultText(result), "no Trash: "+lunch) {
+		t.Fatalf("delete_messages without a Trash: %s", mcpResultText(result))
+	}
+	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+		return db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{{ID: "alex-trash", AccountID: mailbox.accountID, RemoteID: "Trash", Name: "Trash", Role: "trash", Selectable: true}})
+	})
+	for _, step := range []struct {
+		tool string
+		args map[string]any
+		left string
+	}{
+		{"delete_messages", toTrash(lunch), "alex-trash"},
+		{"delete_messages_for_good", forGood(lunch, "Lunch on Friday?"), ""},
+	} {
+		if out, result := mcpCall[mcpChangeOut](t, alex, step.tool, step.args); result.IsError || out.Result["updated"] != 1.0 {
+			t.Fatalf("%s: %s", step.tool, mcpResultText(result))
+		}
+		f.inStore(t, managedMCPAlex, func(db *storage.DB) error {
+			id, _ := strconv.ParseInt(lunch, 10, 64)
+			copies, err := db.MessageCopiesForUser(t.Context(), id, managedMCPAlex)
+			if len(copies) > 1 || (len(copies) == 0) != (step.left == "") || len(copies) == 1 && copies[0].FolderID != step.left {
+				t.Errorf("after %s the message is in %+v", step.tool, copies)
+			}
+			return err
+		})
+	}
 }
 
 // The first calls of a user whose store was never opened, made at once,
