@@ -679,6 +679,167 @@ func TestMCPLimitedTokenMessageInTwoMailboxes(t *testing.T) {
 	})
 }
 
+// A limited token is told only the tags on mail it may reach.
+func TestMCPLimitedTokenListsItsMailboxesTags(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "Support@Example.com")
+	for _, tc := range []struct {
+		name      string
+		mailboxes []string
+		want      string
+	}{
+		{"every mailbox", nil, "Family Refunds Trips Unused"},
+		{"its own mailbox", []string{own}, "Family Trips"},
+		{"the shared mailbox", []string{shared}, "Refunds Trips"},
+		{"another account", []string{mcpOwnMailboxKey("second-account")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, ticket, call := mcpWriteSessionFor(t, tc.mailboxes, MCPScopeMailRead)
+			ctx := t.Context()
+			mcpSecondAccount(t, db)
+			hello, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<hello@example.com>")
+			var shared int64
+			if _, err := fmt.Sscan(ticket, &shared); err != nil {
+				t.Fatal(err)
+			}
+			for tag, messages := range map[string][]int64{"Family": {hello}, "Refunds": {shared}, "Trips": {hello, shared}} {
+				for _, id := range messages {
+					if _, err := db.AddMessageLabel(ctx, id, "victim-account", storage.LabelInput{Name: tag, ProviderID: tag, ProviderType: storage.LabelProviderKeyword}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := db.UpsertLabels(ctx, []storage.LabelInput{{AccountID: "victim-account", Name: "Unused", ProviderID: "Unused", ProviderType: storage.LabelProviderKeyword}}); err != nil {
+				t.Fatal(err)
+			}
+			out, isErr, text := call("list_tags", map[string]any{})
+			if isErr {
+				t.Fatalf("list_tags: %s", text)
+			}
+			var names []string
+			for _, tag := range out["tags"].([]any) {
+				names = append(names, tag.(map[string]any)["name"].(string))
+			}
+			if got := strings.Join(names, " "); got != tc.want {
+				t.Fatalf("tags = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A token without an account's own mailbox isn't told what is wrong with that
+// mailbox's sync, which can name its folders.
+func TestMCPLimitedTokenSyncError(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	for _, tc := range []struct {
+		name      string
+		mailboxes []string
+		told      bool
+	}{{"every mailbox", nil, true}, {"its own mailbox", []string{own}, true}, {"the shared mailbox", []string{shared}, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, _, call := mcpWriteSessionFor(t, tc.mailboxes, MCPScopeMailRead)
+			if _, err := db.Write().ExecContext(t.Context(), `UPDATE accounts SET email_sync_error = 'could not open the folder Club' WHERE id = 'victim-account'`); err != nil {
+				t.Fatal(err)
+			}
+			out, isErr, text := call("list_accounts", map[string]any{})
+			if isErr {
+				t.Fatalf("list_accounts: %s", text)
+			}
+			account := out["accounts"].([]any)[0].(map[string]any)
+			if account["email"] != "owner@example.com" || (account["sync_error"] != nil) != tc.told {
+				t.Fatalf("list_accounts = %+v, want the sync error told: %v", account, tc.told)
+			}
+		})
+	}
+}
+
+// Trying addresses doesn't tell a limited token which ones exist in a mailbox
+// it may not reach: its answers name only the address it gave.
+func TestMCPLimitedTokenCannotTellOtherMailboxesAddressesApart(t *testing.T) {
+	const stranger = "nobody@example.com"
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	for _, tc := range []struct {
+		name, mailbox, message, other string
+		setup                         string
+	}{
+		{"the shared mailbox's", own, "own", "support@example.com", ""},
+		{"a shared mailbox's turned off", own, "own", "support@example.com", `UPDATE shared_mailboxes SET enabled = 0 WHERE email = 'support@example.com'`},
+		{"the person's", shared, "shared", "owner@example.com", ""},
+		{"the person's other one", shared, "shared", "sales@example.com", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, ticket, call := mcpWriteSessionFor(t, []string{tc.mailbox}, MCPScopeMailRead, MCPScopeMailSend)
+			ctx := t.Context()
+			if _, err := db.SaveAccountIdentityGuarded(ctx, "owner", models.Identity{AccountID: "victim-account", Name: "Sales", Email: "sales@example.com"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != "" {
+				if _, err := db.Write().ExecContext(ctx, tc.setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			message := ticket
+			if tc.message == "own" {
+				id, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "victim-account", "<hello@example.com>")
+				message = fmt.Sprint(id)
+			}
+			// answer is a refusal, with the address tried taken out of it.
+			answer := func(tool string, args map[string]any, address string) string {
+				t.Helper()
+				_, isErr, text := call(tool, args)
+				if !isErr {
+					t.Fatalf("%s with %s went through", tool, address)
+				}
+				return strings.ReplaceAll(text, address, "ADDRESS")
+			}
+			send := func(address, account string) string {
+				return answer("send_message", map[string]any{"account_id": account, "from": address, "to": []string{"alex@example.org"}, "subject": "Lunch on Friday?", "body": "Noon?"}, address)
+			}
+			reply := func(address string) string {
+				return answer("reply_to_message", map[string]any{"message_id": message, "recipients": []string{"customer@example.net", address}, "body": "On it."}, address)
+			}
+			if got, want := send(tc.other, ""), send(stranger, ""); got != want {
+				t.Errorf("send as %s: %q, want the answer to an unknown address, %q", tc.other, got, want)
+			}
+			if got, want := reply(tc.other), reply(stranger); got != want {
+				t.Errorf("reply to %s: %q, want the answer to an unknown address, %q", tc.other, got, want)
+			}
+			// With the account named, a token for its own mailbox may send as
+			// an address Gofer doesn't know, so only the other compares.
+			if tc.mailbox == shared {
+				if got, want := send(tc.other, "victim-account"), send(stranger, "victim-account"); got != want {
+					t.Errorf("send as %s through the account: %q, want %q", tc.other, got, want)
+				}
+			}
+		})
+	}
+}
+
+// An address the person added for a shared mailbox by hand is the shared
+// mailbox's, so it is listed to the tokens that may send as it.
+func TestMCPLimitedTokenListsTheAddressesItMaySendAs(t *testing.T) {
+	own, shared := mcpOwnMailboxKey("victim-account"), mcpSharedMailboxKey("victim-account", "support@example.com")
+	for mailbox, want := range map[string]bool{own: false, shared: true} {
+		_, db, _, call := mcpWriteSessionFor(t, []string{mailbox}, MCPScopeMailRead)
+		if _, err := db.Write().ExecContext(t.Context(), `DELETE FROM shared_mailbox_identities WHERE mailbox_email = 'support@example.com'`); err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range []string{"list_accounts", "list_identities"} {
+			args := map[string]any{}
+			out, isErr, text := call(tool, args)
+			if isErr {
+				t.Fatalf("%s: %s", tool, text)
+			}
+			listed := fmt.Sprint(out["identities"])
+			if tool == "list_accounts" {
+				listed = fmt.Sprint(out["accounts"].([]any)[0].(map[string]any)["identities"])
+			}
+			if strings.Contains(listed, "support@example.com") != want {
+				t.Errorf("%s for %s lists %s, want the shared mailbox's address %v", tool, mailbox, listed, want)
+			}
+		}
+	}
+}
+
 // How much mail an account keeps on the server is counted for all of its
 // mailboxes, so a token for only some of them doesn't get it.
 func TestManagedMCPLimitedTokenKeptMailNumbers(t *testing.T) {
@@ -718,5 +879,17 @@ func TestManagedMCPLimitedTokenKeptMailNumbers(t *testing.T) {
 	})
 	if _, r := mcpCall[mcpKeepMailOut](t, session, "get_keep_mail_locally", map[string]any{"account_id": mine}); !r.IsError || !strings.Contains(mcpResultText(r), "some of the account's mailboxes") {
 		t.Fatalf("get_keep_mail_locally with a mailbox out of reach = %s", mcpResultText(r))
+	}
+	// How much is kept is chosen for the account's own mailbox, so a token for
+	// the shared one alone isn't told in list_accounts either.
+	for mailbox, told := range map[string]bool{mcpOwnMailboxKey(mine): true, mcpSharedMailboxKey(mine, "support@example.com"): false} {
+		_, secret, err := f.system.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: managedMCPAlex, Scopes: []string{MCPScopeMailRead}, Mailboxes: []string{mailbox}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, r := mcpCall[mcpListAccountsOut](t, mcpConnect(t, f.server, secret), "list_accounts", map[string]any{})
+		if r.IsError || len(list.Accounts) != 1 || (list.Accounts[0].KeepMailLocally != "") != told {
+			t.Fatalf("list_accounts for %s = %+v (%s), want the kept mail told: %v", mailbox, list.Accounts, mcpResultText(r), told)
+		}
 	}
 }

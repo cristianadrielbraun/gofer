@@ -642,8 +642,12 @@ func (h *Handler) mcpSearchFolders(ctx context.Context, userID string, asked []s
 func (h *Handler) mcpAccountDetails(ctx context.Context, userID string, a models.Account) mcpAccount {
 	policy := mcpPolicy(ctx)
 	view := mcpAccount{ID: a.ID, Name: a.Name, Email: a.Email, Provider: a.Provider, Color: a.Color, Hidden: a.Hidden,
-		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncPaused: a.SyncPaused, SyncError: a.EmailSyncError,
-		KeepMailLocally: h.mcpAccountKeepLevel(ctx, userID, a)}
+		MailSync: a.EmailSyncEnabled, ContactsSync: a.ContactSyncEnabled, CalendarSync: a.CalendarSyncEnabled, SyncPaused: a.SyncPaused}
+	// These are about the account's own mailbox: an error can name its
+	// folders.
+	if policy.Allows(mcpOwnMailboxKey(a.ID)) {
+		view.SyncError, view.KeepMailLocally = a.EmailSyncError, h.mcpAccountKeepLevel(ctx, userID, a)
+	}
 	seen := map[string]bool{}
 	for _, f := range a.Folders {
 		if f.SharedMailbox != "" && !seen[f.SharedMailbox] && policy.AllowsFolder(a.ID, f.SharedMailbox) {
@@ -665,9 +669,11 @@ func (h *Handler) mcpAccountDetails(ctx context.Context, userID string, a models
 			slices.Sort(view.SharedMailboxesOff)
 		}
 	}
-	for _, identity := range a.Identities {
-		if identity.Usable() && policy.Allows(mcpIdentityMailboxKey(a.ID, identity)) {
-			view.Identities = append(view.Identities, identity.Email)
+	if allows, err := h.mcpSenders(ctx, &a); err == nil {
+		for _, identity := range a.Identities {
+			if identity.Usable() && allows(identity.Email) {
+				view.Identities = append(view.Identities, identity.Email)
+			}
 		}
 	}
 	return view

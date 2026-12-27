@@ -430,9 +430,17 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			allows, err := h.mcpSenders(ctx, account)
+			if err != nil {
+				return nil, mcpSendOut{}, err
+			}
+			// To a limited token, an address of a mailbox it may not reach is
+			// anyone's: it isn't told apart by a different answer.
 			own := map[string]bool{}
 			for _, address := range append(ownAddresses(account, identities), from.CatchAll...) {
-				own[address] = true
+				if allows(address) {
+					own[address] = true
+				}
 			}
 			to, cc := mcpReplyRecipients(original, own, in.ReplyAll)
 			// Checked before anything is uploaded or queued, drafts included:
@@ -710,7 +718,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		// account comes first: the caller says which account's server
 		// sends it.
 		if from != "" {
-			return mcpSendOut{}, fmt.Errorf("no account or identity has the address %s (see list_accounts): give account_id to send as it through that account", in.From)
+			return mcpSendOut{}, mcpUnknownSender(in)
 		}
 		account = &accounts[0]
 	}
@@ -725,11 +733,19 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			}
 		}
 		if account == nil {
-			return mcpSendOut{}, errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
+			return mcpSendOut{}, mcpUnknownSender(in)
 		}
 	}
 	if len(views.SendingAccounts([]models.Account{*account})) == 0 {
 		return mcpSendOut{}, fmt.Errorf("the account %s has no address to send from (see list_accounts)", account.Name)
+	}
+	allows, err := h.mcpSenders(ctx, account)
+	if err != nil {
+		return mcpSendOut{}, err
+	}
+	// Before anything else is said about the address.
+	if from != "" && !allows(from) {
+		return mcpSendOut{}, mcpUnknownSender(in)
 	}
 	form.Set("account_id", account.ID)
 	sender := account.Email
@@ -767,8 +783,8 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			form[key] = append(form[key], values...)
 		}
 	}
-	if err := h.mcpCheckSender(ctx, account, sender); err != nil {
-		return mcpSendOut{}, err
+	if !allows(sender) {
+		return mcpSendOut{}, mcpUnknownSender(in)
 	}
 	// Sending or saving over a draft changes it too, so a limited token may
 	// do it only to a draft of a mailbox it may reach.

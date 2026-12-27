@@ -329,17 +329,17 @@ func (h *Handler) mcpSenders(ctx context.Context, account *models.Account) (func
 	}, nil
 }
 
-// mcpCheckSender refuses sending as an address of a mailbox the token may
-// not reach.
-func (h *Handler) mcpCheckSender(ctx context.Context, account *models.Account, address string) error {
-	allows, err := h.mcpSenders(ctx, account)
-	if err != nil {
-		return err
+// mcpUnknownSender is the refusal of a From address: one that no account or
+// identity has and, for a limited token, one of a mailbox it may not reach.
+// It is the same for both, so trying addresses doesn't tell which exist.
+func mcpUnknownSender(in mcpComposeIn) error {
+	switch {
+	case strings.TrimSpace(in.From) == "":
+		return errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
+	case in.AccountID == "":
+		return fmt.Errorf("no account or identity has the address %s (see list_accounts): give account_id to send as it through that account", in.From)
 	}
-	if !allows(address) {
-		return fmt.Errorf("this token may not send as %s: its mailbox is not one it may reach", address)
-	}
-	return nil
+	return fmt.Errorf("this token may not send as %s through that account (see list_accounts)", in.From)
 }
 
 // mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in

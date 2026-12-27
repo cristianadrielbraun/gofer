@@ -59,6 +59,30 @@ func (db *DB) MessageMailboxes(ctx context.Context, messageID int64) ([]string, 
 	return mailboxes, nil
 }
 
+// TagsInMailboxes returns the names, lower-cased, of the tags on an account's
+// messages that have a copy in one of mailboxes.
+func (db *DB) TagsInMailboxes(ctx context.Context, accountID string, mailboxes []string) (map[string]bool, error) {
+	tags := map[string]bool{}
+	if len(mailboxes) == 0 {
+		return tags, nil
+	}
+	list, args := folderListSQL(mailboxes)
+	names, err := db.queryStrings(ctx, `
+		SELECT l.name FROM labels l
+		WHERE l.account_id = ? AND EXISTS (
+			SELECT 1 FROM message_labels ml
+			JOIN message_folder_state mfs ON mfs.message_id = ml.message_id AND mfs.is_deleted = 0
+			JOIN folders f ON f.id = mfs.folder_id
+			WHERE ml.label_id = l.id AND LOWER(f.shared_mailbox) IN (`+list+`))`, append([]any{accountID}, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("find the tags used in some mailboxes: %w", err)
+	}
+	for _, name := range names {
+		tags[strings.ToLower(strings.TrimSpace(name))] = true
+	}
+	return tags, nil
+}
+
 // GetMessageMutationInfoInMailboxesForUser is GetMessageMutationInfoForUser
 // for the message's copy in one of mailboxes. It is nil for a message with no
 // copy there.
