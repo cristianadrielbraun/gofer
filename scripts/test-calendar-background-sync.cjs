@@ -14,7 +14,7 @@ function helper(name) {
 const callbacks = new Map(), timers = [], requests = []
 const node = () => ({textContent: '', className: '', parentElement: {className: ''}})
 const status = node(), label = node(), dot = node(), detail = node()
-const icons = ['pending', 'syncing', 'ok', 'failed'].map(state => ({dataset: {calendarSourceSyncIcon: state}, hidden: false}))
+const icons = ['pending', 'syncing', 'ok', 'unread', 'failed'].map(state => ({dataset: {calendarSourceSyncIcon: state}, hidden: false}))
 const indicator = {
   dataset: {calendarSourceSync: 'personal', calendarSyncState: 'pending', calendarSyncAttempt: '0'},
   querySelectorAll() { return icons }, setAttribute(name, value) { this[name] = value },
@@ -150,4 +150,14 @@ flush()
 assert.equal(requests.length, 4, 'Calendar updates must not swap Mail or Contacts')
 assert.equal(context._calendarSyncStates.get('personal').attempt, 10, 'Status remains current while another app is open')
 assert.match(helper('showCalendarContentPending'), /data-calendar-cache-refresh/, 'Passive updates must not introduce a loading skeleton')
+event('syncing', 20)
+event('ok', 20, {error: '“Team call”'})
+const shownIcons = () => icons.filter(icon => !icon.hidden).map(icon => icon.dataset.calendarSourceSyncIcon).join()
+assert.equal(shownIcons(), 'unread')
+assert.match(indicator.title, /^Last synced .*can't read some events.*“Team call”$/, 'Events that could not be read are named')
+event('syncing', 21)
+event('ok', 21)
+assert.equal(shownIcons(), 'ok')
+assert.doesNotMatch(indicator.title, /Team call/)
+
 console.log('Calendar background sync: real status, paused accounts, source versions, recovery snapshots, coalesced cache reads, navigation guards, and scroll preservation passed.')

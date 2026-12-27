@@ -303,32 +303,41 @@ func calendarFeedEvents(ctx context.Context, feed calendarFeed, start, end time.
 	return events, nil
 }
 
-// calendarFeedFixZones rewrites time zone names Go doesn't know into ones it
-// does: Outlook publishes Windows names such as "W. Europe Standard Time",
-// and some apps prefix the IANA name, as in "/mozilla.org/20050126_1/Europe/Berlin".
-// A name that still can't be read is dropped, so the time is read in the
-// calendar's own zone instead of failing.
+// calendarFeedFixZones is calendarFixZones, except that a name that still
+// can't be read is dropped, so the time is read in the calendar's own zone
+// instead of failing.
 func calendarFeedFixZones(component *ical.Component) {
-	for name, props := range component.Props {
-		switch name {
-		case ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceID, ical.PropExceptionDates, ical.PropRecurrenceDates, ical.PropDue:
-		default:
-			continue
-		}
-		for i := range props {
-			zone := props[i].Params.Get(ical.ParamTimezoneID)
-			if zone == "" {
-				continue
+	calendarFixZones(component)
+	for name := range component.Props {
+		for _, prop := range calendarZonedProps(component, name) {
+			if calendarFeedZoneName(prop.Params.Get(ical.ParamTimezoneID)) == "" {
+				prop.Params.Del(ical.ParamTimezoneID)
 			}
-			if fixed := calendarFeedZoneName(zone); fixed != "" {
-				if location, err := time.LoadLocation(fixed); err == nil && location.String() != "Local" {
-					props[i].Params.Set(ical.ParamTimezoneID, fixed)
-					continue
-				}
-			}
-			props[i].Params.Del(ical.ParamTimezoneID)
 		}
-		component.Props[name] = props
+	}
+}
+
+// calendarZonedProps are the component's properties of that name when it is
+// one whose time can name a time zone.
+func calendarZonedProps(component *ical.Component, name string) []ical.Prop {
+	switch name {
+	case ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceID, ical.PropExceptionDates, ical.PropRecurrenceDates, ical.PropDue:
+		return component.Props[name]
+	}
+	return nil
+}
+
+// calendarFixZones rewrites time zone names Go doesn't know into ones it
+// does: Outlook writes Windows names such as "W. Europe Standard Time", and
+// some apps prefix the IANA name, as in "/mozilla.org/20050126_1/Europe/Berlin".
+// Any other name is left as it is.
+func calendarFixZones(component *ical.Component) {
+	for name := range component.Props {
+		for _, prop := range calendarZonedProps(component, name) {
+			if fixed := calendarFeedZoneName(prop.Params.Get(ical.ParamTimezoneID)); fixed != "" {
+				prop.Params.Set(ical.ParamTimezoneID, fixed)
+			}
+		}
 	}
 }
 

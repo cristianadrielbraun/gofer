@@ -18660,10 +18660,14 @@ function updateCalendarSyncPresentation() {
     node.dataset.calendarSourceError = state.error || ""
     node.dataset.calendarLastSynced = state.last_synced_at || ""
     node.dataset.calendarNextAttempt = state.next_attempt_at || ""
-    var iconState = state.state === "ok" && !state.last_synced_at ? "pending" : state.state
+    // A calendar that synced has the names of the events it couldn't read as
+    // its error.
+    var unread = state.state === "ok" && state.last_synced_at ? state.error : ""
+    var iconState = unread ? "unread" : state.state === "ok" && !state.last_synced_at ? "pending" : state.state
     node.querySelectorAll("[data-calendar-source-sync-icon]").forEach(function (icon) { icon.hidden = icon.dataset.calendarSourceSyncIcon !== iconState })
     var title = state.state === "syncing" ? goferT("js.calendar.sync.refreshing_one") : state.state === "failed" ?
-      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : state.last_synced_at ?
+      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : unread ?
+      goferT("js.calendar.sync.unread_events", { time: formatCalendarSyncTime(state.last_synced_at, true), events: unread }) : state.last_synced_at ?
       goferT("js.calendar.sync.last", { time: formatCalendarSyncTime(state.last_synced_at, true) }) : goferT("js.calendar.sync.waiting")
     if (state.state === "failed" && state.next_attempt_at) title += " " + goferT("js.calendar.sync.retrying_at", { time: formatCalendarSyncTime(state.next_attempt_at, false) })
     node.title = title

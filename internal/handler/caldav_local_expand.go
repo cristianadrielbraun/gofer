@@ -103,7 +103,7 @@ func rememberCalDAVExpandRefused(collection string) {
 // resource with no series, only dates changed on their own (an invitation to
 // some dates of someone else's series), is read date by date.
 func expandCalDAVResource(budget *calendarReadBudget, data, href, etag string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
-	cal, err := calendarUpdateDecodeICS([]byte(data))
+	cal, err := calDAVDecodeEvents(data)
 	if err != nil {
 		return nil, err
 	}

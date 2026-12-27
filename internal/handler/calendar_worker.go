@@ -272,7 +272,7 @@ func (h *Handler) performCalendarSourceSync(parent context.Context, source stora
 				count++
 			}
 		}
-		err = h.db.ReplaceCalendarEvents(ctx, source.UserID, source.ID, events, start, end)
+		err = h.db.ReplaceCalendarEvents(ctx, source.UserID, source.ID, events, start, end, calendarUnread(source, page.Unread))
 		if err == nil {
 			h.calendarChanges.downloaded(source, tag, began)
 		}

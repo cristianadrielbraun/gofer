@@ -91,8 +91,19 @@ type EventQuery struct {
 	IncludeDeleted bool
 }
 
+// UnreadEvent is an event that couldn't be read, with all its dates.
+type UnreadEvent struct {
+	// RemoteID is the event's RemoteID, or its dates' SeriesRemoteID.
+	RemoteID string
+	Name     string
+	Err      error
+}
+
 type EventPage struct {
-	Events           []RemoteEvent
+	Events []RemoteEvent
+	// Unread are the events the calendar has that couldn't be read. They
+	// aren't in Events, but they weren't deleted either.
+	Unread           []UnreadEvent
 	NextPageToken    string
 	NextSyncCursor   SyncCursor
 	FullSyncRequired bool

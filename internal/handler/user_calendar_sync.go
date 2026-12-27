@@ -227,7 +227,7 @@ func (h *Handler) performUserCalendarSourceSync(parent context.Context, source s
 					publishedCount++
 				}
 			}
-			fetchErr = h.userAccounts.PublishCalendarSync(operation, claim, events, next, guards...)
+			fetchErr = h.userAccounts.PublishCalendarSync(operation, claim, events, calendarUnread(source, page.Unread), next, guards...)
 			if fetchErr == nil {
 				count = publishedCount
 				h.calendarChanges.downloaded(source, tag, began)

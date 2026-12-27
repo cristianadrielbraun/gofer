@@ -70,7 +70,7 @@ func (s *UserAccountStore) ValidateCalendarSync(ctx context.Context, c *UserCale
 
 // Optional publication guards must read central state only. They run inside
 // the local writer transaction, so must never reacquire a user-store lease.
-func (s *UserAccountStore) PublishCalendarSync(ctx context.Context, c *UserCalendarSyncClaim, events []storage.CalendarEvent, next time.Time, extra ...func() error) error {
+func (s *UserAccountStore) PublishCalendarSync(ctx context.Context, c *UserCalendarSyncClaim, events []storage.CalendarEvent, unread storage.CalendarUnread, next time.Time, extra ...func() error) error {
 	guard, err := s.calendarSyncGuard(ctx, c, extra)
 	if err != nil {
 		return err
@@ -85,7 +85,7 @@ func (s *UserAccountStore) PublishCalendarSync(ctx context.Context, c *UserCalen
 		}
 	}
 	return s.WithAccountForUser(ctx, c.service.OwnerID(), c.service.AccountID(), func(_ *AccountStore, db *storage.DB) error {
-		return db.PublishUserCalendarSync(ctx, c.claim, events, next, guard)
+		return db.PublishUserCalendarSync(ctx, c.claim, events, unread, next, guard)
 	})
 }
 

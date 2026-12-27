@@ -60,7 +60,7 @@ func TestCalendarCalDAVInitialOccurrenceMetadata(t *testing.T) {
 				events[0].AllDay, events[0].StartDate = true, "2026-10-30"
 				events[0].StartAt = nil
 			}
-			err := identifyCalDAVInitialOccurrences(davTestContext(t), storage.CalendarSource{RemoteID: server.URL + "/cal/", TimeZone: "Europe/Prague"}, "user", "pass", events)
+			refused, err := identifyCalDAVInitialOccurrences(davTestContext(t), storage.CalendarSource{RemoteID: server.URL + "/cal/", TimeZone: "Europe/Prague"}, "user", "pass", events)
 			switch mode {
 			case "timed", "all-day":
 				if err != nil || events[0].SeriesRemoteID != server.URL+"/cal/first.ics" || !strings.Contains(events[0].RemoteID, "#recurrence=2026-10-30") {
@@ -69,6 +69,11 @@ func TestCalendarCalDAVInitialOccurrenceMetadata(t *testing.T) {
 			case "single":
 				if err != nil || events[0].SeriesRemoteID != "" {
 					t.Fatalf("standalone event reclassified: %+v %v", events[0], err)
+				}
+			case "wrong-uid", "wrong-date":
+				// Only this event can't be told; the others can.
+				if err != nil || refused[server.URL+"/cal/first.ics"] == nil {
+					t.Fatalf("inconsistent event: %v, %v", refused, err)
 				}
 			default:
 				if err == nil {

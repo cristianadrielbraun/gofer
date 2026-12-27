@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -68,17 +69,29 @@ func jmapCalendarEventPage(ctx context.Context, events []jmap.CalendarEvent, col
 		if id == "" {
 			return calendar.EventPage{}, fmt.Errorf("JMAP returned an event without an id")
 		}
-		remote, err := jmapCalendarOccurrences(budget, event, jmapCalendarDAVResource(collection, id), start, end, location)
-		if err != nil {
+		if seen[id] {
+			return calendar.EventPage{}, fmt.Errorf("JMAP returned a duplicate event instance")
+		}
+		seen[id] = true
+		resource := jmapCalendarDAVResource(collection, id)
+		var remote []calendar.RemoteEvent
+		err := calendarStep("read JMAP event "+id, func() (err error) {
+			remote, err = jmapCalendarOccurrences(budget, event, resource, start, end, location)
+			return err
+		})
+		if err := budget.spent(); err != nil {
 			return calendar.EventPage{}, fmt.Errorf("read JMAP event %s: %w", id, err)
 		}
-		for _, occurrence := range remote {
-			if seen[occurrence.RemoteID] {
-				return calendar.EventPage{}, fmt.Errorf("JMAP returned a duplicate event instance")
-			}
-			seen[occurrence.RemoteID] = true
-			page.Events = append(page.Events, occurrence)
+		if err == nil && calendarEventsRepeat(remote) {
+			err = errCalendarEventRepeats
 		}
+		if err != nil {
+			// One event Gofer can't read must not stop the others from syncing.
+			title, _ := event["title"].(string)
+			page.Unread = append(page.Unread, calendar.UnreadEvent{RemoteID: resource, Name: cmp.Or(strings.TrimSpace(title), id), Err: err})
+			continue
+		}
+		page.Events = append(page.Events, remote...)
 	}
 	return page, nil
 }

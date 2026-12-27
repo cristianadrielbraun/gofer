@@ -16,10 +16,10 @@ import (
 )
 
 // calDAVResourceEvents is one event resource of a CalDAV calendar as the
-// server expanded it in the sync window.
+// server expanded it in the sync window, with the data that came from.
 type calDAVResourceEvents struct {
-	href, etag string
-	events     []calendar.RemoteEvent
+	href, etag, data string
+	events           []calendar.RemoteEvent
 }
 
 // expandCalDAVChangedSeries replaces the server's expansion of each series
@@ -105,7 +105,7 @@ func expandCalDAVChangedSeries(ctx context.Context, source storage.CalendarSourc
 // expandCalDAVStoredSeries expands a stored series that has dates changed
 // on their own; ok is false for any other event.
 func expandCalDAVStoredSeries(budget *calendarReadBudget, data, href, etag string, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, bool, error) {
-	cal, err := calendarUpdateDecodeICS([]byte(data))
+	cal, err := calDAVDecodeEvents(data)
 	if err != nil {
 		return nil, false, err
 	}

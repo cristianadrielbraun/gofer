@@ -743,7 +743,9 @@ templ CalendarSourceSyncIndicator(source models.AccountCalendarSource, loading b
 </span>
 			<span data-calendar-source-sync-icon="failed" hidden?={ source.SyncState != "failed" } class="text-destructive">@icon.CircleAlert(icon.Props{Class: "size-3"})
 </span>
-			<span data-calendar-source-sync-icon="ok" hidden?={ source.SyncState != "ok" || source.LastSyncedAt == "" } class="text-emerald-600 dark:text-emerald-400">@icon.Check(icon.Props{Class: "size-3"})
+			<span data-calendar-source-sync-icon="unread" hidden?={ source.SyncState != "ok" || source.LastSyncedAt == "" || source.SyncError == "" } class="text-amber-700 dark:text-amber-300">@icon.CircleAlert(icon.Props{Class: "size-3"})
+</span>
+			<span data-calendar-source-sync-icon="ok" hidden?={ source.SyncState != "ok" || source.LastSyncedAt == "" || source.SyncError != "" } class="text-emerald-600 dark:text-emerald-400">@icon.Check(icon.Props{Class: "size-3"})
 </span>
 			<span data-calendar-source-sync-icon="pending" hidden?={ source.SyncState == "syncing" || source.SyncState == "failed" || (source.SyncState == "ok" && source.LastSyncedAt != "") } class="text-sidebar-foreground">@icon.Clock3(icon.Props{Class: "size-3"})
 </span>

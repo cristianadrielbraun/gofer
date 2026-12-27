@@ -2,15 +2,18 @@ package handler
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -140,8 +143,11 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 		}
 	}
 	page := calendar.EventPage{}
-	seen := make(map[string]bool)
 	var resources []calDAVResourceEvents
+	// One event Gofer can't read must not stop the others from syncing.
+	unread := func(href, data string, err error) {
+		page.Unread = append(page.Unread, calendar.UnreadEvent{RemoteID: href, Name: calDAVEventName(data, href), Err: err})
+	}
 	budget := newCalendarReadBudget(ctx)
 	for _, response := range multi.Responses {
 		if err := ctx.Err(); err != nil {
@@ -173,22 +179,28 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 			return calendar.EventPage{}, err
 		}
 		var events []calendar.RemoteEvent
-		if expandedByServer {
-			events, err = parseCalDAVEvents(href, etag, data, location)
-		} else {
-			var occurrences []jmapOccurrence
-			occurrences, err = expandCalDAVResource(budget, data, href, etag, query.WindowStart, query.WindowEnd, location)
+		err = calendarStep("read CalDAV event "+href, func() (err error) {
+			if expandedByServer {
+				events, err = parseCalDAVEvents(href, etag, data, location)
+				return err
+			}
+			occurrences, err := expandCalDAVResource(budget, data, href, etag, query.WindowStart, query.WindowEnd, location)
 			for _, occurrence := range occurrences {
 				events = append(events, occurrence.remote)
 			}
-		}
+			return err
+		})
 		if errors.Is(err, errCalDAVNoEvents) {
 			continue
 		}
-		if err != nil {
+		if err := budget.spent(); err != nil {
 			return calendar.EventPage{}, fmt.Errorf("read CalDAV event: %w", err)
 		}
-		resources = append(resources, calDAVResourceEvents{href: href, etag: etag, events: events})
+		if err != nil {
+			unread(href, data, err)
+			continue
+		}
+		resources = append(resources, calDAVResourceEvents{href: href, etag: etag, data: data, events: events})
 	}
 	// The server's expansion of a series with dates changed on their own
 	// isn't trusted; Gofer expands those from the stored event.
@@ -197,12 +209,17 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 			return calendar.EventPage{}, err
 		}
 	}
+	stored := make(map[string]string, len(resources))
 	for _, resource := range resources {
+		if _, listed := stored[resource.href]; listed {
+			return calendar.EventPage{}, fmt.Errorf("CalDAV returned a duplicate event instance")
+		}
+		stored[resource.href] = resource.data
+		if calendarEventsRepeat(resource.events) {
+			unread(resource.href, resource.data, errCalendarEventRepeats)
+			continue
+		}
 		for _, event := range resource.events {
-			if seen[event.RemoteID] {
-				return calendar.EventPage{}, fmt.Errorf("CalDAV returned a duplicate event instance")
-			}
-			seen[event.RemoteID] = true
 			page.Events = append(page.Events, event)
 			if len(page.Events) > calendarSyncMaxEvents {
 				return calendar.EventPage{}, fmt.Errorf("CalDAV event traversal exceeded its event limit")
@@ -214,18 +231,73 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 	// standalone event, even when the next recurrence is outside this window.
 	// Gofer's own expansion marks every occurrence already.
 	if expandedByServer {
-		if err := identifyCalDAVInitialOccurrences(ctx, source, username, password, page.Events); err != nil {
+		refused, err := identifyCalDAVInitialOccurrences(ctx, source, username, password, page.Events)
+		if err != nil {
 			return calendar.EventPage{}, err
 		}
+		resourceOf := func(event calendar.RemoteEvent) string { return cmp.Or(event.SeriesRemoteID, event.RemoteID) }
+		seen := make(map[string]bool, len(page.Events))
+		for _, event := range page.Events {
+			if seen[event.RemoteID] {
+				refused[resourceOf(event)] = errCalendarEventRepeats
+			}
+			seen[event.RemoteID] = true
+		}
+		for _, href := range slices.Sorted(maps.Keys(refused)) {
+			unread(href, stored[href], refused[href])
+		}
+		page.Events = slices.DeleteFunc(page.Events, func(event calendar.RemoteEvent) bool { return refused[resourceOf(event)] != nil })
 	}
-	clear(seen)
-	for _, event := range page.Events {
+	return page, nil
+}
+
+// errCalendarEventRepeats is an event that has the same date twice, so one
+// can't be told from the other.
+var errCalendarEventRepeats = errors.New("the event has the same date twice")
+
+func calendarEventsRepeat(events []calendar.RemoteEvent) bool {
+	seen := make(map[string]bool, len(events))
+	for _, event := range events {
 		if seen[event.RemoteID] {
-			return calendar.EventPage{}, fmt.Errorf("CalDAV returned a duplicate initial occurrence")
+			return true
 		}
 		seen[event.RemoteID] = true
 	}
-	return page, nil
+	return false
+}
+
+// calDAVEventName is what to call an event whose data couldn't be read: its
+// title when the data has a line with one, else its file's name.
+func calDAVEventName(data, href string) string {
+	unfolded := strings.NewReplacer("\r\n ", "", "\r\n\t", "", "\n ", "", "\n\t", "").Replace(data)
+	for line := range strings.Lines(unfolded) {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || !strings.EqualFold(strings.SplitN(name, ";", 2)[0], "SUMMARY") {
+			continue
+		}
+		prop := ical.NewProp("SUMMARY")
+		prop.Value = value
+		if title, err := prop.Text(); err == nil && strings.TrimSpace(title) != "" {
+			return title
+		}
+	}
+	if resource, err := url.Parse(href); err == nil {
+		return path.Base(resource.Path)
+	}
+	return href
+}
+
+// calDAVDecodeEvents decodes calendar data to read its events, whose time
+// zones may be named in a way Go doesn't know.
+func calDAVDecodeEvents(data string) (*ical.Calendar, error) {
+	cal, err := calendarUpdateDecodeICS([]byte(data))
+	if err != nil {
+		return nil, err
+	}
+	for _, event := range cal.Events() {
+		calendarFixZones(event.Component)
+	}
+	return cal, nil
 }
 
 // decodeNextCalendar reads the next calendar in data from someone else's
@@ -245,7 +317,7 @@ func decodeNextCalendar(decoder *ical.Decoder) (cal *ical.Calendar, err error) {
 var errCalDAVNoEvents = errors.New("CalDAV calendar data contains no events")
 
 func parseCalDAVEvents(href, etag, data string, location *time.Location) ([]calendar.RemoteEvent, error) {
-	cal, err := calendarUpdateDecodeICS([]byte(data))
+	cal, err := calDAVDecodeEvents(data)
 	if err != nil {
 		return nil, err
 	}
