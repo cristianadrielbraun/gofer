@@ -236,7 +236,7 @@ func calendarCalDAVReadOccurrence(ctx context.Context, source storage.CalendarSo
 		if zone, err := time.LoadLocation(source.TimeZone); err == nil && source.TimeZone != "" {
 			location = zone
 		}
-		if occurrences, err = expandCalDAVResource(data, resolved, etag, windowStart, windowEnd, location); err != nil {
+		if occurrences, err = expandCalDAVResource(newCalendarReadBudget(ctx), data, resolved, etag, windowStart, windowEnd, location); err != nil {
 			return nil, err
 		}
 	}

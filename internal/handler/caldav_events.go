@@ -142,6 +142,7 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 	page := calendar.EventPage{}
 	seen := make(map[string]bool)
 	var resources []calDAVResourceEvents
+	budget := newCalendarReadBudget(ctx)
 	for _, response := range multi.Responses {
 		if err := ctx.Err(); err != nil {
 			return calendar.EventPage{}, err
@@ -176,7 +177,7 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 			events, err = parseCalDAVEvents(href, etag, data, location)
 		} else {
 			var occurrences []jmapOccurrence
-			occurrences, err = expandCalDAVResource(data, href, etag, query.WindowStart, query.WindowEnd, location)
+			occurrences, err = expandCalDAVResource(budget, data, href, etag, query.WindowStart, query.WindowEnd, location)
 			for _, occurrence := range occurrences {
 				events = append(events, occurrence.remote)
 			}

@@ -42,7 +42,7 @@ func listJMAPCalendarEvents(ctx context.Context, source storage.CalendarSource, 
 			return calendar.EventPage{}, fmt.Errorf("load calendar timezone: %w", err)
 		}
 	}
-	return jmapCalendarEventPage(pulled.Events, source.RemoteID, query.WindowStart, query.WindowEnd, location)
+	return jmapCalendarEventPage(ctx, pulled.Events, source.RemoteID, query.WindowStart, query.WindowEnd, location)
 }
 
 // jmapCalendarChangeTag is the change tag of a JMAP calendar: the account's
@@ -59,15 +59,16 @@ func jmapCalendarChangeTag(ctx context.Context, cfg *models.AccountConfig, passw
 // occurrences, with the ids CalDAV ones get: the event's resource URL in the
 // collection, and for an occurrence that with "#recurrence=" and the
 // original start.
-func jmapCalendarEventPage(events []jmap.CalendarEvent, collection string, start, end time.Time, location *time.Location) (calendar.EventPage, error) {
+func jmapCalendarEventPage(ctx context.Context, events []jmap.CalendarEvent, collection string, start, end time.Time, location *time.Location) (calendar.EventPage, error) {
 	page := calendar.EventPage{}
 	seen := make(map[string]bool)
+	budget := newCalendarReadBudget(ctx)
 	for _, event := range events {
 		id := event.ID()
 		if id == "" {
 			return calendar.EventPage{}, fmt.Errorf("JMAP returned an event without an id")
 		}
-		remote, err := jmapCalendarOccurrences(event, jmapCalendarDAVResource(collection, id), start, end, location)
+		remote, err := jmapCalendarOccurrences(budget, event, jmapCalendarDAVResource(collection, id), start, end, location)
 		if err != nil {
 			return calendar.EventPage{}, fmt.Errorf("read JMAP event %s: %w", id, err)
 		}
@@ -77,9 +78,6 @@ func jmapCalendarEventPage(events []jmap.CalendarEvent, collection string, start
 			}
 			seen[occurrence.RemoteID] = true
 			page.Events = append(page.Events, occurrence)
-			if len(page.Events) > calendarSyncMaxEvents {
-				return calendar.EventPage{}, fmt.Errorf("JMAP event traversal exceeded its event limit")
-			}
 		}
 	}
 	return page, nil
@@ -88,8 +86,8 @@ func jmapCalendarEventPage(events []jmap.CalendarEvent, collection string, start
 // jmapCalendarOccurrences reads one JMAP event: the event itself, or the
 // occurrences of a series that overlap the window. A changed occurrence is
 // read from its own VEVENT, wherever it was moved to.
-func jmapCalendarOccurrences(event jmap.CalendarEvent, id string, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
-	expanded, err := jmapCalendarExpand(event, id, start, end, location)
+func jmapCalendarOccurrences(budget *calendarReadBudget, event jmap.CalendarEvent, id string, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
+	expanded, err := jmapCalendarExpand(budget, event, id, start, end, location)
 	if err != nil {
 		return nil, err
 	}
@@ -109,20 +107,65 @@ type jmapOccurrence struct {
 
 // jmapCalendarExpand is jmapCalendarOccurrences with each one's VEVENT, as
 // a CalDAV server's expanded calendar data has them.
-func jmapCalendarExpand(event jmap.CalendarEvent, id string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
+func jmapCalendarExpand(budget *calendarReadBudget, event jmap.CalendarEvent, id string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
 	cal, err := mail.JMAPEventCalendar(event)
 	if err != nil {
 		return nil, err
 	}
-	return expandCalendarSeries(cal.Events(), id, jmapCalendarEventETag(event), start, end, location)
+	return expandCalendarSeries(budget, cal.Events(), id, jmapCalendarEventETag(event), start, end, location)
+}
+
+// calendarReadMaxText caps the text of the events read from one calendar.
+const calendarReadMaxText = 256 << 20
+
+// calendarReadBudget is how much may still be read from one calendar. Every
+// date of a series has its own copy of the series' text, so a small file can
+// hold more than fits in memory.
+type calendarReadBudget struct {
+	ctx          context.Context
+	events, text int
+}
+
+func newCalendarReadBudget(ctx context.Context) *calendarReadBudget {
+	return &calendarReadBudget{ctx: ctx, events: calendarSyncMaxEvents, text: calendarReadMaxText}
+}
+
+// spent is why the calendar can't be read any further: it has too much in it,
+// or took too long. Nil means it can.
+func (b *calendarReadBudget) spent() error {
+	switch {
+	case b.ctx.Err() != nil:
+		return b.ctx.Err()
+	case b.events < 0:
+		return fmt.Errorf("the calendar has more than %d events in the dates Gofer keeps", calendarSyncMaxEvents)
+	case b.text < 0:
+		return errors.New("the calendar's events have too much text for Gofer to keep")
+	}
+	return nil
+}
+
+// take counts an event with that many dates.
+func (b *calendarReadBudget) take(event *ical.Component, dates int) error {
+	size := 0
+	for _, props := range event.Props {
+		for _, prop := range props {
+			size += len(prop.Value)
+		}
+	}
+	b.events -= dates
+	b.text -= size * dates
+	return b.spent()
 }
 
 // expandCalendarSeries reads a stored event, its series first and then its
 // dates changed on their own, as the occurrences that overlap the window,
 // each with its VEVENT, as a CalDAV server's expanded calendar data has
 // them. A changed date is read from its own VEVENT, wherever it was moved.
-func expandCalendarSeries(components []ical.Event, id, etag string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
-	var err error
+// What it reads is taken from budget.
+func expandCalendarSeries(budget *calendarReadBudget, components []ical.Event, id, etag string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
+	if err := budget.spent(); err != nil {
+		return nil, err
+	}
 	master := components[0]
 	overlaps := func(remote calendar.RemoteEvent) bool {
 		if remote.AllDay {
@@ -136,21 +179,20 @@ func expandCalendarSeries(components []ical.Event, id, etag string, start, end t
 		if err != nil || !overlaps(remote) {
 			return nil, err
 		}
+		if err := budget.take(master.Component, 1); err != nil {
+			return nil, err
+		}
 		return []jmapOccurrence{{master.Component, remote}}, nil
 	}
 
 	startProp := master.Props.Get(ical.PropDateTimeStart)
+	if startProp == nil {
+		return nil, errors.New("the repeating event has no start")
+	}
 	allDay := startProp.ValueType() == ical.ValueDate
-	zone := location
-	switch {
-	case allDay:
-		zone = time.UTC
-	case startProp.Params.Get(ical.ParamTimezoneID) != "":
-		if zone, err = time.LoadLocation(startProp.Params.Get(ical.ParamTimezoneID)); err != nil {
-			return nil, err
-		}
-	case len(startProp.Value) > 0 && startProp.Value[len(startProp.Value)-1] == 'Z':
-		zone = time.UTC
+	zone, err := calendarSeriesZone(startProp, location)
+	if err != nil {
+		return nil, err
 	}
 	first, err := master.DateTimeStart(zone)
 	if err != nil {
@@ -165,8 +207,13 @@ func expandCalendarSeries(components []ical.Event, id, etag string, start, end t
 	if allDay {
 		days = int(last.Sub(first).Hours()/24 + 0.5)
 	}
-	set, err := master.RecurrenceSet(zone)
+	// An occurrence that began up to its length before the window still
+	// overlaps it.
+	dates, err := calendar.SeriesDates(master.Component, zone, start.Add(-span-24*time.Hour), end)
 	if err != nil {
+		return nil, err
+	}
+	if err := budget.take(master.Component, len(dates)); err != nil {
 		return nil, err
 	}
 
@@ -183,12 +230,13 @@ func expandCalendarSeries(components []ical.Event, id, etag string, start, end t
 			return nil, err
 		}
 		if overlaps(remote) || (remote.Deleted && remote.StartAt == nil && remote.StartDate == "") {
+			if err := budget.take(component.Component, 1); err != nil {
+				return nil, err
+			}
 			out = append(out, jmapOccurrence{component.Component, remote})
 		}
 	}
-	// An occurrence that began up to its length before the window still
-	// overlaps it.
-	for _, at := range set.Between(start.Add(-span-24*time.Hour), end, true) {
+	for _, at := range dates {
 		occurrence := cloneCalendarComponent(master.Component)
 		for _, name := range []string{ical.PropRecurrenceRule, ical.PropRecurrenceDates, ical.PropExceptionDates, "EXRULE", ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropDuration} {
 			occurrence.Props.Del(name)
@@ -216,6 +264,20 @@ func expandCalendarSeries(components []ical.Event, id, etag string, start, end t
 		}
 	}
 	return out, nil
+}
+
+// calendarSeriesZone is the time zone a series repeats in, which its start
+// names; location is for one that names none.
+func calendarSeriesZone(start *ical.Prop, location *time.Location) (*time.Location, error) {
+	switch {
+	case start.ValueType() == ical.ValueDate:
+		return time.UTC, nil
+	case start.Params.Get(ical.ParamTimezoneID) != "":
+		return time.LoadLocation(start.Params.Get(ical.ParamTimezoneID))
+	case strings.HasSuffix(start.Value, "Z"):
+		return time.UTC, nil
+	}
+	return location, nil
 }
 
 // jmapOccurrenceDate writes an occurrence's date in the form of the series

@@ -218,7 +218,7 @@ func calendarFeedColor(color string) string {
 // calendarFeedEvents reads a feed's events that overlap the window, with
 // recurring ones expanded into their dates. An event Gofer can't read is
 // left out rather than failing the whole calendar, unless none can be read.
-func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
+func calendarFeedEvents(ctx context.Context, feed calendarFeed, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
 	if feed.timezone != "" {
 		if zone, err := time.LoadLocation(calendarFeedZoneName(feed.timezone)); err == nil && zone.String() != "Local" {
 			location = zone // For times written without a zone.
@@ -269,10 +269,11 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 			events = append(events, occurrence.remote)
 		}
 	}
+	budget := newCalendarReadBudget(ctx)
 	for _, uid := range order {
 		entry := byUID[uid]
 		if entry.master != nil {
-			occurrences, err := expandCalendarSeries(append([]ical.Event{*entry.master}, entry.changed...), uid, "", start, end, location)
+			occurrences, err := expandCalendarSeries(budget, append([]ical.Event{*entry.master}, entry.changed...), uid, "", start, end, location)
 			if err != nil {
 				failed++
 				continue
@@ -283,7 +284,7 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 		}
 		// Only some dates of a series, such as an invitation to them.
 		for _, component := range entry.changed {
-			occurrences, err := expandCalendarSeries([]ical.Event{component}, uid, "", start, end, location)
+			occurrences, err := expandCalendarSeries(budget, []ical.Event{component}, uid, "", start, end, location)
 			if err != nil {
 				failed++
 				continue
@@ -292,11 +293,11 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 			add(occurrences)
 		}
 	}
+	if err := budget.spent(); err != nil {
+		return nil, err
+	}
 	if read == 0 && (failed > 0 || total > 0) {
 		return nil, errCalendarFeedEvents
-	}
-	if len(events) > calendarSyncMaxEvents {
-		return nil, fmt.Errorf("the calendar has more than %d events in the dates Gofer keeps", calendarSyncMaxEvents)
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].RemoteID < events[j].RemoteID })
 	return events, nil
@@ -381,7 +382,7 @@ func listCalendarFeedEvents(ctx context.Context, source storage.CalendarSource, 
 		return calendar.EventPage{}, err
 	}
 	location := query.WindowStart.Location()
-	events, err := calendarFeedEvents(feed, query.WindowStart, query.WindowEnd, location)
+	events, err := calendarFeedEvents(ctx, feed, query.WindowStart, query.WindowEnd, location)
 	if err != nil {
 		return calendar.EventPage{}, err
 	}

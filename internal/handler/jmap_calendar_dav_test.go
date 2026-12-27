@@ -200,7 +200,7 @@ func storedJMAPEvents(t *testing.T, store *memCalendarStore, source storage.Cale
 		events = append(events, maps.Clone(store.events[id]))
 	}
 	store.mu.Unlock()
-	page, err := jmapCalendarEventPage(events, source.RemoteID, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC)
+	page, err := jmapCalendarEventPage(t.Context(), events, source.RemoteID, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}

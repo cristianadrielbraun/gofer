@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -212,11 +213,40 @@ func calendarInvitationCheck(invitation *mailInvitation, from, account string, f
 			if _, err := normalizeCalDAVEvent(ical.Event{Component: plain}, "", "", time.UTC); err != nil {
 				return calendarInvitationRefusal("the invitation's date can't be read")
 			}
+			if err := calendarInvitationRepeats(event.Component); err != nil {
+				return calendarInvitationRefusal("the invitation repeats in a way Gofer can't add")
+			}
 		}
 	}
 	invitation.organizer = organizer
 	if organizer != from {
 		invitation.forwardedBy = from
+	}
+	return nil
+}
+
+// calendarInvitationRepeats refuses an invitation whose rule Gofer couldn't
+// read back. Anyone can send one, and once it is in the calendar, reading the
+// calendar would fail each time.
+func calendarInvitationRepeats(event *ical.Component) error {
+	start := event.Props.Get("DTSTART")
+	if event.Props.Get("RRULE") == nil || start == nil {
+		return nil
+	}
+	zone, err := calendarSeriesZone(start, time.UTC)
+	if err != nil {
+		return err
+	}
+	first, err := start.DateTime(zone)
+	if err != nil {
+		return err
+	}
+	// As many months as the background refresh reads, from the first date
+	// and from today.
+	for _, from := range []time.Time{first, time.Now()} {
+		if _, err := calendar.SeriesDates(event, zone, from, from.AddDate(0, 6, 0)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
