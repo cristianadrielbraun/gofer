@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 var (
@@ -236,6 +238,9 @@ func (m *Manager) ChangePassword(ctx context.Context, options PasswordChangeOpti
 			stepUpAt, stepUpMethod, now,
 		); err != nil {
 			return fmt.Errorf("insert changed-password session: %w", err)
+		}
+		if err := storage.KeepWebPushForSession(ctx, tx, current.ID, sessionID); err != nil {
+			return err
 		}
 
 		if _, err := tx.ExecContext(ctx, `

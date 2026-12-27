@@ -4432,6 +4432,14 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	if current := auth.GetCurrentSession(ctx); current != nil && !data.CanRevokeOtherSessions {
+		// A device keeps its notifications when its session runs out of time.
+		if data.CanRevokeOtherSessions, err = h.db.OtherWebPushDevices(ctx, user.ID, current.ID); err != nil {
+			log.Printf("load notification devices for security settings: %v", err)
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
+		}
+	}
 	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
@@ -5061,9 +5069,15 @@ func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The device gets notifications for as long as this sign-in stands.
+	sessionID := ""
+	if session := auth.GetCurrentSession(r.Context()); session != nil {
+		sessionID = session.ID
+	}
 	if err := h.db.SaveWebPushSubscription(r.Context(), storage.WebPushSubscription{
 		Endpoint:  req.Endpoint,
 		UserID:    h.userID(r.Context()),
+		SessionID: sessionID,
 		P256DH:    req.Keys.P256DH,
 		Auth:      req.Keys.Auth,
 		UserAgent: r.UserAgent(),

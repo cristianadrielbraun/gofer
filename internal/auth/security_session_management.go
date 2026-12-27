@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const securitySessionActionReferenceContext = "gofer/auth/security-session-action-reference/v1"
@@ -21,6 +23,9 @@ type SecuritySessionRevocationResult struct {
 	// RevokedAIAccess counts the AI apps and access tokens for the MCP
 	// server that signing out other sessions ended.
 	RevokedAIAccess int64
+	// EndedPushDevices counts the devices that signing out other sessions
+	// stopped notifications on, also when their session had run out of time.
+	EndedPushDevices int64
 }
 
 func (m *Manager) securitySessionActionReference(currentSessionID, targetSessionID string) (string, error) {
@@ -157,6 +162,9 @@ func (m *Manager) RevokeOtherSecuritySessions(
 		if err != nil {
 			return err
 		}
+		if result.EndedPushDevices, err = storage.EndOtherWebPush(ctx, tx, current.UserID, current.ID); err != nil {
+			return err
+		}
 		revoked, err := tx.ExecContext(ctx, `
 			UPDATE sessions
 			SET revoked_at = ?, revoked_by = ?, revocation_reason = ?
@@ -175,7 +183,7 @@ func (m *Manager) RevokeOtherSecuritySessions(
 		if result.RevokedAIAccess, err = revokeMCPAccess(ctx, tx, current.UserID, now); err != nil {
 			return err
 		}
-		if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 {
+		if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 && result.EndedPushDevices == 0 {
 			return nil
 		}
 		return recordUserSessionRevocationEvent(

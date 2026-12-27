@@ -1907,7 +1907,9 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
     last_error TEXT NOT NULL DEFAULT '',
     revision TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    session_id TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_user
@@ -2406,4 +2408,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (174);
+INSERT OR REPLACE INTO schema_version (version) VALUES (175);

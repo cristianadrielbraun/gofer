@@ -67,11 +67,13 @@ func TestPushRevisionMigrationPreservesExistingRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	subs, err := db.ListWebPushSubscriptions(t.Context(), "alice")
-	if err != nil || len(subs) != 1 {
-		t.Fatalf("migrated subscriptions: %v %v", subs, err)
+	// Read as stored: a device from before schema version 175 gets nothing
+	// until it registers again.
+	var sub WebPushSubscription
+	if err := db.Read().QueryRow(`SELECT endpoint, p256dh, auth, user_agent, last_error, revision FROM web_push_subscriptions WHERE user_id = 'alice'`).
+		Scan(&sub.Endpoint, &sub.P256DH, &sub.Auth, &sub.UserAgent, &sub.LastError, &sub.Revision); err != nil {
+		t.Fatalf("migrated subscription: %v", err)
 	}
-	sub := subs[0]
 	if sub.Endpoint != "https://push.example/old" || sub.P256DH != "old-public" || sub.Auth != "old-private" || sub.UserAgent != "old-agent" || sub.LastError != "old-error" || sub.Revision == "" {
 		t.Fatal("existing registration changed or revision missing")
 	}

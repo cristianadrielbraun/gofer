@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 var ErrLocalSessionRevocationTargetInvalid = errors.New("user is not eligible for local session revocation")
@@ -59,6 +61,9 @@ func (m *Manager) RevokeUserSessionsLocally(ctx context.Context, userID string) 
 			return fmt.Errorf("count local operator sessions: %w", err)
 		}
 		if result.RevokedAIAccess, err = revokeMCPAccess(ctx, tx, userID, now); err != nil {
+			return err
+		}
+		if _, err := storage.EndOtherWebPush(ctx, tx, userID, ""); err != nil {
 			return err
 		}
 

@@ -173,7 +173,7 @@ func (h *Handler) handleAPISignOutUser(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	ended := result.RevokedSessions
-	h.writeAdminAPIChanged(w, r, actor, adminAPISignOutChange, person.ID, adminAPIChanged{Changed: ended > 0 || result.RevokedAIAccess > 0, SessionsEnded: &ended})
+	h.writeAdminAPIChanged(w, r, actor, adminAPISignOutChange, person.ID, adminAPIChanged{Changed: ended > 0 || result.RevokedAIAccess > 0 || result.EndedPushDevices > 0, SessionsEnded: &ended})
 }
 
 func (h *Handler) handleAPIResetToken(w http.ResponseWriter, r *http.Request, actor admin.Actor) {
