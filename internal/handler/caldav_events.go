@@ -228,18 +228,26 @@ func listCalDAVCalendarEvents(ctx context.Context, source storage.CalendarSource
 	return page, nil
 }
 
+// decodeNextCalendar reads the next calendar in data from someone else's
+// server, io.EOF after the last. go-ical's parameter parser can panic on a
+// truncated parameter, which is an error here.
+func decodeNextCalendar(decoder *ical.Decoder) (cal *ical.Calendar, err error) {
+	defer func() {
+		if recover() != nil {
+			cal, err = nil, errors.New("the calendar data is malformed")
+		}
+	}()
+	return decoder.Decode()
+}
+
 // errCalDAVNoEvents is a resource with no VEVENT, such as a task some
 // servers return although the query asked for events only.
 var errCalDAVNoEvents = errors.New("CalDAV calendar data contains no events")
 
 func parseCalDAVEvents(href, etag, data string, location *time.Location) ([]calendar.RemoteEvent, error) {
-	decoder := ical.NewDecoder(strings.NewReader(data))
-	cal, err := decoder.Decode()
+	cal, err := calendarUpdateDecodeICS([]byte(data))
 	if err != nil {
 		return nil, err
-	}
-	if _, err := decoder.Decode(); err != io.EOF {
-		return nil, fmt.Errorf("CalDAV event data contains an additional or invalid calendar")
 	}
 	components := cal.Events()
 	if len(components) == 0 {
@@ -480,7 +488,7 @@ func calDAVCalendarTimeZone(data string) string {
 		}
 		return ""
 	}
-	cal, err := ical.NewDecoder(strings.NewReader(data)).Decode()
+	cal, err := decodeNextCalendar(ical.NewDecoder(strings.NewReader(data)))
 	if err != nil {
 		return ""
 	}

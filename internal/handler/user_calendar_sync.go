@@ -57,7 +57,12 @@ func (h *Handler) syncUserCalendarSource(ctx context.Context, source storage.Cal
 		run := &calendarSyncRun{start: start, end: end, done: make(chan struct{})}
 		h.calendarUserSyncRunning[key] = run
 		h.calendarSyncMu.Unlock()
-		count, err := h.performUserCalendarSourceSync(ctx, source, start, end, scheduled, forced)
+		// Whatever happens, the calls waiting for this one must go on.
+		var count int
+		err := calendarStep("calendar sync "+source.ID, func() (err error) {
+			count, err = h.performUserCalendarSourceSync(ctx, source, start, end, scheduled, forced)
+			return err
+		})
 		h.calendarSyncMu.Lock()
 		run.count, run.err = count, err
 		delete(h.calendarUserSyncRunning, key)
@@ -67,8 +72,9 @@ func (h *Handler) syncUserCalendarSource(ctx context.Context, source storage.Cal
 	}
 }
 
-func (p *userCalendarRequest) fetchEvents(ctx context.Context, query calendar.EventQuery) (calendar.EventPage, error) {
+func (p *userCalendarRequest) fetchEvents(ctx context.Context, query calendar.EventQuery) (page calendar.EventPage, err error) {
 	source := p.claim.Source()
+	defer recoverCalendarPanic("calendar sync "+source.ID, &err)
 	switch source.Provider {
 	case "gmail", "outlook":
 		if p.h.userCredentials == nil {

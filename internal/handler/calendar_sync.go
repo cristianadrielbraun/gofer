@@ -119,7 +119,8 @@ func (h *Handler) syncCalendarScopedWindow(ctx context.Context, userID string, s
 	return total, nil
 }
 
-func (h *Handler) fetchCalendarSource(ctx context.Context, source storage.CalendarSource, query calendar.EventQuery, credentials map[string]calendarCredentials) (calendar.EventPage, error) {
+func (h *Handler) fetchCalendarSource(ctx context.Context, source storage.CalendarSource, query calendar.EventQuery, credentials map[string]calendarCredentials) (page calendar.EventPage, err error) {
+	defer recoverCalendarPanic("calendar sync "+source.ID, &err)
 	if h.calendarFetchEvents != nil {
 		return h.calendarFetchEvents(ctx, source, query)
 	}

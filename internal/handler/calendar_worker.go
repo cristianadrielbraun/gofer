@@ -27,11 +27,7 @@ type calendarSyncRun struct {
 func (h *Handler) StartCalendarSync(ctx context.Context) {
 	h.calendarWorkerOnce.Do(func() {
 		go func() {
-			h.runCalendarSyncTick(ctx, time.Now())
-			h.runCalendarIncomingTick(ctx)
-			h.runCalendarInvitationTick(ctx)
-			h.runCalendarMeetDraftCleanupTick(ctx)
-			h.runCalendarTeamsDraftCleanupTick(ctx)
+			h.runCalendarTicks(ctx, time.Now())
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -39,16 +35,29 @@ func (h *Handler) StartCalendarSync(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case now := <-ticker.C:
-					h.runCalendarReminderTick(ctx, now)
-					h.runCalendarSyncTick(ctx, now)
-					h.runCalendarIncomingTick(ctx)
-					h.runCalendarInvitationTick(ctx)
-					h.runCalendarMeetDraftCleanupTick(ctx)
-					h.runCalendarTeamsDraftCleanupTick(ctx)
+					_ = calendarStep("calendar reminders", func() error { h.runCalendarReminderTick(ctx, now); return nil })
+					h.runCalendarTicks(ctx, now)
 				}
 			}
 		}()
 	})
+}
+
+// runCalendarTicks does the calendars' background work once. One kind of work
+// going wrong doesn't keep the others from running.
+func (h *Handler) runCalendarTicks(ctx context.Context, now time.Time) {
+	for _, tick := range []struct {
+		what string
+		run  func(context.Context)
+	}{
+		{"calendar sync", func(ctx context.Context) { h.runCalendarSyncTick(ctx, now) }},
+		{"calendar incoming replies", h.runCalendarIncomingTick},
+		{"calendar invitations from email", h.runCalendarInvitationTick},
+		{"calendar Meet draft cleanup", h.runCalendarMeetDraftCleanupTick},
+		{"calendar Teams draft cleanup", h.runCalendarTeamsDraftCleanupTick},
+	} {
+		_ = calendarStep(tick.what, func() error { tick.run(ctx); return nil })
+	}
 }
 
 func (h *Handler) calendarSyncInterval(ctx context.Context, userID string) time.Duration {
@@ -78,6 +87,14 @@ func calendarBackgroundWindow(now time.Time, location *time.Location) (time.Time
 	return month.AddDate(0, -1, -6), month.AddDate(0, 4, 6)
 }
 
+// calendarSyncJob is a calendar to download, or with check, to ask first
+// whether it changed since mark.
+type calendarSyncJob struct {
+	source storage.CalendarSource
+	check  bool
+	mark   calendarChangeMark
+}
+
 func (h *Handler) runCalendarSyncTick(ctx context.Context, now time.Time) {
 	sources, err := h.db.ListInstanceCalendarSyncSources(ctx)
 	if err != nil {
@@ -89,44 +106,17 @@ func (h *Handler) runCalendarSyncTick(ctx context.Context, now time.Time) {
 	// A calendar due for its refresh is downloaded; one of someone who has
 	// Gofer open is asked every minute whether it changed in between, and
 	// downloaded if it did.
-	type job struct {
-		source storage.CalendarSource
-		check  bool
-		mark   calendarChangeMark
-	}
-	jobs := make(chan job)
+	jobs := make(chan calendarSyncJob)
 	var workers sync.WaitGroup
 	for range 2 {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
 			for job := range jobs {
-				source := job.source
-				settings := h.db.GetUISettings(ctx, source.UserID)
-				start, end := calendarBackgroundWindow(now, viewsCalendarLocation(settings))
-				credentials := make(map[string]calendarCredentials)
-				var err error
-				if job.check {
-					var changed bool
-					changed, err = h.calendarSourceChanged(ctx, source, job.mark, credentials)
-					h.calendarChanges.checked(source, time.Now())
-					if err != nil && ctx.Err() == nil {
-						log.Printf("calendar check %s: %v", source.ID, err)
-					}
-					if err == nil && !changed {
-						continue
-					}
-				}
-				if err == nil {
-					if _, err = h.syncCalendarSource(ctx, source, start, end, !job.check, credentials); err != nil && ctx.Err() == nil {
-						log.Printf("calendar sync %s: %v", source.ID, err)
-					}
-				}
-				if ctx.Err() == nil && source.Provider != storage.CalendarSourceProviderICS && h.calendarListDue(source.AccountID, time.Now(), calendarSourceGone(err)) {
-					if err := h.refreshCalendarList(ctx, source, credentials); err != nil && ctx.Err() == nil {
-						log.Printf("calendar list %s: %v", source.AccountID, err)
-					}
-				}
+				_ = calendarStep("calendar sync "+job.source.ID, func() error {
+					h.runCalendarSyncJob(ctx, job, now)
+					return nil
+				})
 			}
 		}()
 	}
@@ -142,7 +132,7 @@ send:
 		if source.SyncPaused {
 			continue
 		}
-		next := job{source: source}
+		next := calendarSyncJob{source: source}
 		if source.NextAttemptAt != nil && source.NextAttemptAt.After(now) {
 			mark, known := h.calendarChanges.get(source)
 			if !h.syncer.UserActive(source.UserID) || !calendarChangeDue(source, mark, known, now) {
@@ -158,6 +148,37 @@ send:
 	}
 	close(jobs)
 	workers.Wait()
+}
+
+// runCalendarSyncJob refreshes one calendar, and its account's list of
+// calendars when that is due.
+func (h *Handler) runCalendarSyncJob(ctx context.Context, job calendarSyncJob, now time.Time) {
+	source := job.source
+	settings := h.db.GetUISettings(ctx, source.UserID)
+	start, end := calendarBackgroundWindow(now, viewsCalendarLocation(settings))
+	credentials := make(map[string]calendarCredentials)
+	var err error
+	if job.check {
+		var changed bool
+		changed, err = h.calendarSourceChanged(ctx, source, job.mark, credentials)
+		h.calendarChanges.checked(source, time.Now())
+		if err != nil && ctx.Err() == nil {
+			log.Printf("calendar check %s: %v", source.ID, err)
+		}
+		if err == nil && !changed {
+			return
+		}
+	}
+	if err == nil {
+		if _, err = h.syncCalendarSource(ctx, source, start, end, !job.check, credentials); err != nil && ctx.Err() == nil {
+			log.Printf("calendar sync %s: %v", source.ID, err)
+		}
+	}
+	if ctx.Err() == nil && source.Provider != storage.CalendarSourceProviderICS && h.calendarListDue(source.AccountID, time.Now(), calendarSourceGone(err)) {
+		if err := h.refreshCalendarList(ctx, source, credentials); err != nil && ctx.Err() == nil {
+			log.Printf("calendar list %s: %v", source.AccountID, err)
+		}
+	}
 }
 
 // Single-flight per owned source: matching reads join, different windows wait,
@@ -213,7 +234,12 @@ func (h *Handler) syncCalendarSource(ctx context.Context, source storage.Calenda
 		run := &calendarSyncRun{start: start, end: end, done: make(chan struct{})}
 		h.calendarSyncRunning[key] = run
 		h.calendarSyncMu.Unlock()
-		count, err := h.performCalendarSourceSync(ctx, source, start, end, credentials)
+		// Whatever happens, the calls waiting for this one must go on.
+		var count int
+		err := calendarStep("calendar sync "+source.ID, func() (err error) {
+			count, err = h.performCalendarSourceSync(ctx, source, start, end, credentials)
+			return err
+		})
 		h.calendarSyncMu.Lock()
 		run.count, run.err = count, err
 		delete(h.calendarSyncRunning, key)
