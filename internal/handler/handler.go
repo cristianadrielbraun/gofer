@@ -5617,9 +5617,13 @@ func newRemoteResourceDownloader(allowPrivate netguard.PrivatePolicy, pick ...fu
 			return nil, fmt.Errorf("remote resource has unsupported scheme %q", req.URL.Scheme)
 		}
 		req.URL.RawQuery = encodeQueryLikeBrowser(req.URL.RawQuery)
-		// Some image servers refuse requests that only carry the Go library's
-		// own name.
-		req.Header.Set("User-Agent", "Gofer")
+		// Some image servers refuse the Go library's own name, and stricter
+		// ones want the usual form for programs that aren't browsers, together
+		// with the types and languages the request takes. Any will do, so
+		// these say nothing about the reader.
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Gofer)")
+		req.Header.Set("Accept", "*/*")
+		req.Header.Set("Accept-Language", "*")
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, err

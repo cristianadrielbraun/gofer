@@ -64,12 +64,17 @@ func TestRemoteResourceDownloaderRefusesPrivateTargets(t *testing.T) {
 	}
 }
 
-// Some image servers refuse the name Go's library gives itself, so Gofer
-// says who it is, also to the server a redirect leads to.
+// Some image servers refuse the name Go's library gives itself, and some
+// also a request that doesn't say which types and languages it takes. Gofer
+// sends all three, also to the server a redirect leads to.
 func TestRemoteResourceDownloaderNamesGofer(t *testing.T) {
 	pickyServer := func(w http.ResponseWriter, r *http.Request) {
-		if agent := r.UserAgent(); agent != "Gofer" {
+		if agent := r.UserAgent(); agent != "Mozilla/5.0 (compatible; Gofer)" {
 			http.Error(w, "unknown client "+agent, http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Accept") != "*/*" || r.Header.Get("Accept-Language") != "*" {
+			http.Error(w, "incomplete request", http.StatusForbidden)
 			return
 		}
 		if r.URL.Path == "/moved.png" {
