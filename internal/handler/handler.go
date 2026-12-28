@@ -7382,14 +7382,18 @@ func (h *Handler) deleteComposeAttachmentPaths(paths []string) {
 	}
 }
 
-// How validComposeThreadHeaders finds the message a reply answers, in this
-// order. They are two queries because SQLite reads all of an account's
-// messages for one that asks for either ID.
+// How replyParent finds the message a reply answers, in this order. They are
+// two queries because SQLite reads all of an account's messages for one that
+// asks for either ID.
 const (
 	replyParentByProviderID  = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND message_id_normalized = ? LIMIT 1`
 	replyParentBySubmittedID = `SELECT subject, message_id_normalized FROM messages WHERE account_id = ? AND internet_message_id = ? LIMIT 1`
 )
 
+// validComposeThreadHeaders returns the In-Reply-To and References a message
+// sent from accountID gets, or none when it isn't a reply to mail its owner
+// has with the same subject. That mail can be in another of their accounts:
+// Local folders send nothing, and From can be changed while replying.
 func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subject, inReplyToRaw, referencesRaw string) (string, string) {
 	if !message.IsReplyOrForwardSubject(subject) {
 		return "", ""
@@ -7399,28 +7403,59 @@ func (h *Handler) validComposeThreadHeaders(ctx context.Context, accountID, subj
 		return "", ""
 	}
 	parentID := ids[0]
+	accountIDs, err := h.replyParentAccounts(ctx, accountID)
+	if err != nil {
+		log.Printf("list the accounts of account %s's owner for a reply: %v", accountID, err)
+		accountIDs = []string{accountID}
+	}
+	for _, id := range accountIDs {
+		if sentID, ok := h.replyParent(ctx, id, parentID, subject); ok {
+			if sentID != "" && sentID != parentID {
+				referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
+				parentID = sentID
+			}
+			inReplyTo := "<" + parentID + ">"
+			return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+		}
+	}
+	return "", ""
+}
 
+// replyParentAccounts lists the accounts of accountID's owner, that one first.
+func (h *Handler) replyParentAccounts(ctx context.Context, accountID string) ([]string, error) {
+	rows, err := h.db.Read().QueryContext(ctx, `SELECT id FROM accounts
+		WHERE COALESCE(user_id, '') = (SELECT COALESCE(user_id, '') FROM accounts WHERE id = ?)
+		ORDER BY id != ?, id`, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// replyParent looks in one account for the message with parentID that a
+// message with subject answers, and returns the ID its recipients have.
+func (h *Handler) replyParent(ctx context.Context, accountID, parentID, subject string) (sentID string, ok bool) {
 	// The parent's own subject, not its stored normalized_subject: mail
 	// saved before Gofer knew a prefix, such as 答复:, still has it there.
 	// A provider that renames what it sends, as Gmail does, leaves the ID
 	// Gofer submitted in internet_message_id, and its own, the one the
 	// recipients have, in message_id_normalized.
-	var parentSubject, sentID string
+	var parentSubject string
 	err := h.db.Read().QueryRowContext(ctx, replyParentByProviderID, accountID, parentID).Scan(&parentSubject, &sentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = h.db.Read().QueryRowContext(ctx, replyParentBySubmittedID, accountID, "<"+parentID+">").Scan(&parentSubject, &sentID)
 	}
 	parentSubject = message.BaseSubject(parentSubject)
-	if err != nil || parentSubject == "" || parentSubject != message.BaseSubject(subject) {
-		return "", ""
-	}
-	if sentID != "" && sentID != parentID {
-		referencesRaw = strings.ReplaceAll(referencesRaw, "<"+parentID+">", "<"+sentID+">")
-		parentID = sentID
-	}
-
-	inReplyTo := "<" + parentID + ">"
-	return inReplyTo, message.FormatReferences(referencesRaw, inReplyTo)
+	return sentID, err == nil && parentSubject != "" && parentSubject == message.BaseSubject(subject)
 }
 
 func sentSnippet(body, subject string) string {

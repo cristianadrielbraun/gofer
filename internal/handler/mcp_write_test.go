@@ -330,6 +330,38 @@ func TestMCPReplyToASentMessageNamesTheProvidersMessageID(t *testing.T) {
 	}
 }
 
+// Local folders send nothing, so a reply to mail kept there goes out from
+// another account, as one does when From is changed while replying. It still
+// names that mail, or the conversation would split for everyone in it. Mail
+// only somebody else has isn't named.
+func TestReplyNamesMailInAnotherAccountOfTheOwner(t *testing.T) {
+	h, db, _, _ := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	for _, insert := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '')`,
+		`INSERT INTO users (id, username, username_normalized) VALUES ('neighbor', 'neighbor', 'neighbor')`,
+		`INSERT INTO accounts (id, user_id, email_address, display_name, username) VALUES ('neighbor-account', 'neighbor', 'neighbor@example.org', 'Neighbor', 'neighbor')`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := mcpSaveMessage(t, db, "<lunch-2@example.net>", "sam@example.net", []string{"owner@example.com"}, nil)
+	for account, want := range map[string]string{"victim-account": "<lunch-2@example.net>", "owner-local": "<lunch-2@example.net>", "neighbor-account": ""} {
+		if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET account_id = ? WHERE id = ?`, account, id); err != nil {
+			t.Fatal(err)
+		}
+		inReplyTo, references := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Lunch on Friday?", "<lunch-2@example.net>", "<lunch-1@example.net>")
+		if inReplyTo != want || want != "" && references != "<lunch-1@example.net> "+want || want == "" && references != "" {
+			t.Errorf("original in %s: In-Reply-To %q, References %q", account, inReplyTo, references)
+		}
+		// A new subject starts a new conversation, wherever the original is.
+		if inReplyTo, _ := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Dinner", "<lunch-2@example.net>", ""); inReplyTo != "" {
+			t.Errorf("original in %s, other subject: In-Reply-To %q", account, inReplyTo)
+		}
+	}
+}
+
 // Every send and every save of a reply's draft looks its parent up, so that
 // must not read all of the account's mail.
 func TestReplyParentLookupsUseIndexes(t *testing.T) {
