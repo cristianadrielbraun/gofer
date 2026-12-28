@@ -94,9 +94,22 @@ func TestPersonalOwnerManagesOutboundProxies(t *testing.T) {
 		t.Fatal("the settings page doesn't list the proxy, or shows its password")
 	}
 
-	// Editing without a password keeps the saved one; a bad type is refused.
+	// The saved password isn't given to another server, so changing that
+	// needs it again. Other edits keep it, and a bad type is refused.
 	edit := url.Values{"id": {id}, "name": {"Office"}, "type": {"http"}, "host": {"proxy.example.test"}, "port": {"3128"}, "username": {"robin"}, "default": {"yes"}}
 	edit.Set(auth.CSRFFormFieldName, csrfProofFromForm(t, body, savePath))
+	rec = do(http.MethodPost, savePath, edit)
+	if location, err := url.QueryUnescape(rec.Header().Get("Location")); err != nil || !strings.Contains(location, "enter the password again") {
+		t.Fatalf("edit to another server = %d %q, %v", rec.Code, location, err)
+	}
+	if proxy, err := handler.accountStore.ResolveProxyChoice(t.Context(), "", id); err != nil || proxy.Type != "socks5" || proxy.Port != 1080 {
+		t.Fatalf("proxy after a refused edit = %+v, %v", proxy, err)
+	}
+	edit.Set("password", "s3cret")
+	if rec := do(http.MethodPost, savePath, edit); rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "mail_error=") {
+		t.Fatalf("edit with the password = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	edit.Del("password")
 	if rec := do(http.MethodPost, savePath, edit); rec.Code != http.StatusSeeOther || strings.Contains(rec.Header().Get("Location"), "mail_error=") {
 		t.Fatalf("edit = %d %q", rec.Code, rec.Header().Get("Location"))
 	}
