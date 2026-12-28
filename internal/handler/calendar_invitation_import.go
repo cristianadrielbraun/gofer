@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	stdmail "net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ func (e calendarInvitationRefusal) Error() string { return string(e) }
 // mailInvitation is the scheduling message in an email for one event UID.
 type mailInvitation struct {
 	method, organizer string
+	account           string         // The invited account's address.
 	forwardedBy       string         // Who sent it on, when not its organizer.
 	calendar          *ical.Calendar // The message's time zones and its events for the UID.
 }
@@ -217,7 +219,7 @@ func calendarInvitationCheck(invitation *mailInvitation, from, account string, f
 			}
 		}
 	}
-	invitation.organizer = organizer
+	invitation.organizer, invitation.account = organizer, account
 	if organizer != from {
 		invitation.forwardedBy = from
 	}
@@ -251,8 +253,13 @@ func calendarInvitationRepeats(event *ical.Component) error {
 }
 
 // calendarInvitationResource is the invitation as a calendar resource: no
-// METHOD, and none of the organizer's scheduling details.
-func calendarInvitationResource(invitation mailInvitation) *ical.Calendar {
+// METHOD, and none of the organizer's scheduling details. Of its alarms only
+// reminders on the reader's devices stay, since the server sends the others,
+// to whoever they name. The answers of own, the reader's addresses, are those
+// in saved, the calendar's current version of the event, or nil when it has
+// none: the organizer can ask again, but not answer for the reader. A server
+// that schedules would send that answer.
+func calendarInvitationResource(invitation mailInvitation, own []string, saved *ical.Calendar) *ical.Calendar {
 	resource := &ical.Calendar{Component: cloneCalendarComponent(invitation.calendar.Component)}
 	delete(resource.Props, "METHOD")
 	for _, event := range resource.Events() {
@@ -266,13 +273,64 @@ func calendarInvitationResource(invitation mailInvitation) *ical.Calendar {
 			}
 			event.Props[name] = props
 		}
+		var previous *ical.Component
+		if saved != nil {
+			if previous = calendarMeetingComponent(saved, calendarMeetingDateKey(event.Component)); previous == nil {
+				previous = calendarMeetingMaster(saved)
+			}
+		}
+		for _, person := range event.Props["ATTENDEE"] {
+			address := calendarReplyAddress(person.Value)
+			if !slices.Contains(own, address) {
+				continue
+			}
+			answer := "NEEDS-ACTION"
+			if sent := person.Params.Get("PARTSTAT"); previous != nil && sent != "" && !strings.EqualFold(sent, answer) {
+				for _, before := range previous.Props["ATTENDEE"] {
+					if given := before.Params.Get("PARTSTAT"); given != "" && calendarReplyAddress(before.Value) == address {
+						answer = given
+					}
+				}
+			}
+			person.Params.Set("PARTSTAT", answer)
+		}
+		children := event.Children[:0]
+		for _, child := range event.Children {
+			if child.Name != ical.CompAlarm {
+				children = append(children, child)
+			} else if reminder := calendarInvitationReminder(child); reminder != nil {
+				children = append(children, reminder)
+			}
+		}
+		event.Children = children
 	}
 	return resource
 }
 
+// calendarInvitationReminder is an invitation's alarm with only what shows a
+// reminder, or nil when it does something else, such as sending an email.
+func calendarInvitationReminder(alarm *ical.Component) *ical.Component {
+	action, _ := alarm.Props.Text("ACTION")
+	trigger := alarm.Props.Get("TRIGGER")
+	if !strings.EqualFold(strings.TrimSpace(action), "DISPLAY") || trigger == nil {
+		return nil
+	}
+	reminder := ical.NewComponent(ical.CompAlarm)
+	reminder.Props.SetText("ACTION", "DISPLAY")
+	reminder.Props.Set(trigger)
+	if description := alarm.Props.Get("DESCRIPTION"); description != nil {
+		reminder.Props.Set(description)
+	} else {
+		reminder.Props.SetText("DESCRIPTION", "Reminder")
+	}
+	return reminder
+}
+
 // applyCalDAVInvitation adds the invitation to the calendar (existing is
 // empty), or updates or removes the event it is for. It returns the
-// resource written.
+// resource written. An event organized by one of the reader's own addresses,
+// as the calendar server has them, is refused: the server would invite its
+// guests in the reader's name.
 func applyCalDAVInvitation(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, invitation mailInvitation, existing storage.CalendarEvent) (string, error) {
 	if !storage.CalendarSourceMailServer(source.Provider) || !calendarSourceWritable(source) {
 		return "", calendarInvitationRefusal("choose a writable CalDAV calendar")
@@ -283,6 +341,14 @@ func applyCalDAVInvitation(ctx context.Context, source storage.CalendarSource, c
 	// Anyone can forward an invitation; only its organizer can change it.
 	if invitation.forwardedBy != "" && existing.ID != "" {
 		return "", calendarInvitationRefusal("only the organizer can change an event that's already in your calendar")
+	}
+	_, own, err := calDAVResponseCapabilities(ctx, source, credentials.username, credentials.password)
+	if err != nil {
+		return "", err
+	}
+	own = append(own, invitation.account)
+	if slices.Contains(own, invitation.organizer) {
+		return "", calendarInvitationRefusal("you organize this event")
 	}
 	client := calendarDeleteClient(calDAVHTTPTransport)
 	put := func(endpoint string, cal *ical.Calendar, match string) error {
@@ -318,7 +384,7 @@ func applyCalDAVInvitation(ctx context.Context, source storage.CalendarSource, c
 		if _, err := calDAVResponseEndpoint(source, endpoint); err != nil {
 			return "", err
 		}
-		return endpoint, put(endpoint, calendarInvitationResource(invitation), "")
+		return endpoint, put(endpoint, calendarInvitationResource(invitation, own, nil), "")
 	}
 	resource := existing
 	if existing.SeriesRemoteID != "" {
@@ -375,10 +441,10 @@ func applyCalDAVInvitation(ctx context.Context, source storage.CalendarSource, c
 	updated := &ical.Calendar{Component: cloneCalendarComponent(current.Component)}
 	if invitation.method == "REQUEST" && whole {
 		// A new version of the whole event or series replaces it.
-		updated = calendarInvitationResource(invitation)
+		updated = calendarInvitationResource(invitation, own, current)
 	} else {
 		master := calendarMeetingMaster(updated)
-		for _, event := range calendarInvitationResource(invitation).Events() {
+		for _, event := range calendarInvitationResource(invitation, own, current).Events() {
 			key := calendarMeetingDateKey(event.Component)
 			children := updated.Children[:0]
 			for _, child := range updated.Children {
