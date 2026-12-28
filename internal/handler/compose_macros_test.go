@@ -125,7 +125,9 @@ func TestComposeMacrosFromForm(t *testing.T) {
 	}
 	// A mail link with the address macro in it, such as a signature's.
 	const testLink = `{"text":"0-1-2","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}?subject=Lunch"}]}`
-	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, `{"text":"0-1-2","items":[]}`: "", testLink: testLink} {
+	// Any message with a signature says which part it is.
+	const testSignature = `{"text":"0-1-2","items":[],"signature":{"at":2,"length":0,"id":"club","source":"auto","edited":true}}`
+	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
 		if got, err := read(value); err != nil || got != want {
 			t.Errorf("%q = %q, %v", value, got, err)
 		}
@@ -139,6 +141,8 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		`{"text":"a","items":[{"kind":"name","at":0,"length":0}]}`,
 		`{"text":"a","items":[{"kind":"name","at":5,"length":4},{"kind":"date","at":8,"length":2}]}`,
 		`{"text":"a","items":[],"html":"<b>"}`,
+		`{"text":"a","items":[],"signature":{"at":-1,"length":4,"id":"club","source":"auto"}}`,
+		`{"text":"a","items":[],"signature":{"at":0,"length":4,"id":"club","source":"other"}}`,
 		`{"text":"a","items":[],"links":[{"at":0,"href":"https://example.com/{{my-address}}"}]}`,
 		`{"text":"a","items":[],"links":[{"at":0,"href":"mailto:alex@example.com"}]}`,
 		`{"text":"a","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}"},{"at":1,"href":"mailto:{{my-address}}"}]}`,

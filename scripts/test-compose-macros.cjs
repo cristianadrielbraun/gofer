@@ -21,6 +21,9 @@ class Node {
   get siblings() { return this.parentNode ? this.parentNode.childNodes : [this] }
   get nextSibling() { return this.siblings[this.siblings.indexOf(this) + 1] || null }
   get previousSibling() { return this.siblings[this.siblings.indexOf(this) - 1] || null }
+  get nodeName() { return this.tagName || '#text' }
+  contains(node) { for (; node; node = node.parentNode) if (node === this) return true; return false }
+  remove() { if (this.parentNode) this.siblings.splice(this.siblings.indexOf(this), 1); this.parentNode = null }
 }
 class Text extends Node {
   nodeType = 3
@@ -63,6 +66,7 @@ class Element extends Node {
   matches(selector) {
     if (selector === 'a[href]') return this.tagName === 'A' && 'href' in this.attrs
     if (selector === 'a[data-gofer-macro-href]') return this.tagName === 'A' && 'data-gofer-macro-href' in this.attrs
+    if (selector === 'div' || selector === 'img') return this.tagName === selector.toUpperCase()
     if (selector === 'pre') return this.tagName === 'PRE'
     if (selector === 'code') return this.tagName === 'CODE'
     const attr = selector.match(/^\[([\w-]+)\]$/)
@@ -73,6 +77,8 @@ class Element extends Node {
   querySelectorAll(selector) {
     return this.childNodes.flatMap(child => child.nodeType === 1 ? [...(child.matches(selector) ? [child] : []), ...child.querySelectorAll(selector)] : [])
   }
+  insertBefore(node, before) { node.remove(); node.parentNode = this; this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, node) }
+  appendChild(node) { this.insertBefore(node, null) }
   replaceChild(put, old) { put.parentNode = this; this.childNodes[this.childNodes.indexOf(old)] = put }
   cloneNode() { return new Element(this.tagName, this.attrs, this.childNodes.map(child => child.cloneNode(true))) }
   get innerHTML() {
@@ -265,6 +271,44 @@ for (const [href, follows] of [['mailto:work@example.net?subject=%7B%7Bdate%7D%7
   context.refreshComposeMacros(formWith(draft))
   assert.equal(draft.querySelectorAll('a[href]')[0].getAttribute('href'), follows ? 'mailto:alex@example.com?subject=%7B%7Bdate%7D%7D' : href)
 }
+
+// The signature is still the signature in another view or a reopened draft,
+// where only its text is left, so another sender's takes its place.
+const reopen = (from, ...children) => {
+  const target = h('div', {}, ...children)
+  context._restoreComposeMacros(target, context._composeMacroState(from))
+  return target
+}
+const sign = (html, attrs) => {
+  const node = h('div', { 'data-gofer-signature': 'auto', 'data-signature-id': 'club', 'data-signature-html': html, ...attrs })
+  node.innerHTML = html
+  return node
+}
+const kept = editor => editor.querySelectorAll('[data-gofer-signature]').map(node => [node.getAttribute('data-gofer-signature'), node.getAttribute('data-signature-id'), show(node).trim(), context._composeSignatureUnedited(node)])
+const regards = '<p>Regards</p><p>Alex</p>'
+const block = () => { const div = h('div', {}); div.innerHTML = regards; return div }
+let message = h('div', {}, h('p', {}, 'Hi'), sign(regards), h('p', {}, 'Bo wrote:'))
+let again = reopen(message, h('p', {}, 'Hi'), block(), h('p', {}, 'Bo wrote:'))
+assert.deepEqual(kept(again), [['auto', 'club', 'Regards\nAlex', true]])
+assert.equal(again.childNodes[1].hasAttribute('data-gofer-signature'), true)
+assert.equal(context._composeMacroState(again), context._composeMacroState(message))
+// Changed by another app, it's ordinary text.
+assert.deepEqual(kept(reopen(message, h('p', {}, 'Hello'), block(), h('p', {}, 'Bo wrote:'))), [])
+// One changed in the message, or picked by hand, still is.
+message = h('div', {}, h('p', {}, 'Hi'), sign(regards, { 'data-gofer-signature': 'manual', 'data-signature-html': '<p>Regards</p>' }))
+assert.deepEqual(kept(reopen(message, h('p', {}, 'Hi'), block())), [['manual', 'club', 'Regards\nAlex', false]])
+// In plain text and Markdown its lines get a block of their own again, with
+// the macros in them, and no empty line more or less.
+message = h('div', {}, 'Hi', h('br'), h('br'), sign('Regards<br></br>' + macro('name', 'Alex').textContent), 'Bo wrote:')
+again = reopen(message, 'Hi', h('br'), h('br'), 'Regards', h('br'), 'Alex', h('br'), 'Bo wrote:')
+assert.deepEqual(kept(again).map(found => found[2]), ['RegardsAlex'])
+assert.deepEqual(again.childNodes.map(node => node.nodeName), ['#text', 'BR', 'BR', 'DIV', '#text'])
+// A logo alone has no text to know it by, but its image and place.
+message = h('div', {}, h('p', {}, 'Hi'), sign('<img src="cid:logo"></img>'))
+const logo = () => h('div', {}, h('img', { src: 'cid:logo' }))
+assert.equal(kept(reopen(message, h('p', {}, 'Hi'), logo())).length, 1)
+assert.equal(kept(reopen(message, h('p', {}, 'Hi'), logo(), logo())).length, 0, 'not when another image could be it')
+
 // And a change of format, there and back.
 const linkText = change(signed, 'markdown', context._composeNodeMarkdown, 'club')
 assert.match(show(linkText), /\[write\]\(mailto:⟨chess_club\\_@example\.org⟩\?subject/)
@@ -319,6 +363,9 @@ assert.equal(context._makeComposeMacro('name', 'Alex').tagName, 'DATA')
 assert.match(slice('function _composeHTMLForSending(', 'function _composeHTMLForEditor('), /return _sanitizeComposeHTML\(template\.innerHTML\)/)
 assert.match(slice('function sendCompose(', 'function prepareComposeSchedule('), /if \(!readyComposeMacros\(form, new Date\(\)\)\) return\n  _syncComposeFormEditor/)
 assert.match(slice('function scheduleCompose(', 'function composeAddress('), /if \(!readyComposeMacros\(form, scheduledAt\)\) return\n  var params/)
+
+// A saved draft doesn't get another signature when it opens in the page.
+assert.match(slice('function writeComposePane(', 'function collapseToDialog('), /!vals\._skipDefaultSignature && !vals\.draft_id/)
 
 // The page runs only the actions actions.js lists, so everything the compose
 // window's buttons and menus name has to be there.

@@ -28,9 +28,9 @@ const (
 // compose window gives them (_composeMacroKind in app.js).
 var composeMacroKinds = map[string]bool{"name": true, "address": true, "date": true}
 
-// composeMacros says which pieces of a draft's text are macros. The text
-// itself is saved and sent as plain text, so mail apps, and the draft's copy
-// at the provider, never see a macro.
+// composeMacros says which pieces of a draft's text are macros, and which is
+// the signature. The text itself is saved and sent as plain text, so mail
+// apps, and the draft's copy at the provider, never see a macro.
 type composeMacros struct {
 	// Text identifies the text the places are in. The compose window puts
 	// the macros back only while the draft still has that text.
@@ -38,6 +38,21 @@ type composeMacros struct {
 	Items []composeMacro `json:"items"`
 	// Links are the mail links with the address macro in their address.
 	Links []composeMacroLink `json:"links,omitempty"`
+	// Signature is which part of the text is the signature.
+	Signature *composeMacroSignature `json:"signature,omitempty"`
+}
+
+// composeMacroSignature is the signature in a draft: where its text starts
+// and how long it is, counted without spaces, 0 for one with only an image.
+// Source is "auto" for the one the compose window put in by itself and
+// "manual" for one picked by hand, and Edited says whether it was changed in
+// the message. Changing From replaces an unchanged one.
+type composeMacroSignature struct {
+	At     int    `json:"at"`
+	Length int    `json:"length"`
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Edited bool   `json:"edited,omitempty"`
 }
 
 // composeMacroLink is one of the draft's links: which one it is, counted
@@ -95,7 +110,10 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 		}
 		next = link.At + 1
 	}
-	if len(macros.Items) == 0 && len(macros.Links) == 0 {
+	if s := macros.Signature; s != nil && (s.At < 0 || s.Length < 0 || len(s.ID) > 200 || (s.Source != "auto" && s.Source != "manual")) {
+		return nil, errors.New("invalid signature")
+	}
+	if len(macros.Items) == 0 && len(macros.Links) == 0 && macros.Signature == nil {
 		return nil, nil
 	}
 	return json.Marshal(macros)

@@ -22026,60 +22026,70 @@ function _composeTextMark(text) {
   return text.length + "-" + (a >>> 0).toString(16) + "-" + (b >>> 0).toString(16)
 }
 
-// _composeMacroState says which pieces of the message are macros, to keep
-// with a draft: each one's kind and place in the text, and which text that
-// is, and which links have the address macro. It is empty without macros.
-function _composeMacroState(editor) {
-  var macroLinks = _composeMacroLinks(editor)
-  if (!_composeMacros(editor).length && !macroLinks.length) return ""
+// _composeVisiblePlaces is the text of the editor as _composeVisibleText
+// leaves it, and where in it each node starts and ends.
+function _composeVisiblePlaces(editor) {
   var text = ""
-  var items = []
+  var places = new Map()
   ;(function walk(node) {
     for (var child = node.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType === Node.TEXT_NODE) {
-        text += _composeVisibleText(child.nodeValue)
-        continue
-      }
-      var kind = _composeMacroKind(child)
-      if (!kind) {
-        walk(child)
-        continue
-      }
-      var shown = _composeVisibleText(child.textContent)
-      if (shown) items.push({ kind: kind, at: text.length, length: shown.length })
-      text += shown
+      var at = text.length
+      if (child.nodeType === Node.TEXT_NODE) text += _composeVisibleText(child.nodeValue)
+      else walk(child)
+      places.set(child, { at: at, end: text.length })
     }
   })(editor)
-  if (!items.length && !macroLinks.length) return ""
-  var state = { text: _composeTextMark(text), items: items }
+  return { text: text, places: places }
+}
+
+// _composeMacroState says which pieces of the message are macros and which
+// is the signature, to keep with a draft and when the message moves to
+// another view: each one's place in the text, and which text that is, and
+// which links have the address macro. It is empty when there are none.
+function _composeMacroState(editor) {
+  var macros = _composeMacros(editor)
+  var macroLinks = _composeMacroLinks(editor)
+  var signature = existingComposeSignature(editor)
+  if (!macros.length && !macroLinks.length && !signature) return ""
+  var visible = _composeVisiblePlaces(editor)
+  function place(node) {
+    var found = visible.places.get(node)
+    return { at: found.at, length: found.end - found.at }
+  }
+  var state = {
+    text: _composeTextMark(visible.text),
+    items: macros.map(function (macro) {
+      return Object.assign({ kind: _composeMacroKind(macro) }, place(macro))
+    }).filter(function (item) { return item.length > 0 })
+  }
   if (macroLinks.length) {
     var all = Array.prototype.slice.call(editor.querySelectorAll("a[href]"))
     state.links = macroLinks.map(function (link) { return { at: all.indexOf(link), href: link.getAttribute("data-gofer-macro-href") } })
   }
-  return JSON.stringify(state)
+  if (signature) {
+    state.signature = Object.assign(place(signature), {
+      id: signature.getAttribute("data-signature-id") || "",
+      source: signature.getAttribute("data-gofer-signature") === "auto" ? "auto" : "manual"
+    })
+    if (!_composeSignatureUnedited(signature)) state.signature.edited = true
+  }
+  return state.items.length || state.links || state.signature ? JSON.stringify(state) : ""
 }
 
-// _restoreComposeMacros marks the macros _composeMacroState described in a
-// message just put in the editor. When its text isn't the same any more,
-// because another mail app changed the draft, they stay ordinary text.
+// _restoreComposeMacros marks the macros and the signature _composeMacroState
+// described in a message just put in the editor. When its text isn't the
+// same any more, because another mail app changed the draft, they stay
+// ordinary text.
 function _restoreComposeMacros(editor, saved) {
   var state = null
   try { state = saved ? JSON.parse(saved) : null } catch (_) {}
   if (!editor || !state || !Array.isArray(state.items)) return
-  var text = ""
+  var visible = _composeVisiblePlaces(editor)
+  if (_composeTextMark(visible.text) !== state.text) return
   var nodes = []
-  ;(function walk(node) {
-    for (var child = node.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== Node.TEXT_NODE) {
-        walk(child)
-        continue
-      }
-      var shown = _composeVisibleText(child.nodeValue)
-      nodes.push({ node: child, at: text.length, end: text.length + shown.length })
-      text += shown
-    }
-  })(editor)
-  if (_composeTextMark(text) !== state.text) return
+  visible.places.forEach(function (place, node) {
+    if (node.nodeType === Node.TEXT_NODE) nodes.push({ node: node, at: place.at, end: place.end })
+  })
   // Last first, so the places before it stay as they were.
   state.items.slice().reverse().forEach(function (item) {
     var found = nodes.filter(function (piece) { return piece.at <= item.at && item.at + item.length <= piece.end })[0]
@@ -22109,6 +22119,51 @@ function _restoreComposeMacros(editor, saved) {
     if (href.indexOf(parts[0]) !== 0 || href.length < parts[0].length + end.length || href.slice(href.length - end.length) !== end) return
     link.setAttribute("data-gofer-macro-href", saved.href)
   })
+  if (state.signature) _restoreComposeSignature(editor, state.signature)
+}
+
+// _restoreComposeSignature marks the signature again, so that another
+// sender's can take its place instead of being added to it.
+function _restoreComposeSignature(editor, saved) {
+  var end = saved.at + saved.length
+  var places = _composeVisiblePlaces(editor).places
+  function isThere(node) {
+    var place = places.get(node)
+    return place.at === saved.at && place.end === end
+  }
+  // In HTML it is a block with exactly that text, the outer one of several.
+  // One with only an image has to be the only such block there.
+  var blocks = Array.prototype.filter.call(editor.querySelectorAll("div"), function (block) {
+    return isThere(block) && (saved.length > 0 || block.querySelectorAll("img").length > 0)
+  })
+  var outer = blocks.filter(function (block) { return !blocks.some(function (other) { return other !== block && other.contains(block) }) })
+  var signature = outer.length === 1 ? outer[0] : null
+  if (!signature && saved.length > 0) signature = _wrapComposeSignatureLines(editor, places, saved.at, end)
+  if (!signature) return
+  signature.setAttribute("data-gofer-signature", saved.source === "auto" ? "auto" : "manual")
+  signature.setAttribute("data-signature-id", saved.id || "")
+  signature.setAttribute("data-signature-html", saved.edited ? "" : signature.innerHTML)
+}
+
+// _wrapComposeSignatureLines puts the signature's lines of a text message,
+// from at to end in its text, in a block of their own again, or gives null
+// when they aren't whole lines.
+function _wrapComposeSignatureLines(editor, places, at, end) {
+  var nodes = Array.prototype.slice.call(editor.childNodes)
+  function hasText(node) { return places.get(node).end > places.get(node).at }
+  var first = nodes.filter(function (node) { return hasText(node) && places.get(node).at === at })[0]
+  var last = nodes.filter(function (node) { return hasText(node) && places.get(node).end === end })[0]
+  if (!first || !last) return null
+  var before = first.previousSibling
+  var after = last.nextSibling
+  if ((before && !isLineEnd(before)) || (after && !isLineEnd(after))) return null
+  function isLineEnd(node) { return node.nodeName === "BR" || _COMPOSE_TEXT_BLOCK.test(node.nodeName) }
+  var block = document.createElement("div")
+  editor.insertBefore(block, first)
+  nodes.slice(nodes.indexOf(first), nodes.indexOf(last) + 1).forEach(function (node) { block.appendChild(node) })
+  // The block ends its last line by itself.
+  if (after && after.nodeName === "BR") after.remove()
+  return block
 }
 
 // _composeWithMacroWords gives read a copy of the editor with a word in
@@ -30718,7 +30773,8 @@ function writeComposePane(html, vals, fullWidth, instantFullWidth) {
 
   var paneForm = document.getElementById("compose-pane-form")
   _writeComposeFormValues(paneForm, vals, "compose-pane-")
-  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
+  // A saved draft has the signature it was written with, or none.
+  if (!vals || (!vals._skipDefaultSignature && !vals.draft_id)) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
 
   if (vals._ccVisible) {
     var ccField = document.getElementById("pane-cc-field")
