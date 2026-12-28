@@ -7544,7 +7544,12 @@ type messageBulkRequest struct {
 	Permanent bool `json:"permanent,omitempty"`
 	// ForGood deletes the messages for good from whatever folder they are
 	// in, without passing through Trash, as a move that deletes them does.
-	ForGood     bool                    `json:"for_good,omitempty"`
+	ForGood bool `json:"for_good,omitempty"`
+	// AllOrNone is for a caller that has looked up which folder each target
+	// is in and names it: a delete then moves every message from there to
+	// Trash, or with ForGood deletes every one for good, or changes none when
+	// one has left its folder since. Without ForGood it deletes nothing.
+	AllOrNone   bool                    `json:"all_or_none,omitempty"`
 	SearchScope *models.MailSearchScope `json:"search_scope,omitempty"`
 	Targets     []messageBulkTarget     `json:"targets"`
 	State       string                  `json:"state"`
@@ -7870,6 +7875,10 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
 		return
 	}
+	if payload.AllOrNone {
+		h.deleteAllOrNone(w, r, payload)
+		return
+	}
 	ctx := h.messageMutationContext(r.Context())
 	sourceFolderID := strings.TrimSpace(payload.FolderID)
 	targets, err := h.resolveMessageBulkTargets(ctx, payload, sourceFolderID, false)
@@ -7933,6 +7942,94 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		result["kept_trash"] = keptTrash
 	}
 	json.NewEncoder(w).Encode(result)
+}
+
+// deleteAllOrNone is handleDeleteMessages for a request with AllOrNone. The
+// folder a message was found in is checked again by the transaction that
+// changes it, so a message that reaches or leaves Trash meanwhile is a
+// conflict, and is never deleted in place of being moved.
+func (h *Handler) deleteAllOrNone(w http.ResponseWriter, r *http.Request, payload messageBulkRequest) {
+	ctx := storage.WithUserMailAction(h.messageMutationContext(r.Context()), storage.MailActionDelete)
+	targets, err := h.resolveOwnedMessageTargets(ctx, messageBulkTargets(payload), "", false)
+	if err != nil {
+		writeDeleteAllOrNoneError(w, r, err)
+		return
+	}
+	for _, target := range targets {
+		if target.Target.FolderID == "" {
+			http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
+			return
+		}
+	}
+	// Two messages of one conversation, both named, bring each other along.
+	var infos []storage.ThreadMessageMutationInfo
+	var places []storage.MessageInFolder
+	for _, target := range targets {
+		for _, info := range target.Infos {
+			place := storage.MessageInFolder{MessageID: info.MessageID, FolderID: info.FolderID}
+			if !slices.Contains(places, place) {
+				infos, places = append(infos, info), append(places, place)
+			}
+		}
+	}
+	var sends storage.DeletedSendOutcome
+	if payload.ForGood {
+		sends, err = h.db.PermanentlyDeleteFromFoldersAndQueueForUser(ctx, places, h.userID(ctx))
+	} else {
+		sends, err = h.moveAllToTrash(ctx, w, infos)
+	}
+	if err != nil {
+		writeDeleteAllOrNoneError(w, r, err)
+		return
+	}
+	h.signalMessageMutationWorker()
+	h.publishThreadMutation(infos)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"updated": len(targets)}, sends))
+}
+
+// moveAllToTrash moves every message to its mailbox's Trash, or none. One in
+// Trash, or without a Trash to go to, is errMessageTargetNotFound.
+func (h *Handler) moveAllToTrash(ctx context.Context, w http.ResponseWriter, infos []storage.ThreadMessageMutationInfo) (storage.DeletedSendOutcome, error) {
+	var moves []storage.MessageMove
+	accounts := map[string]string{} // by the Trash folder
+	for _, info := range infos {
+		if i := slices.IndexFunc(moves, func(m storage.MessageMove) bool { return m.SourceFolderID == info.FolderID }); i >= 0 {
+			moves[i].MessageIDs = append(moves[i].MessageIDs, info.MessageID)
+			continue
+		}
+		trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, info.AccountID, info.FolderID, "trash")
+		if info.FolderRole == "trash" || missingFolder(w, info.AccountID, "trash", trashFolderID, err) {
+			return storage.DeletedSendOutcome{}, errMessageTargetNotFound
+		}
+		if err != nil {
+			return storage.DeletedSendOutcome{}, err
+		}
+		accounts[trashFolderID] = info.AccountID
+		moves = append(moves, storage.MessageMove{MessageIDs: []int64{info.MessageID}, SourceFolderID: info.FolderID, DestinationFolderID: trashFolderID})
+	}
+	sends, err := h.db.MoveMessageGroupsAndQueueForUser(ctx, moves, h.userID(ctx))
+	if err != nil {
+		return sends, err
+	}
+	for trashFolderID, accountID := range accounts {
+		h.publishMutation(accountID, trashFolderID)
+	}
+	return sends, nil
+}
+
+// writeDeleteAllOrNoneError says that nothing was changed. Only MCP clients
+// read it.
+func writeDeleteAllOrNoneError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, errMessageTargetNotFound), errors.Is(err, sql.ErrNoRows):
+		http.Error(w, "nothing was changed: a message was moved or deleted meanwhile, so look the messages up again", http.StatusConflict)
+	case errors.Is(err, errInvalidMessageTarget), errors.Is(err, errUserMessageMutationUnsupported):
+		writeMessageTargetError(w, r, err)
+	default:
+		log.Printf("delete messages, all or none: %v", err)
+		http.Error(w, "nothing was changed: Gofer could not save the change", http.StatusInternalServerError)
+	}
 }
 
 // handleMoveMessages moves messages to a folder. The destination is either one

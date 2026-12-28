@@ -604,7 +604,6 @@ func TestMCPLimitedTokenMessageInTwoMailboxes(t *testing.T) {
 		{"mark with both mailboxes", []string{own, shared}, "mark_messages", map[string]any{"read": true, "starred": false}, "own-inbox 1 0, support-inbox 1 0"},
 		{"delete its own", []string{own}, "delete_messages", nil, "own-trash 0 0, " + sharedCopy},
 		{"delete the shared mailbox's", []string{shared}, "delete_messages", nil, ownCopy + ", support-trash 1 1"},
-		{"delete the shared mailbox's for good", []string{shared}, "delete_messages", map[string]any{"permanent": true, "confirm": true}, ownCopy},
 		{"move the shared mailbox's", []string{shared}, "move_messages", map[string]any{"folder_id": "support-trash"}, ownCopy + ", support-trash 1 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -622,6 +621,25 @@ func TestMCPLimitedTokenMessageInTwoMailboxes(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("delete the shared mailbox's for good", func(t *testing.T) {
+		_, db, ticket, call := mcpWriteSessionFor(t, []string{shared}, scopes...)
+		mcpTwoCopies(t, db, ticket)
+		read, _, _ := call("read_message", map[string]any{"message_id": ticket})
+		if _, isErr, text := call("delete_messages", toTrash(ticket)); isErr {
+			t.Fatalf("delete_messages: %s", text)
+		}
+		out, isErr, text := call("delete_messages_for_good", forGood(ticket, fmt.Sprint(read["subject"])))
+		if isErr {
+			t.Fatalf("delete_messages_for_good: %s", text)
+		}
+		if result, _ := out["result"].(map[string]any); result["still_in"] != nil {
+			t.Errorf("the answer tells of the other mailbox's copy: %v", result)
+		}
+		if got := mcpCopies(t, db, ticket); got != ownCopy {
+			t.Fatalf("the copies are now %q, want %q", got, ownCopy)
+		}
+	})
 
 	t.Run("mark a folder read", func(t *testing.T) {
 		_, db, ticket, call := mcpWriteSessionFor(t, []string{own}, scopes...)

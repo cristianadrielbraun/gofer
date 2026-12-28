@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -180,23 +181,49 @@ func (db *DB) PermanentlyDeleteMessagesAndQueueForUserOutcome(ctx context.Contex
 	return db.permanentlyDeleteMessagesAndQueue(ctx, messageIDs, folderID, userID)
 }
 
+// MessageInFolder names one message and a folder that shows it.
+type MessageInFolder struct {
+	MessageID int64
+	FolderID  string
+}
+
+// PermanentlyDeleteFromFoldersAndQueueForUser deletes each message for good
+// from the folder named with it, all of them or none: one that isn't in its
+// folder any more is sql.ErrNoRows, and nothing is deleted.
+func (db *DB) PermanentlyDeleteFromFoldersAndQueueForUser(ctx context.Context, messages []MessageInFolder, userID string) (DeletedSendOutcome, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return DeletedSendOutcome{}, fmt.Errorf("message owner is required")
+	}
+	return db.permanentlyDeleteFromFoldersAndQueue(ctx, messages, userID)
+}
+
 func (db *DB) permanentlyDeleteMessagesAndQueue(ctx context.Context, messageIDs []int64, folderID, userID string) (DeletedSendOutcome, error) {
-	messageIDs = uniquePositiveInt64s(messageIDs)
 	folderID = strings.TrimSpace(folderID)
-	if len(messageIDs) == 0 {
+	var messages []MessageInFolder
+	for _, messageID := range uniquePositiveInt64s(messageIDs) {
+		messages = append(messages, MessageInFolder{MessageID: messageID, FolderID: folderID})
+	}
+	if len(messages) == 0 {
 		return DeletedSendOutcome{}, nil
 	}
 	if folderID == "" {
 		return DeletedSendOutcome{}, fmt.Errorf("delete source folder is required")
 	}
+	return db.permanentlyDeleteFromFoldersAndQueue(ctx, messages, userID)
+}
+
+func (db *DB) permanentlyDeleteFromFoldersAndQueue(ctx context.Context, messages []MessageInFolder, userID string) (DeletedSendOutcome, error) {
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
 		return DeletedSendOutcome{}, err
 	}
 	defer tx.Rollback()
 	refreshFolders := map[string]struct{}{}
-	var localDeleted []int64
-	for _, messageID := range messageIDs {
+	var messageIDs, localDeleted []int64
+	for _, message := range messages {
+		messageID, folderID := message.MessageID, message.FolderID
+		messageIDs = append(messageIDs, messageID)
 		var accountID, provider string
 		var sourceUIDValidity int64
 		query := `
@@ -343,6 +370,23 @@ func (db *DB) MoveMessagesAndQueueForUserOutcome(ctx context.Context, messageIDs
 	return db.moveMessagesAndQueue(ctx, messageIDs, sourceFolderID, destinationFolderID, userID)
 }
 
+// MessageMove takes messages from one folder of an account to another.
+type MessageMove struct {
+	MessageIDs                          []int64
+	SourceFolderID, DestinationFolderID string
+}
+
+// MoveMessageGroupsAndQueueForUser makes every move, or none: a message that
+// isn't in its source folder any more is sql.ErrNoRows, and nothing moves. It
+// says what moves into Trash did to sends still waiting on the messages.
+func (db *DB) MoveMessageGroupsAndQueueForUser(ctx context.Context, moves []MessageMove, userID string) (DeletedSendOutcome, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return DeletedSendOutcome{}, fmt.Errorf("message owner is required")
+	}
+	return db.moveMessageGroupsAndQueue(ctx, moves, userID)
+}
+
 func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sourceFolderID, destinationFolderID, userID string) (DeletedSendOutcome, error) {
 	messageIDs = uniquePositiveInt64s(messageIDs)
 	sourceFolderID = strings.TrimSpace(sourceFolderID)
@@ -350,8 +394,14 @@ func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sour
 	if len(messageIDs) == 0 {
 		return DeletedSendOutcome{}, nil
 	}
-	if sourceFolderID == "" || destinationFolderID == "" || sourceFolderID == destinationFolderID {
-		return DeletedSendOutcome{}, fmt.Errorf("different source and destination folders are required")
+	return db.moveMessageGroupsAndQueue(ctx, []MessageMove{{MessageIDs: messageIDs, SourceFolderID: sourceFolderID, DestinationFolderID: destinationFolderID}}, userID)
+}
+
+func (db *DB) moveMessageGroupsAndQueue(ctx context.Context, moves []MessageMove, userID string) (DeletedSendOutcome, error) {
+	for _, move := range moves {
+		if move.SourceFolderID == "" || move.DestinationFolderID == "" || move.SourceFolderID == move.DestinationFolderID {
+			return DeletedSendOutcome{}, fmt.Errorf("different source and destination folders are required")
+		}
 	}
 
 	tx, err := db.Write().BeginTx(ctx, nil)
@@ -360,9 +410,15 @@ func (db *DB) moveMessagesAndQueue(ctx context.Context, messageIDs []int64, sour
 	}
 	defer tx.Rollback()
 
-	refreshFolders, outcome, err := moveMessagesAndQueueTx(ctx, tx, messageIDs, sourceFolderID, destinationFolderID, userID)
-	if err != nil {
-		return DeletedSendOutcome{}, err
+	refreshFolders := map[string]struct{}{}
+	var outcome DeletedSendOutcome
+	for _, move := range moves {
+		folders, sends, err := moveMessagesAndQueueTx(ctx, tx, move.MessageIDs, move.SourceFolderID, move.DestinationFolderID, userID)
+		if err != nil {
+			return DeletedSendOutcome{}, err
+		}
+		maps.Copy(refreshFolders, folders)
+		outcome.Add(sends)
 	}
 
 	if err := tx.Commit(); err != nil {
