@@ -44,6 +44,7 @@ const display = {textContent: ''}
 let signatures = 0
 
 const context = vm.createContext({
+  refreshComposeMacros() {},
   document: {getElementById: id => id === 'compose-from-display' ? display : null},
   Event: class { constructor(type) { this.type = type } },
   getComputedStyle: () => ({marginTop: '0px'}),

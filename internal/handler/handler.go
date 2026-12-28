@@ -6279,6 +6279,11 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		log.Printf("compose: %v", err)
 		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusInternalServerError, message: i18n.T(ctx, "compose.markdown.render_failed")}
 	}
+	macros, err := composeMacrosFromForm(r)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return composeDraftSaveResult{}, &composeRequestError{status: http.StatusBadRequest, message: "invalid form data"}
+	}
 	subject := r.FormValue("subject")
 	snippet := sentSnippet(body, subject)
 	outgoingAttachments, attachmentRows, err := h.collectComposeAttachments(r)
@@ -6328,6 +6333,9 @@ func (h *Handler) saveComposeDraftFromForm(ctx context.Context, r *http.Request)
 		if p, err := h.blobStore.StoreBodyHTML(ctx, accountID, msgID, []byte(htmlBody)); err == nil {
 			htmlPath = p
 		}
+	}
+	if err := h.blobStore.StoreComposeMacros(ctx, accountID, msgID, macros); err != nil {
+		log.Printf("save draft message=%d: macros: %v", msgID, err)
 	}
 	_ = h.db.UpdateMessageBodyInternal(ctx, msgID, textPath, htmlPath, "", snippet, 0)
 	_ = h.db.ReplaceAttachmentsInternal(ctx, msgID, attachmentRows)
@@ -6943,6 +6951,8 @@ func (h *Handler) handleGetDraft(w http.ResponseWriter, r *http.Request) {
 		"html_body":     email.HTMLBody,
 		// A draft written in Markdown opens in Markdown again.
 		"compose_format": composeDraftFormat(email.TextBody, email.HTMLBody),
+		"compose_macros": h.draftMacros(r.Context(), localID),
+		"scheduled_for":  h.draftScheduledFor(r.Context(), localID),
 		"in_reply_to":    email.InReplyTo,
 		"references":     email.References,
 		"attachments":    attachments,

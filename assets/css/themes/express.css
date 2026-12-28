@@ -2045,6 +2045,11 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
   --xp-icon-paths: hidden;
 }
 
+[data-theme="express"] svg[data-lucide="braces"] {
+  --xp-icon: url("/assets/icons/express/braces.svg");
+  --xp-icon-paths: hidden;
+}
+
 [data-theme="express"] svg[data-lucide="tag"] {
   --xp-icon: url("/assets/icons/express/tag.svg");
   --xp-icon-paths: hidden;

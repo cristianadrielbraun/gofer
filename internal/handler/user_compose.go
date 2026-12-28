@@ -139,6 +139,11 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 		log.Printf("compose: %v", err)
 		return fail(500, i18n.T(ctx, "compose.markdown.render_failed"))
 	}
+	macros, err := composeMacrosFromForm(r)
+	if err != nil {
+		log.Printf("compose: %v", err)
+		return fail(400, "invalid form data")
+	}
 	attachments, _, err := h.collectComposeAttachments(r)
 	if err != nil {
 		return fail(404, err.Error())
@@ -188,6 +193,9 @@ func (h *Handler) saveUserComposeDraft(ctx context.Context, r *http.Request) (co
 			if err != nil {
 				return c, err
 			}
+		}
+		if err := candidate.StoreComposeMacros(ctx, accountID, id, macros); err != nil {
+			return c, err
 		}
 		msg.Attachments = append([]message.OutgoingAttachment(nil), attachments...)
 		for i, a := range attachments {

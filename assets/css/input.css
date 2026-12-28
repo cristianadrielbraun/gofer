@@ -1275,6 +1275,21 @@
   text-underline-offset: 2px;
 }
 
+/* A macro in the message: the text recipients get, marked while writing.
+   One with nothing to show is marked as a problem, as it stops sending. */
+.compose-rich-editor [data-gofer-macro] {
+  padding: 0.05em 0.2em;
+  border-radius: calc(var(--radius) * 0.4);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.compose-rich-editor [data-gofer-macro][data-compose-macro-empty] {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+}
+
 [data-compose-draft-button] [data-compose-draft-label] {
   display: inline-block;
 }

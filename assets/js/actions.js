@@ -98,6 +98,7 @@
     "handleMailSidebarSyncStart",
     "handleReply",
     "includeComposeRemoteImages",
+    "insertComposeMacro",
     "labelsDialogSearchKeydown",
     "manageFolderAction",
     "markNotSpam",

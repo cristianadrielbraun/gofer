@@ -266,6 +266,7 @@ templ ComposeToolbar() {
 		}
 		@composeFoldPart("10", composeAllFormats) {
 			@composeToolButton(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
+			@composeMacroMenu()
 		}
 		@composeFoldPart("2", composeMarkdownToo) {
 			@composeToolbarSeparator()
@@ -544,6 +545,27 @@ templ composeTableGrid() {
 	</div>
 }
 
+// composeMacroMenu inserts a macro: a piece of text Gofer keeps up to date
+// until the message goes out, such as the name in From.
+templ composeMacroMenu() {
+	@composeMenuTooltip(i18n.T(ctx, "compose.format.macro")) {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				@composeMenuButton(i18n.T(ctx, "compose.format.macro"), icon.Braces(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet min-w-40 normal-case tracking-normal"}) {
+					@composeMacroItems()
+				}
+			}
+		</div>
+	}
+}
+
+templ composeMacroItems() {
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","name"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","address"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","date"]`})
+}
+
 // composeOverflowMenu holds the tools that no longer fit in the toolbar;
 // app.js shows each section as its part folds away.
 templ composeOverflowMenu() {
@@ -615,6 +637,10 @@ templ composeOverflowMenu() {
 						}
 						@composeOverflowSection("10", composeAllFormats) {
 							@composeMenuItem(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "compose.format.macro") }
+							}
+							@composeMacroItems()
 						}
 						@composeOverflowSection("2", composeMarkdownToo) {
 							@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
@@ -650,6 +676,8 @@ templ ComposeRichEditor() {
 		<textarea name="body" class="hidden" data-compose-plain></textarea>
 		<textarea name="html_body" class="hidden" data-compose-html></textarea>
 		<input type="hidden" name="compose_format" value="html" data-compose-format-field/>
+		// Which pieces of the text are macros, kept with a draft (app.js).
+		<input type="hidden" name="compose_macros" value="" data-compose-macros-field/>
 		<div
 			class="compose-rich-editor min-h-[190px] h-full px-3 py-2 text-sm leading-6 outline-none"
 			contenteditable="true"

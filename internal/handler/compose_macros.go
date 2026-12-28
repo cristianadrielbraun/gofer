@@ -1,0 +1,121 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/store"
+)
+
+// composeMacrosMaxBytes and composeMacrosMaxItems bound what a draft keeps
+// about its macros: far more than anyone writes, so they only turn away
+// what the compose window didn't make.
+const (
+	composeMacrosMaxBytes = 64 << 10
+	composeMacrosMaxItems = 1000
+)
+
+// composeMacroKinds are the macros a message can have, by the names the
+// compose window gives them (_composeMacroKind in app.js).
+var composeMacroKinds = map[string]bool{"name": true, "address": true, "date": true}
+
+// composeMacros says which pieces of a draft's text are macros. The text
+// itself is saved and sent as plain text, so mail apps, and the draft's copy
+// at the provider, never see a macro.
+type composeMacros struct {
+	// Text identifies the text the places are in. The compose window puts
+	// the macros back only while the draft still has that text.
+	Text  string         `json:"text"`
+	Items []composeMacro `json:"items"`
+}
+
+// composeMacro is one macro: its kind, and where its text starts and how
+// long it is, counted without spaces.
+type composeMacro struct {
+	Kind   string `json:"kind"`
+	At     int    `json:"at"`
+	Length int    `json:"length"`
+}
+
+// composeMacrosFromForm reads the macros of the draft a form saves, as the
+// file to keep beside its body. It is empty when the draft has none, and an
+// error when the field isn't what the compose window writes.
+func composeMacrosFromForm(r *http.Request) ([]byte, error) {
+	value := strings.TrimSpace(r.FormValue("compose_macros"))
+	if value == "" {
+		return nil, nil
+	}
+	if len(value) > composeMacrosMaxBytes {
+		return nil, errors.New("too much about macros")
+	}
+	var macros composeMacros
+	decoder := json.NewDecoder(strings.NewReader(value))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&macros); err != nil {
+		return nil, fmt.Errorf("read macros: %w", err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("read macros: more than one value")
+	}
+	if macros.Text == "" || len(macros.Text) > 64 || len(macros.Items) > composeMacrosMaxItems {
+		return nil, errors.New("invalid macros")
+	}
+	end := 0
+	for _, item := range macros.Items {
+		if !composeMacroKinds[item.Kind] || item.At < end || item.Length < 1 || item.Length > composeMacrosMaxBytes {
+			return nil, errors.New("invalid macro")
+		}
+		end = item.At + item.Length
+	}
+	if len(macros.Items) == 0 {
+		return nil, nil
+	}
+	return json.Marshal(macros)
+}
+
+// draftMacros returns what a draft keeps about its macros, or "" when it has
+// none. A file that can't be read is logged and counts as none: the draft
+// opens with its macros as plain text rather than not at all.
+func (h *Handler) draftMacros(ctx context.Context, messageID int64) string {
+	textPath, htmlPath, err := h.db.GetMessageBodyPaths(ctx, messageID)
+	if err != nil {
+		log.Printf("open draft message=%d: macros: %v", messageID, err)
+		return ""
+	}
+	path := textPath.String
+	if path == "" {
+		path = htmlPath.String
+	}
+	if path == "" {
+		return ""
+	}
+	data, err := store.ReadComposeMacros(path)
+	if err != nil {
+		log.Printf("open draft message=%d: macros: %v", messageID, err)
+		return ""
+	}
+	return string(bytes.TrimSpace(data))
+}
+
+// draftScheduledFor is when a draft waiting as a scheduled message goes out,
+// or "" for any other draft. Its date macros show that day.
+func (h *Handler) draftScheduledFor(ctx context.Context, messageID int64) string {
+	send, err := h.db.OutgoingSendForMessageInternal(ctx, messageID)
+	if err != nil {
+		log.Printf("open draft message=%d: scheduled send: %v", messageID, err)
+		return ""
+	}
+	if send == nil || !send.IsScheduled || send.Status != storage.OutgoingSendPending {
+		return ""
+	}
+	return send.SendAfter.UTC().Format(time.RFC3339)
+}

@@ -13,7 +13,7 @@ Each icon keeps its Tango name with its pixel size appended, for example
 `internet-mail-16.png`. The files were copied unchanged apart from removing
 embedded metadata.
 
-`star.svg`, `tag.svg`, `tags.svg`, `mail.svg`, `user.svg`, `map-pin.svg`,
+`star.svg`, `braces.svg`, `tag.svg`, `tags.svg`, `mail.svg`, `user.svg`, `map-pin.svg`,
 `clock.svg`, `phone.svg`, `cards.svg`, `table.svg`, `focus.svg`, `eye.svg`, `chart-pie.svg`, `mail-unread.svg` and `mail-read.svg` are not from Tango, which has no matching icons. They were drawn
 for this project in Tango's style and palette, and are covered by the
 project's own license.

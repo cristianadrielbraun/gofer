@@ -85,7 +85,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     renderComposeAttachments: noop, renderComposeRecipientFields: noop, readComposeAttachments: noop, readComposeInlineImages: noop,
     _setComposeDraftButtonState: noop, updateComposeSendState: noop, _updateComposeBtn: noop, _showComposeOptionalFields: noop,
     _markComposeDirty(form) { form.dataset.composeDirty = 'true' }, _setComposeSending: noop,
-    finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
+    finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true, readyComposeMacros: () => true, refreshComposeMacros() {},
     composeOneTimeFromError: () => '', syncComposeOneTimeFrom: noop, syncComposeEditor: noop,
     mailListOnlyReaderOpen: () => false, composeOpeningHTML: () => '', focusComposePrefill: noop, applyComposeFullWidthInstant: noop,
     requestAnimationFrame: fn => fn(), openComposeDialog() { open = true }, composeDialogOpen: () => open,
