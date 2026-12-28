@@ -140,6 +140,8 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		}
 	}
 
+	rootType, _, _ := header.ContentType()
+	rootMultipart := strings.HasPrefix(rootType, "multipart/")
 	attID := int64(0)
 	for {
 		part, err := msgReader.NextPart()
@@ -165,6 +167,18 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			}
 
 			switch {
+			case strings.HasPrefix(ct, "text/") && ct != "text/html" && ct != "text/calendar" && inlineTextFilename(h, rootMultipart) != "":
+				// A named text file is a separate file, not part of the message body.
+				filename := inlineTextFilename(h, rootMultipart)
+				attID++
+				bp, storeErr := blobStore.StoreAttachment(ctx, accountID, localID, attID, filename, bytes.NewReader(content))
+				if storeErr != nil {
+					parsed.ParseError = fmt.Errorf("store inline text attachment: %w", storeErr)
+					continue
+				}
+				parsed.Attachments = append(parsed.Attachments, AttachmentMeta{
+					Filename: filename, ContentType: ct, BlobPath: bp, Size: int64(len(content)),
+				})
 			case ct == "text/plain":
 				parsed.TextBody = string(content)
 			case ct == "text/html":
@@ -258,6 +272,15 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		}
 	}
 
+	if rootMultipart {
+		entity, textErr := readEntity(bytes.NewReader(raw))
+		if entity != nil && (textErr == nil || message.IsUnknownCharset(textErr)) {
+			// Errors reading the MIME parts were already recorded by the loop above.
+			// Keep any readable text that came before a malformed part.
+			parsed.TextBody, _ = extractTextFromEntity(entity, 0)
+		}
+	}
+
 	parsed.HTMLBody, err = ExtractHTMLBody(bytes.NewReader(raw))
 	if err != nil {
 		parsed.ParseError = fmt.Errorf("parse HTML body: %w", err)
@@ -275,6 +298,78 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	parsed.Snippet = GenerateSnippet(parsed.TextBody, parsed.HTMLBody)
 
 	return parsed, nil
+}
+
+// inlineTextFilename returns the file name of a named text part inside a
+// multipart message. A single-part message remains the message body.
+func inlineTextFilename(h *mail.InlineHeader, multipart bool) string {
+	if !multipart {
+		return ""
+	}
+	filename, _ := (&mail.AttachmentHeader{Header: h.Header}).Filename()
+	return filename
+}
+
+// extractTextFromEntity joins text fragments in mixed multiparts and selects
+// one representation from multipart/alternative, as extractHTMLFromEntity does.
+func extractTextFromEntity(entity *message.Entity, depth int) (string, error) {
+	multipartReader := partsReader(entity)
+	if multipartReader == nil {
+		disposition, _, _ := entity.Header.ContentDisposition()
+		if disposition == "attachment" {
+			return "", nil
+		}
+		ct, _, _ := entity.Header.ContentType()
+		if !strings.HasPrefix(ct, "text/") || ct == "text/html" || ct == "text/calendar" {
+			return "", nil
+		}
+		if inlineTextFilename(&mail.InlineHeader{Header: entity.Header}, true) != "" {
+			return "", nil
+		}
+		content, err := io.ReadAll(entity.Body)
+		if err != nil {
+			return "", fmt.Errorf("read text part: %w", err)
+		}
+		return string(content), nil
+	}
+
+	if depth >= maxPartDepth {
+		return "", errPartDepth
+	}
+	ct, _, _ := entity.Header.ContentType()
+	selectAlternative := ct == "multipart/alternative"
+	var selected strings.Builder
+	for {
+		part, err := nextEntity(multipartReader)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			if message.IsUnknownCharset(err) {
+				if part == nil {
+					continue
+				}
+			} else {
+				return selected.String(), fmt.Errorf("read MIME part: %w", err)
+			}
+		}
+		body, err := extractTextFromEntity(part, depth+1)
+		if body != "" {
+			if selectAlternative {
+				// MIME alternatives are ordered from least to most preferred.
+				selected.Reset()
+			} else if selected.Len() > 0 {
+				if !strings.HasSuffix(selected.String(), "\n") {
+					selected.WriteString("\n")
+				}
+			}
+			selected.WriteString(body)
+		}
+		if err != nil {
+			return selected.String(), err
+		}
+	}
+	return selected.String(), nil
 }
 
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
