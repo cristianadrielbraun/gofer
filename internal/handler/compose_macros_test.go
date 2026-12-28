@@ -127,9 +127,11 @@ func TestComposeMacrosFromForm(t *testing.T) {
 	const testLink = `{"text":"0-1-2","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}?subject=Lunch"}]}`
 	// Any message with a signature says which part it is.
 	const testSignature = `{"text":"0-1-2","items":[],"signature":{"at":2,"length":0,"id":"club","source":"auto","edited":true}}`
+	// A reply knows who wrote the message it answers, with no macro yet.
+	const testOriginal = `{"text":"0-1-2","items":[],"original":{"name":"","address":"kim@example.com"}}`
 	// Who the message goes to, however many, and its subject.
 	const testFields = `{"text":"0-1-2","items":[{"kind":"to","at":0,"length":90000},{"kind":"cc","at":90000,"length":3},{"kind":"subject","at":90003,"length":5}]}`
-	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, testFields: testFields, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
+	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, testFields: testFields, testOriginal: testOriginal, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
 		if got, err := read(value); err != nil || got != want {
 			t.Errorf("%q = %q, %v", value, got, err)
 		}
@@ -144,6 +146,7 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		`{"text":"a","items":[{"kind":"name","at":0,"length":0}]}`,
 		`{"text":"a","items":[{"kind":"name","at":5,"length":4},{"kind":"date","at":8,"length":2}]}`,
 		`{"text":"a","items":[],"html":"<b>"}`,
+		`{"text":"a","items":[],"original":{"name":"","address":""}}`,
 		`{"text":"a","items":[],"signature":{"at":-1,"length":4,"id":"club","source":"auto"}}`,
 		`{"text":"a","items":[],"signature":{"at":0,"length":4,"id":"club","source":"other"}}`,
 		`{"text":"a","items":[],"links":[{"at":0,"href":"https://example.com/{{my-address}}"}]}`,

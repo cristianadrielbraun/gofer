@@ -134,6 +134,7 @@ vm.runInContext([
   slice('var _COMPOSE_TEXT_BLOCK =', 'function _composeHTMLText('),
   slice('function _composeMarkdownText(', '// _composeTableMarkdown writes'),
   slice('function _composeTextPieces(', '// _composeMarkdownModel is'),
+  slice('function _composeRecipientEmail(', 'function _isComposeRecipientValid('),
   slice('function _scanComposeRecipients(', '// _composeRecipientHasSeparator says'),
   slice('function _composeRecipientValueInput(', 'function _makeComposeRecipientChip('),
 ].join('\n'), context)
@@ -141,6 +142,7 @@ vm.runInContext([
 const accounts = [
   { accountId: 'home', accountName: 'Alex Example', accountEmail: 'alex@example.com' },
   { accountId: 'home', identityId: 'club', identityName: 'Alex (Chess_Club)', identityEmail: 'chess_club_@example.org' },
+  { accountId: 'home', identityId: 'desk', identityName: 'Alex', identityEmail: 'alex@example.org', identityReplyTo: '"Desk, Front" <desk@example.org>, team@example.org' },
   { accountId: 'work', accountName: '', accountEmail: 'work@example.net' },
 ]
 const formWith = (editor, more = {}) => ({
@@ -152,7 +154,8 @@ const formWith = (editor, more = {}) => ({
     assert.notEqual(name, 'bcc', 'who is in Bcc is never read')
     return name === 'account_id' ? { value: this.account } : name in this.fields ? this.fields[name] : null
   },
-  querySelectorAll: () => accounts.map(dataset => ({ dataset })),
+  original: { hidden: true },
+  querySelectorAll(selector) { return selector === '[data-compose-original-item]' ? [this.original] : accounts.map(dataset => ({ dataset })) },
   ...more,
 })
 const day = new Date('2026-12-28T10:00:00Z')
@@ -234,6 +237,57 @@ const addressed = h('div', {}, h('p', {}, 'Hi ', macro('to', 'Sam Example'), ', 
 const readdressed = h('div', {}, h('p', {}, 'Hi Sam Example, Lunch'))
 context._restoreComposeMacros(readdressed, context._composeMacroState(addressed))
 assert.equal(show(readdressed), show(addressed))
+// To and Cc together name everyone once, never anyone in Bcc.
+const everyone = h('div', {}, macro('recipients', ''))
+form = formWith(everyone, { fields: { to: { value: 'Sam Example <sam@example.com>, kim@example.com' }, cc: { value: 'Lee <lee@example.com>, "Sam E." <SAM@example.com>' } } })
+context.refreshComposeMacros(form, day)
+assert.equal(show(everyone), '⟨Sam Example, kim@example.com, Lee⟩')
+form.fields = { to: { value: '' }, cc: { value: '' } }
+status.length = 0
+assert.equal(context.readyComposeMacros(form, day), false)
+assert.match(status[0], /^failed: js\.compose\.macro\.empty_recipients /)
+
+// Where replies go: the identity's own address for them, or else From.
+const replies = h('div', {}, macro('reply_to', ''))
+for (const [more, want] of [[{ identity: 'desk' }, 'desk@example.org, team@example.org'], [{ identity: 'club' }, 'chess_club_@example.org'], [{}, 'alex@example.com'], [{ oneTime: { name: 'Sales', email: 'sales@example.com' } }, 'sales@example.com']]) {
+  context.refreshComposeMacros(formWith(replies, more), day)
+  assert.equal(show(replies), `⟨${want}⟩`)
+}
+
+// Who wrote the message a reply or forward is about. A draft keeps it, also
+// without a macro and when another app changed its text.
+const answer = h('div', {}, 'Thanks ', macro('original_sender', ''))
+form = formWith(answer)
+context._setComposeOriginal(form, { name: 'Kim  Example', address: 'kim@example.com' })
+assert.equal(form.original.hidden, false)
+context.refreshComposeMacros(form, day)
+assert.equal(show(answer), 'Thanks ⟨Kim Example⟩')
+const kim = context._composeOriginalFromState(context._composeMacroState(h('div', {}, 'Hi'), form._composeOriginal))
+assert.deepEqual({ ...kim }, { name: 'Kim  Example', address: 'kim@example.com' })
+context._setComposeOriginal(form, { address: 'kim@example.com' })
+context.refreshComposeMacros(form, day)
+assert.equal(show(answer), 'Thanks ⟨kim@example.com⟩')
+// A message of its own has none: the menu leaves it out, and one from a
+// signature stops it.
+for (const none of [null, undefined, { name: '', address: '' }, context._composeOriginalFromState('{'), context._composeOriginalFromState('')]) {
+  context._setComposeOriginal(form, none)
+  assert.equal(form.original.hidden, true)
+}
+status.length = 0
+assert.equal(context.readyComposeMacros(form, day), false)
+assert.match(status[0], /^failed: js\.compose\.macro\.empty_original /)
+assert.equal(context._composeMacroState(h('div', {}, 'Hi'), form._composeOriginal), '')
+assert.match(slice('function composeValuesFromSource(', 'function focusComposePrefill('), /_original: \{ name: source\.from_name \|\| "", address: source\.from_email \|\| "" \}/)
+const filled = slice('function _writeComposeFormValues(', 'function expandToPane(')
+assert.ok(filled.indexOf('_setComposeOriginal(form, vals._original || ') > 0 && filled.indexOf('_setComposeOriginal(') < filled.indexOf('_setComposeEditorValue('))
+
+// Every macro in the menus is one Gofer knows, with a code for signatures.
+const menu = fs.readFileSync(path.join(__dirname, '../internal/views/compose.templ'), 'utf8').match(/templ composeMacroItems\([^]*?\n}\n/)[0]
+const kinds = [...menu.matchAll(/","\$this","(\w+)"\]`/g)].map(match => match[1])
+assert.deepEqual([...kinds].sort(), Object.values(context._COMPOSE_MACRO_CODES).sort())
+const goKinds = fs.readFileSync(path.join(__dirname, '../internal/handler/compose_macros.go'), 'utf8').match(/composeMacroKinds = map\[string\]bool\{([^}]*)\}/)[1]
+assert.deepEqual([...goKinds.matchAll(/"(\w+)"/g)].map(match => match[1]).sort(), [...kinds].sort())
+
 // Typing the subject is what updates it, and without anyone to send to, that
 // is what the message says, not that To is empty.
 assert.match(source, /if \(event\.target\.name === "subject"\) refreshComposeMacros\(form\)\n  _markComposeDirty\(form\)/)

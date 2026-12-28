@@ -561,11 +561,19 @@ templ composeMacroMenu(action string) {
 	}
 }
 
+// composeMacroItems are the macros there are. The original sender's is only
+// for a reply or a forward, so a message's menus leave it out until app.js
+// (_setComposeOriginal) says it is one.
 templ composeMacroItems(action string) {
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","name"]`})
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","address"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.reply_to"), icon.Reply(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","reply_to"]`})
+	@dropdownmenu.Separator()
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.to"), icon.UserRound(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","to"]`})
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.cc"), icon.Users(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","cc"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.recipients"), icon.UsersRound(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","recipients"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.original_sender"), icon.MailOpen(icon.Props{Class: "size-4"}), templ.Attributes{"data-compose-original-item": true, "hidden": action == "insertComposeMacro", "data-on-click": `["` + action + `","$this","original_sender"]`})
+	@dropdownmenu.Separator()
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.subject"), icon.Type(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","subject"]`})
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date"]`})
 }
@@ -826,6 +834,7 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 							"data-identity-email":           identity.Email,
 							"data-identity-mailbox":         identity.SharedMailbox,
 							"data-identity-name":            identity.Name,
+							"data-identity-reply-to":        identity.ReplyTo,
 							"data-on-click":                 onAction("selectComposeAccount", actionElement, scope == "pane"),
 						},
 					}) {

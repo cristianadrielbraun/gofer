@@ -30,7 +30,11 @@ const (
 // compose window gives them (_composeMacroKind in app.js).
 //
 // There is none for Bcc: it would show the others who else gets the message.
-var composeMacroKinds = map[string]bool{"name": true, "address": true, "to": true, "cc": true, "subject": true, "date": true}
+var composeMacroKinds = map[string]bool{
+	"name": true, "address": true, "reply_to": true,
+	"to": true, "cc": true, "recipients": true, "original_sender": true,
+	"subject": true, "date": true,
+}
 
 // composeMacros says which pieces of a draft's text are macros, and which is
 // the signature. The text itself is saved and sent as plain text, so mail
@@ -44,6 +48,16 @@ type composeMacros struct {
 	Links []composeMacroLink `json:"links,omitempty"`
 	// Signature is which part of the text is the signature.
 	Signature *composeMacroSignature `json:"signature,omitempty"`
+	// Original is who wrote the message a reply or forward is about, which
+	// the draft itself doesn't say.
+	Original *composeMacroOriginal `json:"original,omitempty"`
+}
+
+// composeMacroOriginal is the name and address of who wrote a message. One of
+// them can be empty.
+type composeMacroOriginal struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
 }
 
 // composeMacroSignature is the signature in a draft: where its text starts
@@ -117,7 +131,10 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 	if s := macros.Signature; s != nil && (s.At < 0 || s.Length < 0 || len(s.ID) > 200 || (s.Source != "auto" && s.Source != "manual")) {
 		return nil, errors.New("invalid signature")
 	}
-	if len(macros.Items) == 0 && len(macros.Links) == 0 && macros.Signature == nil {
+	if o := macros.Original; o != nil && o.Name == "" && o.Address == "" {
+		return nil, errors.New("invalid original sender")
+	}
+	if len(macros.Items) == 0 && len(macros.Links) == 0 && macros.Signature == nil && macros.Original == nil {
 		return nil, nil
 	}
 	return json.Marshal(macros)

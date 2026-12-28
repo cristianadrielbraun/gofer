@@ -20356,6 +20356,7 @@ function resetComposeForm(fromPane, skipCleanup) {
   var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"], input[name="compose_macros"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
   delete form.dataset.composeScheduledFor
+  _setComposeOriginal(form, null)
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
   _applyComposeFormat(form, composeDefaultFormat())
@@ -21699,19 +21700,20 @@ function syncComposeEditor(editor) {
     if (html) html.value = _composeHTMLForSending(editor)
   }
   var macros = form.querySelector("[data-compose-macros-field]")
-  if (macros) macros.value = _composeMacroState(editor)
+  if (macros) macros.value = _composeMacroState(editor, form._composeOriginal)
   syncComposeInlineImageInputs(form)
 }
 
 // A macro is a piece of the message that Gofer put in and keeps up to date
-// while it is written: the name or the address in From, who is in To or Cc,
-// the subject, or the date the message goes out. Never who is in Bcc, which
-// the others must not see. It is a data element, marked data-gofer-macro,
-// that holds the text recipients get: not a span, which clearing the
-// formatting takes off. Text is never searched for macros, and pasted or
-// quoted markup loses the element (_sanitizeComposeHTML), so nothing else can
-// become one. It isn't sent either: which pieces are macros is kept beside a
-// draft (_composeMacroState), and found again when it opens.
+// while it is written: the name or the address in From, where replies go, who
+// is in To or Cc, who wrote the message it answers, the subject, or the date
+// it goes out. Never who is in Bcc, which the others must not see. It is a
+// data element, marked data-gofer-macro, that holds the text recipients get:
+// not a span, which clearing the formatting takes off. Text is never searched
+// for macros, and pasted or quoted markup loses the element
+// (_sanitizeComposeHTML), so nothing else can become one. It isn't sent
+// either: which pieces are macros is kept beside a draft (_composeMacroState),
+// and found again when it opens.
 function _composeMacroKnown(kind) {
   return Object.keys(_COMPOSE_MACRO_CODES).some(function (code) { return _COMPOSE_MACRO_CODES[code] === kind })
 }
@@ -21726,13 +21728,15 @@ function _composeMacros(editor) {
   return editor ? Array.prototype.filter.call(editor.querySelectorAll("[data-gofer-macro]"), _composeMacroKind) : []
 }
 
-// _composeSender is the name and address the message goes out from: the ones
-// typed for this message, or those of the account or identity in From.
+// _composeSender is the name and address the message goes out from, and where
+// replies to it go: what was typed for this message, or the account's or the
+// identity's in From. Only an identity can have its own Reply-To address.
 function _composeSender(form) {
   function text(value) { return String(value || "").trim() }
   if (composeOneTimeActive(form)) {
     var row = composeOneTimeRow(form)
-    return { name: text(row.querySelector("[data-compose-one-time-name]").value), address: text(row.querySelector("[data-compose-one-time-email]").value) }
+    var typed = text(row.querySelector("[data-compose-one-time-email]").value)
+    return { name: text(row.querySelector("[data-compose-one-time-name]").value), address: typed, replyTo: typed }
   }
   var account = form.querySelector('input[name="account_id"]')
   var accountId = account ? account.value : ""
@@ -21740,31 +21744,62 @@ function _composeSender(form) {
   var items = Array.prototype.filter.call(form.querySelectorAll("[data-compose-account-item]"), function (item) {
     return item.dataset.accountId === accountId && (item.dataset.identityId || "") === identityId
   })
-  if (!items.length) return { name: "", address: "" }
-  if (identityId) return { name: text(items[0].dataset.identityName), address: text(items[0].dataset.identityEmail) }
-  return { name: text(items[0].dataset.accountName), address: text(items[0].dataset.accountEmail) }
+  if (!items.length) return { name: "", address: "", replyTo: "" }
+  if (!identityId) {
+    var own = text(items[0].dataset.accountEmail)
+    return { name: text(items[0].dataset.accountName), address: own, replyTo: own }
+  }
+  var address = text(items[0].dataset.identityEmail)
+  var replyTo = _splitComposeRecipients(items[0].dataset.identityReplyTo).map(function (value) { return _composeRecipientParts(value).address }).join(", ")
+  return { name: text(items[0].dataset.identityName), address: address, replyTo: replyTo || address }
 }
 
-// _composeRecipientName is what a To or Cc macro calls someone: the name
-// written with the address, or the address when there is none.
-function _composeRecipientName(value) {
+// _composeRecipientParts takes an entry of an address list apart.
+function _composeRecipientParts(value) {
   value = String(value || "").trim()
   var angle = /^([^]*)<([^<>]*)>$/.exec(value)
-  if (!angle) return value.replace(/^mailto:/i, "")
+  if (!angle) return { name: "", address: value.replace(/^mailto:/i, "") }
   // A name with a comma or another such character is written in quotes.
   var name = angle[1].replace(/"((?:[^"\\]|\\.)*)"/g, function (match, quoted) { return quoted.replace(/\\(.)/g, "$1") })
-  return name.replace(/\s+/g, " ").trim() || angle[2].trim()
+  return { name: name.replace(/\s+/g, " ").trim(), address: angle[2].trim() }
 }
 
 // _composeMacroValue is what a macro stands for, or "" while that is empty.
 function _composeMacroValue(form, kind, date) {
   if (kind === "date") return goferDates.date(date, getGoferTimezone())
   if (kind === "name" || kind === "address") return _composeSender(form)[kind]
+  if (kind === "reply_to") return _composeSender(form).replyTo
+  var original = form._composeOriginal || {}
+  if (kind === "original_sender") return String(original.name || original.address || "").replace(/\s+/g, " ").trim()
   // The fields as they are sent. Who is still being typed isn't in them.
-  var field = form.querySelector('input[name="' + kind + '"]')
-  var value = field ? field.value : ""
-  if (kind === "subject") return value.replace(/\s+/g, " ").trim()
-  return _splitComposeRecipients(value).map(_composeRecipientName).filter(Boolean).join(", ")
+  function field(name) {
+    var input = form.querySelector('input[name="' + name + '"]')
+    return input ? input.value : ""
+  }
+  if (kind === "subject") return field("subject").replace(/\s+/g, " ").trim()
+  // Everyone by name, or by the address when there is no name, and once.
+  var seen = {}
+  return (kind === "recipients" ? ["to", "cc"] : [kind]).reduce(function (people, name) {
+    return people.concat(_splitComposeRecipients(field(name)))
+  }, []).filter(function (value) {
+    var email = _composeRecipientEmail(value)
+    return !seen[email] && (seen[email] = true)
+  }).map(function (value) {
+    var parts = _composeRecipientParts(value)
+    return parts.name || parts.address
+  }).filter(Boolean).join(", ")
+}
+
+// _setComposeOriginal keeps who wrote the message this one replies to or
+// forwards, for its macro. A message of its own has nobody, and its menus
+// leave that macro out. A draft keeps it beside its macros.
+function _setComposeOriginal(form, original) {
+  form._composeOriginal = original && (original.name || original.address) ? { name: String(original.name || ""), address: String(original.address || "") } : null
+  Array.prototype.forEach.call(form.querySelectorAll("[data-compose-original-item]"), function (item) { item.hidden = !form._composeOriginal })
+}
+
+function _composeOriginalFromState(saved) {
+  try { return saved ? JSON.parse(saved).original : null } catch (_) { return null }
 }
 
 // _composeMacroDate is the day a date macro shows: the one a scheduled
@@ -21804,7 +21839,7 @@ function _markComposeMacro(macro, empty) {
 // In a signature, a macro is written as a code, which Gofer's own menu
 // types there (insertSignatureMacro). It becomes a macro when the signature
 // goes into a message; only these codes do.
-var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "to": "to", "cc": "cc", "subject": "subject", "date": "date" }
+var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "reply-to": "reply_to", "to": "to", "cc": "cc", "recipients": "recipients", "original-sender": "original_sender", "subject": "subject", "date": "date" }
 var _COMPOSE_MACRO_CODE = "(" + Object.keys(_COMPOSE_MACRO_CODES).join("|") + ")"
 var _COMPOSE_ADDRESS_CODE = "{{my-address}}"
 
@@ -21934,7 +21969,8 @@ function readyComposeMacros(form, date) {
   if (!empty) return true
   form.dataset.composeMacrosRefused = "true"
   var kind = _composeMacroKind(empty)
-  var message = kind === "name" || kind === "address" ? "js.compose.macro.empty" : "js.compose.macro.empty_field"
+  var message = { recipients: "js.compose.macro.empty_recipients", original_sender: "js.compose.macro.empty_original" }[kind] ||
+    (kind === "to" || kind === "cc" || kind === "subject" ? "js.compose.macro.empty_field" : "js.compose.macro.empty")
   showSendStatus("failed", goferT(message, { macro: goferT("js.compose.macro." + kind) }))
   return false
 }
@@ -22081,12 +22117,13 @@ function _composeVisiblePlaces(editor) {
 // _composeMacroState says which pieces of the message are macros and which
 // is the signature, to keep with a draft and when the message moves to
 // another view: each one's place in the text, and which text that is, and
-// which links have the address macro. It is empty when there are none.
-function _composeMacroState(editor) {
+// which links have the address macro. original is who wrote the message this
+// one answers, or null. It is empty when there is nothing to keep.
+function _composeMacroState(editor, original) {
   var macros = _composeMacros(editor)
   var macroLinks = _composeMacroLinks(editor)
   var signature = existingComposeSignature(editor)
-  if (!macros.length && !macroLinks.length && !signature) return ""
+  if (!macros.length && !macroLinks.length && !signature && !original) return ""
   var visible = _composeVisiblePlaces(editor)
   function place(node) {
     var found = visible.places.get(node)
@@ -22109,7 +22146,8 @@ function _composeMacroState(editor) {
     })
     if (!_composeSignatureUnedited(signature)) state.signature.edited = true
   }
-  return state.items.length || state.links || state.signature ? JSON.stringify(state) : ""
+  if (original) state.original = original
+  return state.items.length || state.links || state.signature || original ? JSON.stringify(state) : ""
 }
 
 // _restoreComposeMacros marks the macros and the signature _composeMacroState
@@ -23168,7 +23206,7 @@ function _setComposeEditorValue(form, plain, html, inlineImages, macros) {
     refreshComposeMacros(form)
   }
   var macrosField = form.querySelector("[data-compose-macros-field]")
-  if (macrosField) macrosField.value = _composeMacroState(editor)
+  if (macrosField) macrosField.value = _composeMacroState(editor, form._composeOriginal)
   syncComposeInlineImageInputs(form)
 }
 
@@ -27326,6 +27364,7 @@ function composeValuesFromSource(source, mode) {
     references: "",
     attachments: [],
     inline_images: [],
+    _original: { name: source.from_name || "", address: source.from_email || "" },
     _ccVisible: false,
     _bccVisible: false,
     _composeDirty: "true"
@@ -30773,6 +30812,7 @@ function _writeComposeFormValues(form, vals, prefix) {
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
   form.dataset.composeScheduledFor = vals.scheduled_for || ""
+  _setComposeOriginal(form, vals._original || _composeOriginalFromState(vals.compose_macros))
   _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [], vals.compose_macros)
   renderComposeAttachments(form, vals.attachments || [])
   form.dataset.composeUploadsPending = "0"

@@ -1276,8 +1276,8 @@
 }
 
 /* A macro in the message: the text recipients get, marked while writing.
-   One with nothing to show is marked as a problem, as it stops sending. To,
-   Cc and Subject are often filled in last, so theirs only are once it did. */
+   One with nothing to show is marked as a problem, as it stops sending. Those
+   of the fields, often filled in last, only are once it did. */
 .compose-rich-editor [data-gofer-macro] {
   padding: 0.05em 0.2em;
   border-radius: calc(var(--radius) * 0.4);
@@ -1286,7 +1286,7 @@
   box-decoration-break: clone;
 }
 
-.compose-rich-editor [data-compose-macro-empty]:is([data-gofer-macro="name"], [data-gofer-macro="address"], [data-compose-macros-refused] *) {
+.compose-rich-editor [data-compose-macro-empty]:is(:not([data-gofer-macro="to"], [data-gofer-macro="cc"], [data-gofer-macro="recipients"], [data-gofer-macro="subject"]), [data-compose-macros-refused] *) {
   color: var(--destructive);
   background: color-mix(in srgb, var(--destructive) 14%, transparent);
 }
