@@ -166,6 +166,15 @@ type PartReader struct {
 	Header  mail.Header
 	single  *message.Entity
 	readers []*textproto.MultipartReader
+	places  []partPlace
+}
+
+// partPlace is where a part is inside one multipart.
+type partPlace struct {
+	// alternative is whether the parts of the multipart are versions of the
+	// same content, of which a reader shows one.
+	alternative bool
+	index       int
 }
 
 // CreatePartReader is mail.CreateReader for a PartReader. With an unknown
@@ -177,11 +186,18 @@ func CreatePartReader(r io.Reader) (*PartReader, error) {
 	}
 	pr := &PartReader{Header: mail.Header{Header: e.Header}}
 	if mr := partsReader(e); mr != nil {
-		pr.readers = append(pr.readers, mr)
+		pr.enter(e, mr)
 	} else {
 		pr.single = e
 	}
 	return pr, err
+}
+
+// enter makes the parts of e, which mr reads, the next ones.
+func (r *PartReader) enter(e *message.Entity, mr *textproto.MultipartReader) {
+	mediaType, _, _ := e.Header.ContentType()
+	r.readers = append(r.readers, mr)
+	r.places = append(r.places, partPlace{alternative: mediaType == "multipart/alternative"})
 }
 
 // NextPart is mail.Reader.NextPart.
@@ -194,16 +210,18 @@ func (r *PartReader) NextPart() (*mail.Part, error) {
 		e, err := nextEntity(r.readers[len(r.readers)-1])
 		if err == io.EOF {
 			r.readers = r.readers[:len(r.readers)-1]
+			r.places = r.places[:len(r.places)-1]
 			continue
 		}
 		if err != nil && !message.IsUnknownCharset(err) {
 			return nil, err
 		}
+		r.places[len(r.places)-1].index++
 		if mr := partsReader(e); mr != nil {
 			if len(r.readers) >= maxPartDepth {
 				return nil, errPartDepth
 			}
-			r.readers = append(r.readers, mr)
+			r.enter(e, mr)
 			continue
 		}
 		return mailPart(e), err

@@ -141,6 +141,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	}
 
 	attID := int64(0)
+	var texts textJoiner
 	for {
 		part, err := msgReader.NextPart()
 		if err == io.EOF {
@@ -165,8 +166,6 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			}
 
 			switch {
-			case ct == "text/plain":
-				parsed.TextBody = string(content)
 			case ct == "text/html":
 				// HTML body selection is handled from the MIME tree below. The
 				// flat mail.Reader traversal cannot distinguish mixed fragments
@@ -188,7 +187,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 					Filename: filename, ContentType: ct, BlobPath: bp, Size: int64(len(content)),
 				})
 			case strings.HasPrefix(ct, "text/"):
-				parsed.TextBody = string(content)
+				texts.add(msgReader.places, content, ct == "text/plain")
 			default:
 				cid := h.Get("Content-Id")
 				cid = strings.Trim(cid, "<>")
@@ -258,6 +257,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		}
 	}
 
+	parsed.TextBody = texts.text()
 	parsed.HTMLBody, err = ExtractHTMLBody(bytes.NewReader(raw))
 	if err != nil {
 		parsed.ParseError = fmt.Errorf("parse HTML body: %w", err)
@@ -275,6 +275,81 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	parsed.Snippet = GenerateSnippet(parsed.TextBody, parsed.HTMLBody)
 
 	return parsed, nil
+}
+
+// textJoiner puts the text of a message together from its text parts, added in
+// order. Parts that follow each other, such as a letter and the footer of a
+// mailing list, are joined, and of alternative versions one is chosen.
+type textJoiner struct {
+	// groups has the message itself, then the multiparts around the part
+	// added last, from the outermost.
+	groups []textGroup
+}
+
+// textGroup is the text of the message or of one multipart so far.
+type textGroup struct {
+	place partPlace // Of the part added last. The message itself has none.
+	text  []byte
+	plain bool // Whether text has plain text.
+}
+
+// add takes the text of the part at places, which PartReader has after
+// NextPart returned it.
+func (j *textJoiner) add(places []partPlace, text []byte, plain bool) {
+	// The multiparts around this part are those around the last one, up to
+	// the first in which the two are in different places.
+	same := 0
+	for same < len(places) && same+1 < len(j.groups) {
+		same++
+		if j.groups[same].place != places[same-1] {
+			break
+		}
+	}
+	j.leave(same + 1)
+	for len(j.groups) < len(places)+1 {
+		j.groups = append(j.groups, textGroup{})
+	}
+	for i, place := range places {
+		j.groups[i+1].place = place
+	}
+	j.groups[len(places)].put(text, plain)
+}
+
+// leave gives the text of every group after the first n to the one around it.
+func (j *textJoiner) leave(n int) {
+	for len(j.groups) > n {
+		last := j.groups[len(j.groups)-1]
+		j.groups = j.groups[:len(j.groups)-1]
+		j.groups[len(j.groups)-1].put(last.text, last.plain)
+	}
+}
+
+// text returns the text of all parts added.
+func (j *textJoiner) text() string {
+	if len(j.groups) == 0 {
+		return ""
+	}
+	j.leave(1)
+	return string(j.groups[0].text)
+}
+
+// put adds the text of one part. Of alternative versions, plain text goes
+// before other kinds, and then the last, which is the one the sender prefers.
+func (g *textGroup) put(text []byte, plain bool) {
+	switch {
+	case len(bytes.TrimSpace(text)) == 0:
+	case len(g.text) == 0:
+		g.text, g.plain = text, plain
+	case g.place.alternative:
+		if plain || !g.plain {
+			g.text, g.plain = text, plain
+		}
+	default:
+		if g.text[len(g.text)-1] != '\n' {
+			g.text = append(g.text, '\n')
+		}
+		g.text, g.plain = append(g.text, text...), g.plain || plain
+	}
 }
 
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
