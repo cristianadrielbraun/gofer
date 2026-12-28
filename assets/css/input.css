@@ -2344,15 +2344,21 @@ html #mail-list .thread-sub-item > .mail-row-check ~ a {
 }
 
 /* A thread message's folder tag sits by the date in cards, and at the start
-   of the preview in tables, whose date column is narrow. */
+   of the preview in tables, whose date column is narrow. One that names the
+   account too, for a split conversation's other part, is always there: by
+   the date it would leave no room for the sender. */
 [data-thread-item-folder="subject"],
-[data-view-mode="table"] [data-thread-item-folder="date"] {
+:is([data-view-mode="table"], [data-thread-other-part]) [data-thread-item-folder="date"] {
   display: none;
 }
 
-[data-view-mode="table"] [data-thread-item-folder="subject"] {
+:is([data-view-mode="table"], [data-thread-other-part]) [data-thread-item-folder="subject"] {
   display: inline-flex;
   margin-right: 0.375rem;
+}
+
+[data-thread-other-part] [data-thread-item-folder="subject"] {
+  max-width: 12rem;
 }
 
 /* An expanded message that is open gets the selected card's bar too. */

@@ -970,18 +970,29 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 		var thread []models.ThreadItem
 		settings := h.db.GetUISettings(ctx, userID)
 		if r.URL.Query().Get("single") != "1" && views.GroupConversations(settings) {
-			thread, err = h.db.GetThreadMessagesForUser(ctx, email.AccountID, email.ThreadID, userID)
+			thread, err = h.db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
 			if err != nil {
 				return nil, err
 			}
 			repaired := false
 			for _, item := range thread {
-				if h.repairCachedCalendarBody(ctx, item.ID, email.AccountID, item.TextBody) {
+				if h.repairCachedCalendarBody(ctx, item.ID, item.AccountID, item.TextBody) {
 					repaired = true
 				}
 			}
 			if repaired {
-				thread, _ = h.db.GetThreadMessagesForUser(ctx, email.AccountID, email.ThreadID, userID)
+				thread, _ = h.db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
+			}
+			if slices.ContainsFunc(thread, func(item models.ThreadItem) bool { return item.OtherPart }) {
+				accounts, err := h.db.GetAccountNames(ctx, userID)
+				if err != nil {
+					return nil, err
+				}
+				for i := range thread {
+					if thread[i].OtherPart {
+						thread[i].FolderName = otherPartPlace(ctx, accounts, thread[i])
+					}
+				}
 			}
 			if views.ThreadNewestFirst(settings) {
 				slices.Reverse(thread)
@@ -3348,7 +3359,7 @@ func (h *Handler) handleThreadSubItems(w http.ResponseWriter, r *http.Request) {
 		if accountID == "" {
 			return nil, sql.ErrNoRows
 		}
-		items, err := h.db.GetThreadMessagesForUser(ctx, accountID, threadID, userID)
+		items, err := h.db.GetSplitConversationForUser(ctx, accountID, threadID, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -3370,11 +3381,26 @@ func (h *Handler) mailListThreadSubItems(ctx context.Context, userID, folderID s
 	if err != nil {
 		return nil, err
 	}
+	for i := range items {
+		if items[i].OtherPart {
+			items[i].ElsewhereFolder = otherPartPlace(ctx, accounts, items[i])
+		}
+	}
 	settings := h.db.GetUISettings(ctx, userID)
 	if views.ThreadNewestFirst(settings) {
 		slices.Reverse(items)
 	}
 	return views.MailListThreadSubItems(accounts, items, settings["sender_display"]), nil
+}
+
+// otherPartPlace says where a message of a split conversation's other part
+// is. Its folder alone would not do, since both accounts can have an Inbox.
+func otherPartPlace(ctx context.Context, accounts []models.Account, item models.ThreadItem) string {
+	place := views.AccountDisplayName(accounts, item.AccountID)
+	if item.FolderName != "" {
+		place += " · " + i18n.FolderName(ctx, item.FolderRole, item.FolderName)
+	}
+	return place
 }
 
 // nameThreadItemsElsewhere names, on each message of an expanded

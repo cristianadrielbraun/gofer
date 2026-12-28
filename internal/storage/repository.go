@@ -6198,7 +6198,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT MAX(is_draft) FROM message_folder_state WHERE message_id = m.id AND is_deleted = 0), 0),
 		        CASE WHEN ` + sharedMailboxOnSQL("place") + ` THEN place.name ELSE '' END,
 		        place.id, ` + effectiveFolderRoleSQL("place") + `, place.shared_mailbox != '',
-		        m.internet_message_id, m."references", m.body_text_path,
+		        m.internet_message_id, m.message_id_normalized, m."references", m.body_text_path,
 		        COALESCE((SELECT ` + flagColorSQL("mfs", "a.provider") + ` FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), 0)
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
@@ -6234,7 +6234,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		)
 		if err := rows.Scan(&item.ID, &item.AccountID, &item.AccountColor, &item.Subject, &fromName, &fromEmail, &item.Preview,
 			&dateReceived, &hasAttach, &isRead, &isStarred, &isDraft, &item.FolderName, &item.FolderID, &item.FolderRole, &item.InSharedMailbox,
-			&internetMsgID, &refs, &bodyTextPath, &item.FlagColor); err != nil {
+			&internetMsgID, &item.NormalizedMessageID, &refs, &bodyTextPath, &item.FlagColor); err != nil {
 			return nil, err
 		}
 		item.Preview = mailmessage.PreviewFromText(item.Preview)
@@ -6260,6 +6260,7 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 			item.TextBody = item.Preview
 		}
 		if dateReceived.Valid {
+			item.ReceivedAt = dateReceived.Time
 			item.Date = formatRelativeDate(ctx, dateReceived.Time, now, loc)
 			item.DateWithTime = formatRelativeDateWithTime(ctx, dateReceived.Time, now, loc)
 			item.DateFull = formatFullDateTime(ctx, dateReceived.Time, loc)

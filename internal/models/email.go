@@ -543,7 +543,15 @@ type ThreadItem struct {
 	Labels            []Label
 	Attachments       []Attachment
 	InternetMessageID string
-	References        string
+	// NormalizedMessageID is the Message-ID the recipients have, without its
+	// brackets. A provider may have given it when sending.
+	NormalizedMessageID string
+	References          string
+	ReceivedAt          time.Time
+	// OtherPart is set for a message of the conversation's part in another
+	// account, when it is split between a mail account and Local folders.
+	// What is done to the whole conversation leaves it alone.
+	OtherPart bool
 	// BodyCached says the body is stored here, and with it the attachments.
 	BodyCached bool
 }
