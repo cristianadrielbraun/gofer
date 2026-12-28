@@ -362,6 +362,35 @@ func TestReplyNamesMailInAnotherAccountOfTheOwner(t *testing.T) {
 	}
 }
 
+// A reply through MCP to mail in Local folders goes out from the account the
+// mail came to, in its conversation.
+func TestMCPReplyToLocalMail(t *testing.T) {
+	_, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	ctx := t.Context()
+	id := mcpSaveMessage(t, db, "<lunch-2@example.net>", "sam@example.net", []string{"owner@example.com"}, nil)
+	for _, change := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '', -1)`,
+		`INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('local-mail', 'owner-local', 'Mail', 'Mail', 'custom')`,
+		`UPDATE messages SET account_id = 'owner-local' WHERE internet_message_id = '<lunch-2@example.net>'`,
+		`UPDATE message_folder_state SET folder_id = 'local-mail' WHERE message_id = (SELECT id FROM messages WHERE internet_message_id = '<lunch-2@example.net>')`,
+	} {
+		if _, err := db.Write().ExecContext(ctx, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, isErr, text := call("reply_to_message", map[string]any{"message_id": id, "recipients": []string{"sam@example.net"}, "body": "Yes, at noon."})
+	if isErr || out["from"] != "owner@example.com" {
+		t.Fatalf("reply: %+v %s", out, text)
+	}
+	var raw []byte
+	if err := db.Read().QueryRowContext(ctx, `SELECT mime_data FROM outgoing_sends WHERE account_id = 'victim-account'`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if inReplyTo, _ := message.ParseThreadHeaders(raw); inReplyTo != "lunch-2@example.net" {
+		t.Fatalf("In-Reply-To %q", inReplyTo)
+	}
+}
+
 // Every send and every save of a reply's draft looks its parent up, so that
 // must not read all of the account's mail.
 func TestReplyParentLookupsUseIndexes(t *testing.T) {

@@ -6759,18 +6759,32 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	// A message sent to an address at one of the account's catch-all
 	// domains is answered from that address, typed as a one-time From.
 	var oneTimeFrom map[string]string
-	if account, err := h.ownedAccount(r.Context(), email.AccountID); err == nil && account != nil {
-		identities, err := h.db.ListAccountIdentities(r.Context(), userID, email.AccountID)
+	catchAllDomains := func(accountID string) []string {
+		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, accountID)
+		if err != nil {
+			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
+			return nil
+		}
+		return domains
+	}
+	account, err := h.ownedAccount(r.Context(), email.AccountID)
+	if err == nil && account != nil && account.Provider == providers.ProviderLocal {
+		accounts, err := h.db.GetAccounts(r.Context(), userID)
+		if err != nil {
+			log.Printf("compose source %s: accounts to answer from: %v", email.ID, err)
+		} else if from := accountForReply(accounts, email, catchAllDomains); from != nil {
+			account = from
+		}
+	}
+	accountID := email.AccountID
+	if err == nil && account != nil {
+		accountID = account.ID
+		identities, err := h.db.ListAccountIdentities(r.Context(), userID, accountID)
 		if err != nil {
 			identities = nil
 		}
-		domains, err := h.db.ReplyCatchAllDomains(r.Context(), userID, email.AccountID)
-		if err != nil {
-			log.Printf("compose source %s: catch-all domains: %v", email.ID, err)
-			domains = nil
-		}
 		folderMailbox, _ := h.db.FolderSharedMailbox(r.Context(), email.FolderID)
-		from := replyFrom(account, identities, email, folderMailbox, domains)
+		from := replyFrom(account, identities, email, folderMailbox, catchAllDomains(accountID))
 		identityID = from.Identity.ID
 		if from.Address != "" {
 			oneTimeFrom = map[string]string{"name": account.FromName(), "email": from.Address}
@@ -6779,7 +6793,7 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"account_id":     email.AccountID,
+		"account_id":     accountID,
 		"identity_id":    identityID,
 		"one_time_from":  oneTimeFrom,
 		"own_emails":     ownEmails,
