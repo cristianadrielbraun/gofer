@@ -21366,10 +21366,17 @@ function _composeEditorFrom(el) {
   return form ? form.querySelector("[data-compose-editor]") : _activeComposeEditor
 }
 
+// setActiveComposeEditor runs when the editor gets focus. That alone doesn't
+// pick a new place in it: after a menu's sheet or a dialog, the browser puts
+// the caret at the start, and what was chosen there goes where it was before
+// (_restoreComposeSelection). A click or a key that moves the caret is told
+// by selectionchange right after.
 function setActiveComposeEditor(editor) {
+  var range = editor && editor._composeRange
   _activeComposeEditor = editor
   _saveComposeSelection(editor)
   updateComposeToolbar(editor)
+  if (range && editor.contains(range.startContainer)) editor._composeRange = range
 }
 
 function _saveComposeSelection(editor) {
@@ -21388,6 +21395,17 @@ function _restoreComposeSelection(editor) {
   if (!selection) return
   selection.removeAllRanges()
   selection.addRange(editor._composeRange)
+}
+
+// _composePrompt asks with goferPrompt and keeps the place in editor where the
+// answer goes: the closing dialog gives the editor focus back at its start,
+// which would count as the place picked last.
+function _composePrompt(editor, options) {
+  var range = editor._composeRange && editor._composeRange.cloneRange()
+  return window.goferPrompt(options).then(function (answer) {
+    editor._composeRange = range
+    return answer
+  })
 }
 
 function _escapeComposeHTML(text) {
@@ -24388,7 +24406,7 @@ function composeCreateLink(el) {
   var selected = !link && selection && selection.rangeCount ? selection.toString() : ""
   var text = link ? link.textContent : selected
   var address = link ? (link.getAttribute("href") || "").replace(/^mailto:/i, "") : ""
-  window.goferPrompt({
+  _composePrompt(editor, {
     title: goferT(link ? "js.compose.link.edit_title" : "js.compose.link.title"),
     confirmLabel: goferT(link ? "js.compose.link.save" : "js.compose.link.confirm"),
     fields: [
