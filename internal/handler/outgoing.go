@@ -404,9 +404,12 @@ func (h *Handler) prepareMigratedOutgoingSends(ctx context.Context) {
 	}
 }
 
+// runDueOutgoingSends sends every message that is due, until ctx ends. It
+// takes one at a time from the queue: a message taken when Gofer is killed is
+// reported as possibly delivered, so no other may be waiting for its turn.
 func (h *Handler) runDueOutgoingSends(ctx context.Context) {
 	for {
-		sends, err := h.db.ClaimDueOutgoingSends(ctx, time.Now(), 5)
+		sends, err := h.db.ClaimDueOutgoingSends(ctx, time.Now(), 1)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("outgoing-send: claim due sends: %v", err)
@@ -431,6 +434,9 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	msg := snapshot.outgoingMessage()
 	cfg, err := h.accountStore.GetConfig(parent, send.AccountID)
 	if err != nil {
+		if h.requeueStoppedSend(parent, send) {
+			return
+		}
 		h.finishOutgoingSend(send, storage.OutgoingSendFailed, fmt.Errorf("account not found"))
 		return
 	}
@@ -438,6 +444,9 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	// turned off since isn't sent from it either. It stays failed, to be
 	// retried once the mailbox is on again.
 	if off, err := h.db.SharedMailboxOff(parent, send.AccountID, send.EnvelopeFrom); err != nil {
+		if h.requeueStoppedSend(parent, send) {
+			return
+		}
 		err = fmt.Errorf("check the shared mailbox: %w", err)
 		if send.AttemptCount < outgoingSendMaxAttempts {
 			h.finishOutgoingSendRetry(send, markOutgoingSendRetryable(err))
@@ -455,6 +464,9 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	unlock, err := h.beforeCalendarReplySend(sendCtx, send, msg)
 	defer unlock()
 	if err != nil {
+		if h.requeueStoppedSend(parent, send) {
+			return
+		}
 		if errors.Is(err, errOutgoingSendRetryable) && send.AttemptCount < outgoingSendMaxAttempts {
 			h.finishOutgoingSendRetry(send, err)
 		} else {
@@ -486,6 +498,8 @@ func (h *Handler) deliverOutgoingSend(parent context.Context, send storage.Outgo
 	if err != nil {
 		if errors.Is(err, errOutgoingSendAmbiguous) {
 			status = storage.OutgoingSendAmbiguous
+		} else if h.requeueStoppedSend(parent, send) {
+			return
 		} else if errors.Is(err, errOutgoingSendReconnect) {
 			h.finishOutgoingSend(send, status, err)
 			return
@@ -933,6 +947,20 @@ func averageDurationMilliseconds(total time.Duration, samples int) int64 {
 		return 0
 	}
 	return total.Milliseconds() / int64(samples)
+}
+
+// requeueStoppedSend puts a send back in the queue when it didn't go out
+// because Gofer is stopping (ctx has ended), and reports whether that was the
+// case. The next start sends it right away. Only call it for a send that
+// certainly wasn't delivered, never for an ambiguous one.
+func (h *Handler) requeueStoppedSend(ctx context.Context, send storage.OutgoingSend) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	if err := h.db.FinishOutgoingSendWithRetry(context.Background(), send.ID, send.LastError, h.outgoingNowUTC()); err != nil {
+		log.Printf("outgoing-send: requeue %s while stopping: %v", send.ID, err)
+	}
+	return true
 }
 
 func (h *Handler) finishOutgoingSendRetry(send storage.OutgoingSend, err error) {
