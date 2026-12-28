@@ -101,7 +101,11 @@ function load(slide, screen = 'wide', reducedMotion = false, saved = {}, {fits =
   const clickOn = attribute => dispatch('click', {target: {closest: selector => selector === '[' + attribute + ']' ? (attribute === 'data-mail-calendar-toggle' ? toggle : {}) : null}})
   return {
     shell, aside, slides, storage, settings, root, topbarButton,
-    oobSwap(target, incoming) { dispatch('htmx:oobBeforeSwap', {detail: {target, fragment: {querySelectorAll: () => [incoming]}}}) },
+    oobSwap(target, ...incoming) {
+      const detail = {target, shouldSwap: true, fragment: {querySelectorAll: () => incoming}}
+      dispatch('htmx:oobBeforeSwap', {detail})
+      return detail
+    },
     click: () => clickOn('data-mail-calendar-toggle'),
     tapTopbarButton: () => clickOn('data-mobile-mail-calendar'),
     tapBackdrop: () => clickOn('data-mobile-nav-close'),
@@ -222,13 +226,13 @@ const attributes = names => ({names: new Set(names), hasAttribute(name) { return
 const incoming = () => attributes(['data-mail-calendar-shell', 'hx-preserve'])
 let arriving = incoming()
 const placeholder = Object.assign(attributes(['id', 'hidden']), {id: 'mail-calendar-sidebar-slot'})
-page.oobSwap(placeholder, arriving)
+assert.equal(page.oobSwap(placeholder, arriving).shouldSwap, true)
 assert.equal(arriving.hasAttribute('hx-preserve'), false, 'The calendar replaces the placeholder')
 assert.equal(placeholder.hasAttribute('id'), false, 'htmx can\'t match the placeholder and give the calendar its missing class, which would flash it over the sidebar')
 arriving = incoming()
 const onScreen = Object.assign(attributes(['id', 'data-mail-calendar-shell']), {id: 'mail-calendar-sidebar-slot'})
-page.oobSwap(onScreen, arriving)
-assert.equal(arriving.hasAttribute('hx-preserve'), true, 'The calendar on screen keeps itself')
+assert.equal(page.oobSwap(onScreen, arriving).shouldSwap, false, 'The calendar on screen stays, since htmx would lose it by keeping and replacing it at once')
+assert.equal(page.oobSwap(onScreen).shouldSwap, true, 'The placeholder of a Mail drawn with the calendar off still replaces it')
 assert.equal(onScreen.hasAttribute('id'), true, 'The calendar on screen keeps its id, which is how htmx finds it')
 
 // Events come in like a new mail list's rows, once for each day or month
