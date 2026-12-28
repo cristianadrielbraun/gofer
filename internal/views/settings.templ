@@ -699,6 +699,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 						}
 					</div>
 				</div>
+				@attachmentPositionSettingRow(uiSettings)
 			</div>
 			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 				<div>
@@ -7763,6 +7764,29 @@ templ scrollbarsSetting(uiSettings map[string]string) {
 					@selectcomp.Item(selectcomp.ItemProps{Value: "show"}) { { i18n.T(ctx, "settings.panes.scrollbars.show") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "scrolling"}) { { i18n.T(ctx, "settings.panes.scrollbars.scrolling") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "hide"}) { { i18n.T(ctx, "settings.panes.scrollbars.hide") } }
+				}
+			}
+		</div>
+	</div>
+}
+
+templ attachmentPositionSettingRow(uiSettings map[string]string) {
+	{{ position := attachmentPosition(uiSettings) }}
+	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+		<div class="min-w-0">
+			<h4 id="attachment-position-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.messages.attachment_position.title") }</h4>
+			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.messages.attachment_position.description") }</p>
+		</div>
+		<div class="w-full sm:w-44 shrink-0">
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "attachment_position", DefaultValue: position}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "attachment-position-label"}}) {
+					@selectcomp.Value(selectcomp.ValueProps{}) {
+						{ i18n.T(ctx, "settings.messages.attachment_position."+position) }
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: "top"}) { { i18n.T(ctx, "settings.messages.attachment_position.top") } }
+					@selectcomp.Item(selectcomp.ItemProps{Value: "bottom"}) { { i18n.T(ctx, "settings.messages.attachment_position.bottom") } }
 				}
 			}
 		</div>

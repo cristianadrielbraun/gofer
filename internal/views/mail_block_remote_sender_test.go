@@ -15,7 +15,7 @@ func TestMessageMenuHoldsTheBlockSenderItemHidden(t *testing.T) {
 	email := &models.Email{ID: "1", Subject: "Note"}
 	thread := []models.ThreadItem{{ID: "1"}, {ID: "2", BodyCached: true}}
 	var out bytes.Buffer
-	if err := MailViewContent(email, thread).Render(t.Context(), &out); err != nil {
+	if err := MailViewContent(email, thread, nil).Render(t.Context(), &out); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := html.Parse(&out)

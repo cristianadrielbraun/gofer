@@ -987,7 +987,7 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 				slices.Reverse(thread)
 			}
 		}
-		return views.MailViewContent(email, thread), nil
+		return views.MailViewContent(email, thread, settings), nil
 	})
 }
 
@@ -1010,7 +1010,7 @@ func (h *Handler) handleEmailAttachments(w http.ResponseWriter, r *http.Request)
 		if email == nil {
 			return nil, sql.ErrNoRows
 		}
-		return views.MailViewAttachmentList(email.Attachments), nil
+		return views.MailViewAttachmentRefresh(email.ID, email.Attachments, r.URL.Query().Get("count") == "1"), nil
 	})
 }
 

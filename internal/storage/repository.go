@@ -9544,6 +9544,7 @@ func defaultUISettings() map[string]string {
 		"subject_threading_late_replies":    "true",
 		"thread_order":                      "newest",
 		"email_body_style":                  "theme",
+		"attachment_position":               "top",
 		"remote_images":                     "ask",
 		"translation_button_enabled":        "true",
 		"translation_provider":              "google_web_basic",
