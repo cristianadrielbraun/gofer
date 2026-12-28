@@ -4,6 +4,16 @@
 (function () {
   if (window.GoferNavigation) return
 
+  // Back or Forward pressed while the page was still loading changes the
+  // address with nothing here yet to act on it, which would leave one
+  // section's page under another's address. The browser keeps the address the
+  // page was loaded for, so when the two differ the page loads again.
+  var loaded = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType("navigation")[0]
+  if (loaded && /^https?:/.test(loaded.name)) {
+    var loadedFor = new URL(loaded.name)
+    if (loadedFor.pathname + loadedFor.search !== window.location.pathname + window.location.search) window.location.reload()
+  }
+
   var tabs = ["accounts", "sync", "rules", "operations", "contacts", "appearance", "regional", "compose-display", "security", "advanced", "export-import", "about"]
   var source = null
   var pending = null
