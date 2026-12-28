@@ -3,7 +3,7 @@
 // and date words, with English filled in for any the language lacks.
 //
 //   goferT("js.mail.moved", { folder: "Archive" })
-//   goferTn("js.mail.selected", 3)   // picks js.mail.selected.one or .other
+//   goferTn("js.mail.selected", 3)   // picks the form, such as js.mail.selected.other
 //   goferDates.date(new Date())      // "Nov 2, 2026", "2 nov 2026", "2026年11月2日", "02-11-2026"
 //
 // goferDates writes dates exactly as the server's i18n.DateFormatter does,
@@ -19,12 +19,15 @@
     })
   }
 
-  // English and Spanish only tell one from other for whole numbers.
-  function pluralForm(count) {
-    return count === 1 ? "one" : "other"
-  }
-
   window.goferLocale = catalog.locale || "en"
+
+  // The CLDR plural category for count. Keep in step with pluralForm in
+  // internal/i18n/i18n.go, which explains the two exceptions.
+  function pluralForm(count) {
+    if (count === 1) return "one"
+    if (count === 0 && window.goferLocale === "pt-br") return "other"
+    try { return new Intl.PluralRules(window.goferLocale).select(count) } catch (_) { return "other" }
+  }
 
   window.goferT = function (key, params) {
     var message = catalog.messages[key]
@@ -36,7 +39,9 @@
     var shown = count
     try { shown = new Intl.NumberFormat(window.goferLocale).format(count) } catch (_) {}
     var values = Object.assign({ count: shown }, params || {})
-    return window.goferT(key + "." + pluralForm(count), values)
+    var form = key + "." + pluralForm(count)
+    if (catalog.messages[form] == null) form = key + ".other"
+    return window.goferT(form, values)
   }
 
   // Mirrors internal/i18n/dates.go; keep the two in step.
