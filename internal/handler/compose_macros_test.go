@@ -123,7 +123,9 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		data, err := composeMacrosFromForm(r)
 		return string(data), err
 	}
-	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, `{"text":"0-1-2","items":[]}`: ""} {
+	// A mail link with the address macro in it, such as a signature's.
+	const testLink = `{"text":"0-1-2","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}?subject=Lunch"}]}`
+	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, `{"text":"0-1-2","items":[]}`: "", testLink: testLink} {
 		if got, err := read(value); err != nil || got != want {
 			t.Errorf("%q = %q, %v", value, got, err)
 		}
@@ -137,6 +139,9 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		`{"text":"a","items":[{"kind":"name","at":0,"length":0}]}`,
 		`{"text":"a","items":[{"kind":"name","at":5,"length":4},{"kind":"date","at":8,"length":2}]}`,
 		`{"text":"a","items":[],"html":"<b>"}`,
+		`{"text":"a","items":[],"links":[{"at":0,"href":"https://example.com/{{my-address}}"}]}`,
+		`{"text":"a","items":[],"links":[{"at":0,"href":"mailto:alex@example.com"}]}`,
+		`{"text":"a","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}"},{"at":1,"href":"mailto:{{my-address}}"}]}`,
 		`{"text":"` + strings.Repeat("a", 65) + `","items":[]}`,
 		`{"text":"a","items":[` + strings.TrimSuffix(many, ",") + `]}`,
 		`{"text":"a","items":[]` + strings.Repeat(" ", composeMacrosMaxBytes) + `}`,

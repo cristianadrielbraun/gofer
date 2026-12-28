@@ -8042,6 +8042,7 @@
   "settings.signatures.empty": "Ancora nessuna firma",
   "settings.signatures.forwards": "Inoltri",
   "settings.signatures.forwards_description": "Aggiunta quando inoltri un messaggio.",
+  "settings.signatures.macro_hint": "Le macro inseriscono in ogni messaggio il nome e l’indirizzo del mittente, e la data.",
   "settings.signatures.manage": "Gestisci le firme",
   "settings.signatures.markdown_placeholder": "Scrivi la firma in Markdown, come **grassetto** o [un link](https://example.com). Incolla un'immagine per aggiungerla.",
   "settings.signatures.mode_hint": "Usa Formattato per la modifica normale, HTML per incollare il sorgente, o Markdown per scriverla come testo. I tag non sicuri vengono rimossi quando la firma viene mostrata e salvata.",

@@ -62,6 +62,7 @@ class Element extends Node {
   toggleAttribute(name, on) { if (on) this.attrs[name] = ''; else delete this.attrs[name] }
   matches(selector) {
     if (selector === 'a[href]') return this.tagName === 'A' && 'href' in this.attrs
+    if (selector === 'a[data-gofer-macro-href]') return this.tagName === 'A' && 'data-gofer-macro-href' in this.attrs
     if (selector === 'pre') return this.tagName === 'PRE'
     if (selector === 'code') return this.tagName === 'CODE'
     const attr = selector.match(/^\[([\w-]+)\]$/)
@@ -74,6 +75,28 @@ class Element extends Node {
   }
   replaceChild(put, old) { put.parentNode = this; this.childNodes[this.childNodes.indexOf(old)] = put }
   cloneNode() { return new Element(this.tagName, this.attrs, this.childNodes.map(child => child.cloneNode(true))) }
+  get innerHTML() {
+    return this.childNodes.map(child => child.nodeType === 3 ? child.nodeValue
+      : `<${child.tagName.toLowerCase()}${Object.entries(child.attrs).map(([name, value]) => ` ${name}="${value}"`).join('')}>${child.innerHTML}</${child.tagName.toLowerCase()}>`).join('')
+  }
+  set innerHTML(html) {
+    this.childNodes = []
+    let at = this
+    for (const [, close, tag, attrs, text] of html.matchAll(/<(\/?)(\w+)([^>]*)>|([^<]+)/g)) {
+      if (text) at.append([text])
+      else if (close) at = at.parentNode
+      else {
+        const child = new Element(tag, Object.fromEntries([...attrs.matchAll(/ ([\w-]+)="([^"]*)"/g)].map(match => [match[1], match[2]])))
+        at.append([child])
+        at = child
+      }
+    }
+  }
+}
+class Template extends Element {
+  constructor() { super('template'); this.content = new Element('content') }
+  get innerHTML() { return this.content.innerHTML }
+  set innerHTML(html) { this.content.innerHTML = html }
 }
 const h = (tag, attrs, ...children) => new Element(tag, attrs, children)
 const macro = (kind, text) => h('data', { 'data-gofer-macro': kind }, text)
@@ -86,7 +109,9 @@ const status = []
 const context = vm.createContext({
   Node,
   window: {},
-  document: { createElement: tag => new Element(tag) },
+  document: { createElement: tag => tag === 'template' ? new Template() : new Element(tag) },
+  existingComposeSignature: editor => editor.querySelectorAll('[data-gofer-signature]')[0] || null,
+  _composeSignatureUnedited: node => node.getAttribute('data-signature-html') === node.innerHTML,
   goferT: (key, params) => ({ 'js.compose.macro.name': 'Your name', 'js.compose.macro.address': 'Your address', 'js.compose.macro.date': 'Date' })[key] || `${key} ${params && params.macro}`,
   goferDates: { date: (date, zone) => date.toISOString().slice(0, 10) + (zone === 'UTC' ? '' : ' ' + zone) },
   getGoferTimezone: () => 'UTC',
@@ -201,6 +226,58 @@ assert.equal(show(rich).includes('gofermacro'), false, 'the message itself is le
 const link = h('div', {}, h('a', { href: 'mailto:x' }, 'write'))
 context._composeMacrosFromWords(formWith(link), link, [{ word: 'x', kind: 'address' }])
 assert.equal(link.childNodes[0].getAttribute('href'), 'mailto:alex@example.com')
+
+// In a signature, a macro is a code. In a message it becomes a macro, also
+// in a mail link's address, as written or as Markdown writes it. Other text
+// in braces, and codes in other links, stay as they are.
+const codes = context._composeSignatureLinkCodes('<p>{{my-name}}, {{date}} {{my-phone}} <a href="mailto:%7B%7Bmy-address%7D%7D?subject={{date}}">write</a> <a href="https://example.com/{{my-address}}">site</a></p>')
+assert.equal(codes, '<p>{{my-name}}, {{date}} {{my-phone}} <a href="mailto:{{my-address}}?subject=%7B%7Bdate%7D%7D">write</a> <a href="https://example.com/%7B%7Bmy-address%7D%7D">site</a></p>')
+const plainSignature = '<p>Regards, {name} <a href="mailto:alex@example.com">Alex</a></p>'
+assert.equal(context._composeSignatureMacros(context._composeSignatureLinkCodes(plainSignature)), plainSignature)
+const markup = context._composeSignatureMacros(codes)
+const signature = h('div', { 'data-gofer-signature': 'auto', 'data-signature-html': markup })
+signature.innerHTML = markup
+const signed = h('div', {}, h('p', {}, 'Hi'), signature)
+const signedForm = formWith(signed, { dataset: { composeScheduledFor: '2099-01-04T09:30:00Z' } })
+const mailLink = () => signed.querySelectorAll('a[href]')[0].getAttribute('href')
+context.refreshComposeMacros(signedForm)
+assert.equal(show(signature).trim(), '⟨Alex Example⟩, ⟨2099-01-04⟩ {{my-phone}} write site')
+assert.equal(mailLink(), 'mailto:alex@example.com?subject=%7B%7Bdate%7D%7D')
+// They follow From, and the signature still counts as the one Gofer put in,
+// so another account's can take its place.
+signedForm.identity = 'club'
+context.refreshComposeMacros(signedForm)
+assert.equal(show(signature).trim(), '⟨Alex (Chess_Club)⟩, ⟨2099-01-04⟩ {{my-phone}} write site')
+assert.equal(mailLink(), 'mailto:chess_club_@example.org?subject=%7B%7Bdate%7D%7D')
+assert.ok(context._composeSignatureUnedited(signature))
+signedForm.identity = ''
+signedForm.account = 'work'
+context.refreshComposeMacros(signedForm)
+assert.ok(signature.querySelectorAll('[data-gofer-macro]')[0].hasAttribute('data-compose-macro-empty') && context._composeSignatureUnedited(signature))
+
+// A draft keeps the link too, unless it is another link by then.
+const signedState = context._composeMacroState(signed)
+assert.deepEqual(JSON.parse(signedState).links, [{ at: 0, href: 'mailto:{{my-address}}?subject=%7B%7Bdate%7D%7D' }])
+for (const [href, follows] of [['mailto:work@example.net?subject=%7B%7Bdate%7D%7D', true], ['mailto:work@example.net', false], ['https://example.com', false]]) {
+  const draft = h('div', {}, h('p', {}, show(signed).replace(/[⟨⟩\n]/g, '').replace(/write site$/, '')), h('a', { href }, 'write'), ' site')
+  context._restoreComposeMacros(draft, signedState)
+  assert.equal(draft.querySelectorAll('[data-gofer-macro]').length, 2)
+  context.refreshComposeMacros(formWith(draft))
+  assert.equal(draft.querySelectorAll('a[href]')[0].getAttribute('href'), follows ? 'mailto:alex@example.com?subject=%7B%7Bdate%7D%7D' : href)
+}
+// And a change of format, there and back.
+const linkText = change(signed, 'markdown', context._composeNodeMarkdown, 'club')
+assert.match(show(linkText), /\[write\]\(mailto:⟨chess_club\\_@example\.org⟩\?subject/)
+const words = context._composeWithMacroWords(signed)
+assert.ok(context._composeSignatureUnedited(words.editor.childNodes[1]), 'an unchanged signature stays one')
+context._composeMacrosFromWords(formWith(words.editor), words.editor, words.words)
+assert.equal(words.editor.querySelectorAll('a[data-gofer-macro-href]')[0].getAttribute('href'), 'mailto:alex@example.com?subject=%7B%7Bdate%7D%7D')
+// A link given another address by hand keeps that one.
+signed.querySelectorAll('a[href]')[0].setAttribute('href', 'mailto:kim@example.com')
+context.refreshComposeMacros(formWith(signed))
+assert.equal(mailLink(), 'mailto:kim@example.com')
+assert.equal(JSON.parse(context._composeMacroState(signed)).links, undefined)
+
 // A date at the start of a line isn't a list in Markdown.
 const dates = context.goferDates.date
 context.goferDates.date = () => '2. Nov 2026'
@@ -248,7 +325,8 @@ assert.match(slice('function scheduleCompose(', 'function composeAddress('), /if
 const listed = fs.readFileSync(path.join(__dirname, '../assets/js/actions.js'), 'utf8').match(/var actionNames = \[([^\]]*)\]/)[1]
 const compose = fs.readFileSync(path.join(__dirname, '../internal/views/compose.templ'), 'utf8')
 const actions = new Set([...compose.matchAll(/\["([a-zA-Z]+)"|onAction\("([a-zA-Z]+)"/g)].map(match => match[1] || match[2]))
-assert.ok(actions.has('insertComposeMacro') && actions.has('selectComposeAccount'))
+for (const [, action] of (compose + fs.readFileSync(path.join(__dirname, '../internal/views/settings.templ'), 'utf8')).matchAll(/composeMacro(?:Menu|Items)\("(\w+)"\)/g)) actions.add(action)
+assert.ok(actions.has('insertComposeMacro') && actions.has('insertSignatureMacro') && actions.has('selectComposeAccount'))
 assert.deepEqual([...actions].filter(action => !listed.includes(`"${action}"`)), [])
 
 console.log('compose macros ok')

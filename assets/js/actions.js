@@ -99,6 +99,7 @@
     "handleReply",
     "includeComposeRemoteImages",
     "insertComposeMacro",
+    "insertSignatureMacro",
     "labelsDialogSearchKeydown",
     "manageFolderAction",
     "markNotSpam",

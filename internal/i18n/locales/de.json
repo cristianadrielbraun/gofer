@@ -7998,6 +7998,7 @@
   "settings.signatures.empty": "Noch keine Signaturen",
   "settings.signatures.forwards": "Weiterleitungen",
   "settings.signatures.forwards_description": "Wird beim Weiterleiten einer Nachricht hinzugefügt.",
+  "settings.signatures.macro_hint": "Makros setzen in jeder Nachricht Name und Adresse des Absenders und das Datum ein.",
   "settings.signatures.manage": "Signaturen verwalten",
   "settings.signatures.markdown_placeholder": "Schreibe die Signatur in Markdown, etwa **fett** oder [einen Link](https://example.com). Füge ein Bild ein, um es hinzuzufügen.",
   "settings.signatures.mode_hint": "Verwende „Darstellung“ für die normale Bearbeitung, „HTML“, um Quellcode einzufügen, oder „Markdown“, um sie als Text zu schreiben. Unsichere Tags werden beim Rendern und Speichern entfernt.",

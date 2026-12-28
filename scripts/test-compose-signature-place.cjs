@@ -65,6 +65,7 @@ const context = vm.createContext({
   autoComposeSignatureGapHTML: () => 'P:',
   placeComposeCursorBeforeSignature() {},
   syncComposeEditor() {},
+  refreshComposeMacros() {},
   uploadComposeSignatureImages() {},
 })
 vm.runInContext(slice('// _removeAutoComposeSignature takes out', 'function syncComposeAccountItems('), context)

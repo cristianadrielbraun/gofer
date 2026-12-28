@@ -266,7 +266,7 @@ templ ComposeToolbar() {
 		}
 		@composeFoldPart("10", composeAllFormats) {
 			@composeToolButton(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
-			@composeMacroMenu()
+			@composeMacroMenu("insertComposeMacro")
 		}
 		@composeFoldPart("2", composeMarkdownToo) {
 			@composeToolbarSeparator()
@@ -546,24 +546,25 @@ templ composeTableGrid() {
 }
 
 // composeMacroMenu inserts a macro: a piece of text Gofer keeps up to date
-// until the message goes out, such as the name in From.
-templ composeMacroMenu() {
+// until the message goes out, such as the name in From. action is the script
+// that puts the picked one in: a message's, or a signature's.
+templ composeMacroMenu(action string) {
 	@composeMenuTooltip(i18n.T(ctx, "compose.format.macro")) {
 		<div class="contents">
 			@dropdownmenu.DropdownMenu() {
 				@composeMenuButton(i18n.T(ctx, "compose.format.macro"), icon.Braces(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
 				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet min-w-40 normal-case tracking-normal"}) {
-					@composeMacroItems()
+					@composeMacroItems(action)
 				}
 			}
 		</div>
 	}
 }
 
-templ composeMacroItems() {
-	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","name"]`})
-	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","address"]`})
-	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["insertComposeMacro","$this","date"]`})
+templ composeMacroItems(action string) {
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","name"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","address"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date"]`})
 }
 
 // composeOverflowMenu holds the tools that no longer fit in the toolbar;
@@ -640,7 +641,7 @@ templ composeOverflowMenu() {
 							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
 								{ i18n.T(ctx, "compose.format.macro") }
 							}
-							@composeMacroItems()
+							@composeMacroItems("insertComposeMacro")
 						}
 						@composeOverflowSection("2", composeMarkdownToo) {
 							@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})

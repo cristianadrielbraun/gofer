@@ -8042,6 +8042,7 @@
   "settings.signatures.empty": "No signatures yet",
   "settings.signatures.forwards": "Forwards",
   "settings.signatures.forwards_description": "Added when you forward a message.",
+  "settings.signatures.macro_hint": "Macros fill in the sender's name and address, and the date, in each message.",
   "settings.signatures.manage": "Manage Signatures",
   "settings.signatures.markdown_placeholder": "Write the signature in Markdown, such as **bold** or [a link](https://example.com). Paste an image to add it.",
   "settings.signatures.mode_hint": "Use Rendered for normal editing, HTML to paste source, or Markdown to write it as text. Unsafe tags are stripped when rendered and saved.",

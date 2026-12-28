@@ -20465,9 +20465,11 @@ function composeSignatureHTML(sig, source, format) {
   // A signature written in Markdown keeps its Markdown as its text; plain
   // text gets the text its HTML shows instead, without the marks.
   var text = sig && sig.format !== "markdown" ? sig.text_body : ""
-  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText((sig && sig.html_body) || ""))
-  else if (format === "markdown") html = _composePlainToHTML((sig && sig.html_body ? _composeHTMLMarkdown(sig.html_body) : "") || (sig && sig.text_body) || "")
-  else html = sig && sig.html_body ? _sanitizeComposeHTML(sig.html_body, true) : _composePlainToHTML((sig && sig.text_body) || "")
+  var body = _composeSignatureLinkCodes((sig && sig.html_body) || "")
+  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText(body))
+  else if (format === "markdown") html = _composePlainToHTML((body ? _composeHTMLMarkdown(body) : "") || (sig && sig.text_body) || "")
+  else html = body ? _sanitizeComposeHTML(body, true) : _composePlainToHTML((sig && sig.text_body) || "")
+  html = _composeSignatureMacros(html)
   return '<div data-gofer-signature="' + source + '" data-signature-id="' + _escapeComposeHTML(sig.id || "") + '" data-signature-html="' + _escapeComposeHTML(html) + '">' + html + '</div>'
 }
 
@@ -20581,6 +20583,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
       existing = null
     } else {
       existing.outerHTML = html
+      refreshComposeMacros(form)
       syncComposeEditor(editor)
       uploadComposeSignatureImages(form)
       return true
@@ -20607,6 +20610,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
     else document.execCommand("insertHTML", false, html)
   }
   if (source === "auto") placeComposeCursorBeforeSignature(editor, existingComposeSignature(editor))
+  refreshComposeMacros(form)
   syncComposeEditor(editor)
   uploadComposeSignatureImages(form)
   return true
@@ -21759,10 +21763,97 @@ function _composeMacroText(form, kind, date) {
 function _makeComposeMacro(kind, text) {
   var macro = document.createElement("data")
   macro.setAttribute("data-gofer-macro", kind)
-  macro.setAttribute("contenteditable", "false")
-  macro.setAttribute("title", goferT("js.compose.macro." + kind))
+  _markComposeMacro(macro, false)
   macro.textContent = text
   return macro
+}
+
+// _markComposeMacro sets the attributes of a macro, always in the same
+// order: a signature counts as changed when its markup does.
+function _markComposeMacro(macro, empty) {
+  ;["title", "data-compose-macro-empty", "contenteditable"].forEach(function (name) { macro.removeAttribute(name) })
+  macro.setAttribute("title", goferT("js.compose.macro." + _composeMacroKind(macro)))
+  if (empty) macro.setAttribute("data-compose-macro-empty", "")
+  macro.setAttribute("contenteditable", "false")
+}
+
+// In a signature, a macro is written as a code, which Gofer's own menu
+// types there (insertSignatureMacro). It becomes a macro when the signature
+// goes into a message; only these codes do.
+var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "date": "date" }
+var _COMPOSE_ADDRESS_CODE = "{{my-address}}"
+
+// _composeSignatureLinkCodes readies the codes in a signature's links. The
+// address can be one in a mail link, which Markdown writes percent-encoded.
+// Any other code in a link stays part of its address.
+function _composeSignatureLinkCodes(html) {
+  if (!/(\{\{|%7B%7B)(my-name|my-address|date)/i.test(html)) return html
+  var template = document.createElement("template")
+  template.innerHTML = html
+  Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    var mail = /^mailto:/i.test(href)
+    link.setAttribute("href", href.replace(/(?:\{\{|%7B%7B)(my-name|my-address|date)(?:\}\}|%7D%7D)/gi, function (match, code) {
+      return mail && code.toLowerCase() === "my-address" ? _COMPOSE_ADDRESS_CODE : "%7B%7B" + code + "%7D%7D"
+    }))
+  })
+  return template.innerHTML
+}
+
+// _composeSignatureMacros makes macros of the codes in a signature's markup.
+// refreshComposeMacros gives them their values once it is in the message.
+function _composeSignatureMacros(html) {
+  if (!/\{\{(my-name|my-address|date)\}\}/.test(html)) return html
+  var template = document.createElement("template")
+  template.innerHTML = html
+  Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    if (href.indexOf(_COMPOSE_ADDRESS_CODE) >= 0) link.setAttribute("data-gofer-macro-href", href)
+  })
+  ;(function walk(node) {
+    Array.prototype.slice.call(node.childNodes).forEach(function (child) {
+      if (child.nodeType !== Node.TEXT_NODE) {
+        walk(child)
+        return
+      }
+      for (var code; (code = /\{\{(my-name|my-address|date)\}\}/.exec(child.nodeValue));) {
+        var found = child.splitText(code.index)
+        child = found.splitText(code[0].length)
+        var kind = _COMPOSE_MACRO_CODES[code[1]]
+        found.parentNode.replaceChild(_makeComposeMacro(kind, goferT("js.compose.macro." + kind)), found)
+      }
+    })
+  })(template.content)
+  return template.innerHTML
+}
+
+// _composeMacroLinks are the mail links whose address has the address macro
+// in it: data-gofer-macro-href keeps the link with its code. Like a macro's
+// own mark, it isn't sent. A link changed by hand is an ordinary one again.
+function _composeMacroLinks(editor) {
+  if (!editor) return []
+  return Array.prototype.filter.call(editor.querySelectorAll("a[data-gofer-macro-href]"), function (link) {
+    if (link._composeMacroHref === undefined || link._composeMacroHref === link.getAttribute("href")) return true
+    link.removeAttribute("data-gofer-macro-href")
+    return false
+  })
+}
+
+function _setComposeMacroLink(link, address) {
+  var href = link.getAttribute("data-gofer-macro-href").split(_COMPOSE_ADDRESS_CODE).join(address)
+  var changed = link.getAttribute("href") !== href
+  if (changed) link.setAttribute("href", href)
+  link._composeMacroHref = href
+  return changed
+}
+
+// _composeKeepingSignature runs change, which only updates macros. The
+// signature Gofer put in still counts as unchanged after it.
+function _composeKeepingSignature(editor, change) {
+  var signature = existingComposeSignature(editor)
+  var unedited = signature && _composeSignatureUnedited(signature)
+  change()
+  if (unedited) signature.setAttribute("data-signature-html", signature.innerHTML)
 }
 
 // _setComposeMacroText changes what a macro shows, keeping formatting that
@@ -21778,20 +21869,26 @@ function _setComposeMacroText(macro, text) {
 function refreshComposeMacros(form, date) {
   var editor = form && form.querySelector("[data-compose-editor]")
   var macros = _composeMacros(editor)
-  if (!macros.length) return
+  var links = _composeMacroLinks(editor)
+  if (!macros.length && !links.length) return
   date = date || _composeMacroDate(form)
   var changed = false
-  macros.forEach(function (macro) {
-    var kind = _composeMacroKind(macro)
-    var shown = _composeMacroText(form, kind, date)
-    macro.toggleAttribute("data-compose-macro-empty", shown.empty)
-    if (macro.textContent === shown.text) return
-    var link = macro.closest("a[href]")
-    if (kind === "address" && !shown.empty && link && link.textContent === macro.textContent && /^mailto:[^?]*$/i.test(link.getAttribute("href"))) {
-      link.setAttribute("href", "mailto:" + shown.text)
-    }
-    _setComposeMacroText(macro, shown.text)
-    changed = true
+  _composeKeepingSignature(editor, function () {
+    macros.forEach(function (macro) {
+      var kind = _composeMacroKind(macro)
+      var shown = _composeMacroText(form, kind, date)
+      if (macro.hasAttribute("data-compose-macro-empty") !== shown.empty) _markComposeMacro(macro, shown.empty)
+      if (macro.textContent === shown.text) return
+      var link = macro.closest("a[href]")
+      if (kind === "address" && !shown.empty && link && links.indexOf(link) < 0 && link.textContent === macro.textContent && /^mailto:[^?]*$/i.test(link.getAttribute("href"))) {
+        link.setAttribute("href", "mailto:" + shown.text)
+      }
+      _setComposeMacroText(macro, shown.text)
+      changed = true
+    })
+    links.forEach(function (link) {
+      if (_setComposeMacroLink(link, _composeSender(form).address)) changed = true
+    })
   })
   if (changed) syncComposeEditor(editor)
 }
@@ -21813,7 +21910,7 @@ function insertComposeMacro(el, kind) {
   if (!editor || !form) return
   var shown = _composeMacroText(form, kind, _composeMacroDate(form))
   var macro = _makeComposeMacro(kind, shown.text)
-  macro.toggleAttribute("data-compose-macro-empty", shown.empty)
+  _markComposeMacro(macro, shown.empty)
   editor.focus()
   _restoreComposeSelection(editor)
   // A text editor would take the markup as text.
@@ -21832,7 +21929,7 @@ window.insertComposeMacro = insertComposeMacro
 function _composeFormatCommand(editor, command, value) {
   _composeMacros(editor).forEach(function (macro) { macro.removeAttribute("contenteditable") })
   document.execCommand(command, false, value === undefined ? null : value)
-  _composeMacros(editor).forEach(function (macro) { macro.setAttribute("contenteditable", "false") })
+  _composeMacros(editor).forEach(function (macro) { _markComposeMacro(macro, macro.hasAttribute("data-compose-macro-empty")) })
 }
 
 // _composeSelectAroundMacros moves a caret that got inside a macro, where
@@ -21931,9 +22028,10 @@ function _composeTextMark(text) {
 
 // _composeMacroState says which pieces of the message are macros, to keep
 // with a draft: each one's kind and place in the text, and which text that
-// is. It is empty without macros.
+// is, and which links have the address macro. It is empty without macros.
 function _composeMacroState(editor) {
-  if (!_composeMacros(editor).length) return ""
+  var macroLinks = _composeMacroLinks(editor)
+  if (!_composeMacros(editor).length && !macroLinks.length) return ""
   var text = ""
   var items = []
   ;(function walk(node) {
@@ -21952,7 +22050,13 @@ function _composeMacroState(editor) {
       text += shown
     }
   })(editor)
-  return items.length ? JSON.stringify({ text: _composeTextMark(text), items: items }) : ""
+  if (!items.length && !macroLinks.length) return ""
+  var state = { text: _composeTextMark(text), items: items }
+  if (macroLinks.length) {
+    var all = Array.prototype.slice.call(editor.querySelectorAll("a[href]"))
+    state.links = macroLinks.map(function (link) { return { at: all.indexOf(link), href: link.getAttribute("data-gofer-macro-href") } })
+  }
+  return JSON.stringify(state)
 }
 
 // _restoreComposeMacros marks the macros _composeMacroState described in a
@@ -21994,6 +22098,17 @@ function _restoreComposeMacros(editor, saved) {
     rest.splitText(end - start)
     rest.parentNode.replaceChild(_makeComposeMacro(item.kind, value.slice(start, end)), rest)
   })
+  var links = editor.querySelectorAll("a[href]")
+  ;(Array.isArray(state.links) ? state.links : []).forEach(function (saved) {
+    var link = links[saved.at]
+    var parts = String(saved.href || "").split(_COMPOSE_ADDRESS_CODE)
+    if (!link || parts.length < 2 || !/^mailto:/i.test(saved.href)) return
+    // Still that link, with some address where the code is.
+    var href = link.getAttribute("href")
+    var end = parts[parts.length - 1]
+    if (href.indexOf(parts[0]) !== 0 || href.length < parts[0].length + end.length || href.slice(href.length - end.length) !== end) return
+    link.setAttribute("data-gofer-macro-href", saved.href)
+  })
 }
 
 // _composeWithMacroWords gives read a copy of the editor with a word in
@@ -22004,49 +22119,73 @@ function _composeWithMacroWords(editor) {
   var copy = editor.cloneNode(true)
   var words = []
   var stamp = Date.now()
-  _composeMacros(copy).forEach(function (macro, i) {
-    var kind = _composeMacroKind(macro)
-    var word = "gofermacro" + stamp + "x" + i + "x" + (kind === "address" ? "@example.com" : "")
+  function wordFor(kind) {
+    var word = "gofermacro" + stamp + "x" + words.length + "x" + (kind === "address" ? "@example.com" : "")
     words.push({ word: word, kind: kind })
-    // A link that shows its own address still does.
-    var link = macro.closest("a[href]")
-    if (link && link.textContent === macro.textContent && link.getAttribute("href") === "mailto:" + link.textContent) link.setAttribute("href", "mailto:" + word)
-    _setComposeMacroText(macro, word)
+    return word
+  }
+  _composeKeepingSignature(copy, function () {
+    var links = _composeMacroLinks(copy)
+    _composeMacros(copy).forEach(function (macro) {
+      var word = wordFor(_composeMacroKind(macro))
+      // A link that shows its own address still does.
+      var link = macro.closest("a[href]")
+      if (link && link.textContent === macro.textContent && link.getAttribute("href") === "mailto:" + link.textContent) link.setAttribute("href", "mailto:" + word)
+      _setComposeMacroText(macro, word)
+    })
+    links.forEach(function (link) {
+      var shown = words.filter(function (item) { return item.word === link.textContent })[0]
+      link.setAttribute("href", link.getAttribute("data-gofer-macro-href").split(_COMPOSE_ADDRESS_CODE).join(shown ? shown.word : wordFor("address")))
+      link.removeAttribute("data-gofer-macro-href")
+    })
   })
   return { editor: copy, words: words }
 }
 
 // _composeMacrosFromWords puts the macros back where their words are, with
-// their values in the message's new format. A word in a link's address
-// becomes the value.
+// their values in the message's new format. A mail link with the word of an
+// address gets the macro in it; in any other link a word becomes the value.
 function _composeMacrosFromWords(form, editor, words) {
-  words.forEach(function (item) {
-    var value = _composeMacroText(form, item.kind, _composeMacroDate(form))
-    Array.prototype.forEach.call(editor.querySelectorAll("a[href]"), function (link) {
-      var href = link.getAttribute("href")
-      if (href.indexOf(item.word) < 0) return
+  Array.prototype.forEach.call(editor.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    var mail = /^mailto:/i.test(href)
+    var next = words.reduce(function (text, item) {
+      if (text.indexOf(item.word) < 0) return text
       // A mail link takes only the address: a name right before it, without
       // a space, was read as part of it.
-      var mail = /^mailto:/i.test(href)
-      var put = item.kind === "address" && mail ? value.text : mail ? "" : encodeURIComponent(value.text)
-      link.setAttribute("href", href.split(item.word).join(put))
-    })
-    ;(function walk(node) {
-      Array.prototype.slice.call(node.childNodes).forEach(function (child) {
-        if (child.nodeType !== Node.TEXT_NODE) {
-          walk(child)
-          return
-        }
-        for (var at = child.nodeValue.indexOf(item.word); at >= 0; at = child.nodeValue.indexOf(item.word)) {
-          var found = child.splitText(at)
-          child = found.splitText(item.word.length)
-          var macro = _makeComposeMacro(item.kind, value.text)
-          macro.toggleAttribute("data-compose-macro-empty", value.empty)
-          found.parentNode.replaceChild(macro, found)
-        }
-      })
-    })(editor)
+      var put = !mail ? encodeURIComponent(_composeMacroText(form, item.kind, _composeMacroDate(form)).text) : item.kind === "address" ? _COMPOSE_ADDRESS_CODE : ""
+      return text.split(item.word).join(put)
+    }, href)
+    if (next === href) return
+    if (mail && next.indexOf(_COMPOSE_ADDRESS_CODE) >= 0) {
+      link.setAttribute("data-gofer-macro-href", next)
+      _setComposeMacroLink(link, _composeSender(form).address)
+    } else {
+      link.setAttribute("href", next)
+    }
   })
+  _composeKeepingSignature(editor, function () {
+    words.forEach(function (item) { _composeMacroFromWord(form, editor, item) })
+  })
+}
+
+function _composeMacroFromWord(form, editor, item) {
+  var value = _composeMacroText(form, item.kind, _composeMacroDate(form))
+  ;(function walk(node) {
+    Array.prototype.slice.call(node.childNodes).forEach(function (child) {
+      if (child.nodeType !== Node.TEXT_NODE) {
+        walk(child)
+        return
+      }
+      for (var at = child.nodeValue.indexOf(item.word); at >= 0; at = child.nodeValue.indexOf(item.word)) {
+        var found = child.splitText(at)
+        child = found.splitText(item.word.length)
+        var macro = _makeComposeMacro(item.kind, value.text)
+        if (value.empty) _markComposeMacro(macro, true)
+        found.parentNode.replaceChild(macro, found)
+      }
+    })
+  })(editor)
 }
 
 // Plain text mode writes the message as text alone: the editor takes only
@@ -22611,6 +22750,8 @@ function _switchComposeFormat(form, format) {
 }
 
 function _finishComposeFormatSwitch(form, editor, format) {
+  // Those of a signature that came back as it was saved have no values yet.
+  refreshComposeMacros(form)
   if (format !== "plain") uploadComposeSignatureImages(form)
   syncComposeEditor(editor)
   syncComposeRemoteImagesNotice(form)

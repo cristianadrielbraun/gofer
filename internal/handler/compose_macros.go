@@ -36,7 +36,19 @@ type composeMacros struct {
 	// the macros back only while the draft still has that text.
 	Text  string         `json:"text"`
 	Items []composeMacro `json:"items"`
+	// Links are the mail links with the address macro in their address.
+	Links []composeMacroLink `json:"links,omitempty"`
 }
+
+// composeMacroLink is one of the draft's links: which one it is, counted
+// from the first, and its address with composeMacroAddressCode in it.
+type composeMacroLink struct {
+	At   int    `json:"at"`
+	Href string `json:"href"`
+}
+
+// composeMacroAddressCode stands for the sender's address in a mail link.
+const composeMacroAddressCode = "{{my-address}}"
 
 // composeMacro is one macro: its kind, and where its text starts and how
 // long it is, counted without spaces.
@@ -66,7 +78,7 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, errors.New("read macros: more than one value")
 	}
-	if macros.Text == "" || len(macros.Text) > 64 || len(macros.Items) > composeMacrosMaxItems {
+	if macros.Text == "" || len(macros.Text) > 64 || len(macros.Items) > composeMacrosMaxItems || len(macros.Links) > composeMacrosMaxItems {
 		return nil, errors.New("invalid macros")
 	}
 	end := 0
@@ -76,7 +88,14 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 		}
 		end = item.At + item.Length
 	}
-	if len(macros.Items) == 0 {
+	next := 0
+	for _, link := range macros.Links {
+		if link.At < next || !strings.HasPrefix(strings.ToLower(link.Href), "mailto:") || !strings.Contains(link.Href, composeMacroAddressCode) {
+			return nil, errors.New("invalid macro link")
+		}
+		next = link.At + 1
+	}
+	if len(macros.Items) == 0 && len(macros.Links) == 0 {
 		return nil, nil
 	}
 	return json.Marshal(macros)

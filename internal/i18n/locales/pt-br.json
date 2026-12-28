@@ -8042,6 +8042,7 @@
   "settings.signatures.empty": "Nenhuma assinatura ainda",
   "settings.signatures.forwards": "Encaminhamentos",
   "settings.signatures.forwards_description": "Adicionada quando você encaminha uma mensagem.",
+  "settings.signatures.macro_hint": "As macros colocam em cada mensagem o nome e o endereço do remetente, e a data.",
   "settings.signatures.manage": "Gerenciar assinaturas",
   "settings.signatures.markdown_placeholder": "Escreva a assinatura em Markdown, como **negrito** ou [um link](https://example.com). Cole uma imagem para adicioná-la.",
   "settings.signatures.mode_hint": "Use Formatado para editar normalmente, HTML para colar o código-fonte ou Markdown para escrevê-la como texto. Tags inseguras são removidas ao exibir e salvar.",

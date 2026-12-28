@@ -7998,6 +7998,7 @@
   "settings.signatures.empty": "Încă nu există semnături",
   "settings.signatures.forwards": "Redirecționări",
   "settings.signatures.forwards_description": "Se adaugă când redirecționezi un mesaj.",
+  "settings.signatures.macro_hint": "Macro-urile pun în fiecare mesaj numele și adresa expeditorului, precum și data.",
   "settings.signatures.manage": "Gestionează semnăturile",
   "settings.signatures.markdown_placeholder": "Scrie semnătura în Markdown, de exemplu **aldin** sau [un link](https://example.com). Lipește o imagine pentru a o adăuga.",
   "settings.signatures.mode_hint": "Folosește modul Vizual pentru editare obișnuită sau modul HTML pentru a lipi codul sursă. Marcajele nesigure sunt eliminate la afișare și salvare.",

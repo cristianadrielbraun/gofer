@@ -8042,6 +8042,7 @@
   "settings.signatures.empty": "Todavía no hay firmas",
   "settings.signatures.forwards": "Reenvíos",
   "settings.signatures.forwards_description": "Se añade cuando reenvías un mensaje.",
+  "settings.signatures.macro_hint": "Las macros ponen en cada mensaje el nombre y la dirección del remitente, y la fecha.",
   "settings.signatures.manage": "Administrar las firmas",
   "settings.signatures.markdown_placeholder": "Escribe la firma en Markdown, como **negrita** o [un enlace](https://example.com). Pega una imagen para añadirla.",
   "settings.signatures.mode_hint": "Usa Visual para editar normalmente, HTML para pegar el código o Markdown para escribirla como texto. Las etiquetas inseguras se quitan al mostrar y al guardar.",

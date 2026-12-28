@@ -241,6 +241,7 @@ setImmediate(() => {
     _restoreComposeSelection() {},
     _composeInsertHTMLAtSelection: (editor, html) => inserted.push('markup ' + html),
     syncComposeEditor() {},
+    refreshComposeMacros() {},
     uploadComposeSignatureImages() {},
     document: { execCommand: (command, ui, html) => inserted.push(command + ' ' + html) },
   })
