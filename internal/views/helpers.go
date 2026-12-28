@@ -1396,6 +1396,13 @@ func ThreadNewestFirst(settings map[string]string) bool {
 	return uiSettingGet(settings, "thread_order", "newest") != "oldest"
 }
 
+func attachmentPosition(settings map[string]string) string {
+	if settings["attachment_position"] == "bottom" {
+		return "bottom"
+	}
+	return "top"
+}
+
 // EmailBodyStyle is how message bodies look until one is switched in the
 // reading pane: "theme" follows the app's color mode, "dark" and "light"
 // recolor the message, and "original" shows it as sent.

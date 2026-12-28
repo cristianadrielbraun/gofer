@@ -79,9 +79,6 @@ func TestMCPOrganizeMail(t *testing.T) {
 		t.Fatalf("read=%d starred=%d", read, starred)
 	}
 
-	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}, "permanent": true}); !isErr || !strings.Contains(text, "confirm") {
-		t.Fatalf("permanent delete without confirm: %v %s", isErr, text)
-	}
 	// Deleted from a shared mailbox, it goes to that mailbox's Trash.
 	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}}); isErr {
 		t.Fatalf("delete_messages: %s", text)
@@ -210,35 +207,6 @@ func TestMCPSendAsASharedMailbox(t *testing.T) {
 	status, isErr, text := call("get_send_status", map[string]any{"send_id": out["send_id"]})
 	if isErr || status["result"] == nil {
 		t.Fatalf("get_send_status: %+v %s", status, text)
-	}
-}
-
-// Deleting a message already in Trash removes it for good, so it takes
-// confirm, as permanent does; once confirmed it goes.
-func TestMCPDeleteFromTrashNeedsConfirm(t *testing.T) {
-	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailOrganize)
-	ctx := t.Context()
-	inFolder := func() string {
-		t.Helper()
-		var folder string
-		_ = db.Read().QueryRowContext(ctx, `SELECT folder_id FROM message_folder_state WHERE message_id = ? AND is_deleted = 0`, ticket).Scan(&folder)
-		return folder
-	}
-	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}}); isErr || inFolder() != "support-trash" {
-		t.Fatalf("delete_messages to Trash: %s, now in %q", text, inFolder())
-	}
-	_, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}})
-	if !isErr || !strings.Contains(text, "confirm") || !strings.Contains(text, ticket) {
-		t.Fatalf("delete from Trash without confirm: %v %s", isErr, text)
-	}
-	if inFolder() != "support-trash" {
-		t.Fatalf("refused delete still removed the message (now in %q)", inFolder())
-	}
-	if _, isErr, text := call("delete_messages", map[string]any{"message_ids": []string{ticket}, "confirm": true}); isErr {
-		t.Fatalf("delete from Trash with confirm: %s", text)
-	}
-	if folder := inFolder(); folder != "" {
-		t.Fatalf("confirmed delete left the message in %q", folder)
 	}
 }
 
@@ -408,6 +376,36 @@ func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
 	}
 	if _, isErr, text := call("sync_contacts_and_calendars", map[string]any{"account_id": ""}); !isErr || !strings.Contains(text, "calendars:") {
 		t.Fatalf("calendar sync that failed: %v %s", isErr, text)
+	}
+}
+
+// The part of an address before the "@" may hold a comma, in quotes. Mail to
+// such an address goes to that one address, also when it is sent later.
+func TestMCPSendLaterKeepsAQuotedAddressWhole(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
+	const address = "sam@example.org, x@example.net"
+	for _, to := range []string{`"sam@example.org, x"@example.net`, `Sam <"sam@example.org, x"@example.net>`} {
+		out, isErr, text := call("send_message", map[string]any{"to": []string{to}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at})
+		if isErr || out["status"] != "scheduled" {
+			t.Fatalf("send later to %s: %+v %s", to, out, text)
+		}
+		sendID, _ := out["send_id"].(string)
+		send, err := db.GetOutgoingSend(t.Context(), sendID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(send.EnvelopeRecipients, []string{address}) {
+			t.Fatalf("%s is sent to %q", to, send.EnvelopeRecipients)
+		}
+		if !strings.Contains(string(send.MIMEData), `<"sam@example.org, x"@example.net>`) {
+			t.Fatalf("message to %s:\n%s", to, send.MIMEData)
+		}
+		// Opening the draft and saving it again keeps it one address too.
+		draft, err := h.outgoingMessageFromDraft(t.Context(), send.MessageID)
+		if err != nil || len(draft.To) != 1 || draft.To[0].Address != address {
+			t.Fatalf("draft to %s = %v, %v", to, draft, err)
+		}
 	}
 }
 

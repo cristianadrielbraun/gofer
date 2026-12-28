@@ -212,7 +212,8 @@ func (o *SyncOrchestrator) syncGmailAPIAccount(ctx context.Context, accountID st
 	return o.gmailRepository().RefreshAccountFolderThreadState(ctx, accountID)
 }
 
-func (o *SyncOrchestrator) repairGmailAPIAccount(ctx context.Context, accountID string) error {
+func (o *SyncOrchestrator) repairGmailAPIAccount(ctx context.Context, accountID string) (err error) {
+	defer recoverSyncPanic(accountID, &err)
 	ctx = providerquota.Background(ctx)
 	if o.imapScope == nil && !o.db.IsEmailSyncEnabled(ctx, accountID) {
 		return nil

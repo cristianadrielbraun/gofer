@@ -701,6 +701,42 @@ func TestSendKeepsBccAsEnvelopeOnly(t *testing.T) {
 	waitForSMTPServer(t, serverErr)
 }
 
+// The part of an address before the "@" may hold what ends the address in an
+// SMTP command. The server must be told the same address.
+func TestSendRawQuotesTheEnvelopeAddresses(t *testing.T) {
+	client, serverErr := startSMTPConversation(t, "250-test\r\n250 DSN\r\n", func(r *bufio.Reader, c net.Conn) error {
+		for _, step := range [][2]string{
+			{"MAIL FROM:<\"front desk\"@example.com>", "250 ok\r\n"},
+			{"RCPT TO:<\"sam@example.org> ORCPT=rfc822;x\"@example.com>\r\n", "250 ok\r\n"},
+			{"RCPT TO:<alex..field@example.com>\r\n", "250 ok\r\n"},
+			{"DATA", "354 go on\r\n"},
+		} {
+			if err := expectSMTP(r, c, step[0], step[1]); err != nil {
+				return err
+			}
+		}
+		if err := readSMTPData(r, []byte("Subject: Lunch\r\n\r\nNoon?\r\n")); err != nil {
+			return err
+		}
+		_, err := fmt.Fprint(c, "250 queued\r\n")
+		return err
+	})
+	result, err := client.SendRaw(context.Background(), "front desk@example.com",
+		[]string{"sam@example.org> ORCPT=rfc822;x@example.com", "alex..field@example.com"}, []byte("Subject: Lunch\r\n\r\nNoon?\r\n"))
+	if result != models.SendSuccess || err != nil {
+		t.Fatalf("SendRaw() = %v, %v; want success", result, err)
+	}
+	waitForSMTPServer(t, serverErr)
+
+	// What can't be written safely is refused before the server hears of it.
+	for _, recipients := range [][]string{{"alex@example.com> NOTIFY=NEVER"}, {"alex@example.com", "sam@example.com>"}} {
+		result, err := client.SendRaw(context.Background(), "front@example.com", recipients, []byte("Subject: Lunch\r\n\r\nNoon?\r\n"))
+		if result != models.SendFailed || err == nil || IsRetryable(err) || !strings.Contains(err.Error(), "can't be sent with the address") {
+			t.Fatalf("SendRaw(%q) = %v, %v; want a refusal", recipients, result, err)
+		}
+	}
+}
+
 func startSMTPConversation(t *testing.T, ehloReply string, conversation func(*bufio.Reader, net.Conn) error) (*Client, <-chan error) {
 	t.Helper()
 	clientConn, serverConn := net.Pipe()

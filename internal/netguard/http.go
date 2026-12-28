@@ -5,10 +5,13 @@ import (
 	"crypto/tls"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/idna"
 )
 
 // PrivatePolicy approves one private target, such as a calendar server on the
@@ -17,53 +20,85 @@ type PrivatePolicy func(ctx context.Context, protocol, host string, port int) bo
 
 // NewHTTPTransport returns an HTTP transport whose every connection goes
 // through Dial: private addresses only when allowPrivate approves them, no
-// proxy from the environment, and each redirect checked again as it connects.
-// A nil policy approves no private target.
+// proxy from the environment, and each redirect checked again as its own
+// request. A nil policy approves no private target.
+//
+// allowPrivate is asked for every request, not only when one connects: people
+// with different exceptions share the transport. Requests it approves and
+// requests it doesn't have separate pools of connections, so nobody is handed
+// a connection to a private server that was opened for someone else.
 //
 // A request whose context carries a proxy (WithProxy) goes through it. Each
-// proxy gets its own pool of connections, so a connection opened through one
-// proxy, or directly, is never reused for another.
+// proxy gets its own pools too, so a connection opened through one proxy, or
+// directly, is never reused for another.
 func NewHTTPTransport(allowPrivate PrivatePolicy) http.RoundTripper {
-	return &guardedTransport{allowPrivate: allowPrivate, byProxy: map[string]*http.Transport{}}
+	return &guardedTransport{allowPrivate: allowPrivate, pools: map[guardedPool]*http.Transport{}}
+}
+
+// guardedPool is what requests must have in common to share connections.
+type guardedPool struct {
+	proxy string // Proxy.key
+	// private is set for requests to servers approved on a private address.
+	private bool
 }
 
 type guardedTransport struct {
 	allowPrivate PrivatePolicy
 	mu           sync.Mutex
-	byProxy      map[string]*http.Transport
+	pools        map[guardedPool]*http.Transport
 }
 
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if override := testTransport.Load(); override != nil && *override != nil {
 		return (*override).RoundTrip(req)
 	}
-	return t.transportFor(ProxyFrom(req.Context())).RoundTrip(req)
+	private := t.privateAllowed(req.Context(), req.URL)
+	return t.transportFor(ProxyFrom(req.Context()), private).RoundTrip(req)
 }
 
-// transportFor returns the pool for proxy, creating it on first use. Pools of
-// proxies nobody uses any more only hold idle connections, which close by
-// themselves after IdleConnTimeout.
-func (t *guardedTransport) transportFor(proxy *Proxy) *http.Transport {
-	key := proxy.key()
+// privateAllowed reports whether the policy approves the server of target on
+// a private address. It asks for the host and port http.Transport connects
+// to, with an international name in its ASCII form.
+func (t *guardedTransport) privateAllowed(ctx context.Context, target *url.URL) bool {
+	if t.allowPrivate == nil || target == nil {
+		return false
+	}
+	host, portText := target.Hostname(), target.Port()
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
+	}
+	if portText == "" {
+		portText = map[string]string{"http": "80", "https": "443"}[target.Scheme]
+	}
+	port, err := strconv.Atoi(portText)
+	return err == nil && t.allowPrivate(ctx, target.Scheme, host, port)
+}
+
+// transportFor returns the pool for proxy and for requests that may or may
+// not reach a private address, creating it on first use. Pools of proxies
+// nobody uses any more only hold idle connections, which close by themselves
+// after IdleConnTimeout.
+func (t *guardedTransport) transportFor(proxy *Proxy, private bool) *http.Transport {
+	key := guardedPool{proxy: proxy.key(), private: private}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	inner := t.byProxy[key]
+	inner := t.pools[key]
 	if inner == nil {
 		if proxy != nil {
 			pinned := *proxy // the caller may change its copy later
 			proxy = &pinned
 		}
-		inner = newGuardedHTTPTransport(t.allowPrivate, proxy)
-		t.byProxy[key] = inner
+		inner = newGuardedHTTPTransport(private, proxy)
+		t.pools[key] = inner
 	}
 	return inner
 }
 
-// CloseIdleConnections closes idle connections of every proxy's pool.
+// CloseIdleConnections closes idle connections of every pool.
 func (t *guardedTransport) CloseIdleConnections() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	for _, inner := range t.byProxy {
+	for _, inner := range t.pools {
 		inner.CloseIdleConnections()
 	}
 }
@@ -81,8 +116,9 @@ func UseTransportForTests(rt http.RoundTripper) (restore func()) {
 }
 
 // newGuardedHTTPTransport connects through proxy, or directly when it is nil,
-// whatever proxy the dial context carries: the pool it belongs to decides.
-func newGuardedHTTPTransport(allowPrivate PrivatePolicy, proxy *Proxy) *http.Transport {
+// whatever proxy the dial context carries, and to private addresses only when
+// allowPrivate is set: the pool it belongs to decides both.
+func newGuardedHTTPTransport(allowPrivate bool, proxy *Proxy) *http.Transport {
 	dialer := &Dialer{Dialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}}
 	dial := func(ctx context.Context, protocol, address string) (net.Conn, error) {
 		ctx = WithProxy(ctx, proxy)
@@ -94,8 +130,7 @@ func newGuardedHTTPTransport(allowPrivate PrivatePolicy, proxy *Proxy) *http.Tra
 		if err != nil {
 			return nil, err
 		}
-		allowed := allowPrivate != nil && allowPrivate(ctx, protocol, host, port)
-		return dialer.Dial(ctx, protocol, host, port, allowed)
+		return dialer.Dial(ctx, protocol, host, port, allowPrivate)
 	}
 	return &http.Transport{
 		Proxy: nil,

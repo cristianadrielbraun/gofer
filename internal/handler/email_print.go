@@ -55,8 +55,7 @@ func (h *Handler) printBodyDocument(ctx context.Context, w http.ResponseWriter, 
 // insertAfterBodyOpen puts content at the start of the document's body, or
 // at its start when it has no body tag.
 func insertAfterBodyOpen(doc, content []byte) []byte {
-	lower := bytes.ToLower(doc)
-	start := bytes.Index(lower, []byte("<body"))
+	start := strings.Index(lowerASCII(string(doc)), "<body")
 	if start != -1 {
 		if end := bytes.IndexByte(doc[start:], '>'); end != -1 {
 			at := start + end + 1

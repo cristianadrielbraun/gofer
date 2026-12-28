@@ -989,7 +989,7 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 				slices.Reverse(thread)
 			}
 		}
-		return views.MailViewContent(email, thread), nil
+		return views.MailViewContent(email, thread, settings), nil
 	})
 }
 
@@ -1012,7 +1012,7 @@ func (h *Handler) handleEmailAttachments(w http.ResponseWriter, r *http.Request)
 		if email == nil {
 			return nil, sql.ErrNoRows
 		}
-		return views.MailViewAttachmentList(email.Attachments), nil
+		return views.MailViewAttachmentRefresh(email.ID, email.Attachments, r.URL.Query().Get("count") == "1"), nil
 	})
 }
 
@@ -2339,14 +2339,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 	if strings.Contains(s, ">"+i18n.CalendarOnlyBody+"<") {
 		s = strings.Replace(s, ">"+i18n.CalendarOnlyBody+"<", ">"+template.HTMLEscapeString(i18n.T(ctx, "mail.calendar_only_body"))+"<", 1)
 	}
-	lower := strings.ToLower(s)
+	lower := lowerASCII(s)
 	if strings.Contains(lower, "<html") && !hasLeadingHTMLDoctype(s) {
 		// Full email documents often omit a doctype. Without one, browsers use
 		// quirks mode, where percentage heights on nested elements can resolve
 		// against the viewport and make the iframe resize itself repeatedly.
 		// Fragments already receive a standards doctype in the wrapper below.
 		s = emailBodyAlmostStandardsDoctype + s
-		lower = strings.ToLower(s)
+		lower = lowerASCII(s)
 	}
 	isDark := theme == "dark"
 	// Mobile uses a bounded iframe. Desktop measures its content height.
@@ -2413,7 +2413,7 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		} else {
 			s = baseStyles + s
 		}
-		lowerAfter := strings.ToLower(s)
+		lowerAfter := lowerASCII(s)
 		if idx := strings.LastIndex(lowerAfter, "</body>"); idx != -1 {
 			if isDark {
 				injection = nonced(buildDarkModeScript(bgColor, fgColor)) + injection
@@ -4434,6 +4434,14 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	if current := auth.GetCurrentSession(ctx); current != nil && !data.CanRevokeOtherSessions {
+		// A device keeps its notifications when its session runs out of time.
+		if data.CanRevokeOtherSessions, err = h.db.OtherWebPushDevices(ctx, user.ID, current.ID); err != nil {
+			log.Printf("load notification devices for security settings: %v", err)
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
+		}
+	}
 	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
@@ -5068,9 +5076,15 @@ func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The device gets notifications for as long as this sign-in stands.
+	sessionID := ""
+	if session := auth.GetCurrentSession(r.Context()); session != nil {
+		sessionID = session.ID
+	}
 	if err := h.db.SaveWebPushSubscription(r.Context(), storage.WebPushSubscription{
 		Endpoint:  req.Endpoint,
 		UserID:    h.userID(r.Context()),
+		SessionID: sessionID,
 		P256DH:    req.Keys.P256DH,
 		Auth:      req.Keys.Auth,
 		UserAgent: r.UserAgent(),
@@ -6831,12 +6845,17 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 
 // composeSourceCIDReferences turns the quoted message's inline parts back
 // from their Gofer addresses to cid: references, which compose attaches
-// again. A Gofer address would reach the recipient as a broken link.
+// again. A Gofer address would reach the recipient as a broken link. The
+// sender chooses the Content-IDs, so each is cleaned, in inlineImages too, as
+// it is when the reply is sent, and written as text: one with quotes or tags
+// in it could otherwise add to the HTML, which was already sanitized.
 func composeSourceCIDReferences(body string, messageID int64, inlineImages []composeSourceAttachment) string {
-	for _, att := range inlineImages {
-		local := inlineContentURL(messageID, att.ContentID)
-		body = strings.ReplaceAll(body, local, "cid:"+att.ContentID)
-		body = strings.ReplaceAll(body, html.EscapeString(local), "cid:"+html.EscapeString(att.ContentID))
+	for i := range inlineImages {
+		local := inlineContentURL(messageID, inlineImages[i].ContentID)
+		inlineImages[i].ContentID = cleanContentID(inlineImages[i].ContentID)
+		reference := "cid:" + html.EscapeString(inlineImages[i].ContentID)
+		body = strings.ReplaceAll(body, local, reference)
+		body = strings.ReplaceAll(body, html.EscapeString(local), reference)
 	}
 	return body
 }
@@ -7062,6 +7081,27 @@ func contactsToAddressList(contacts []models.Contact) string {
 		parts = append(parts, message.FormatAddress(c.Name, c.Email))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// contactAddresses reads each contact as one address to send to. Those
+// without an address are left out, as contactsToAddressList leaves them out,
+// and one whose address isn't a single address is an error.
+func contactAddresses(contacts []models.Contact) ([]*netmail.Address, error) {
+	var addresses []*netmail.Address
+	for _, c := range contacts {
+		if c.Email == "" {
+			continue
+		}
+		parsed, err := message.ParseAddressList(message.FormatAddress(c.Name, c.Email))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed) != 1 {
+			return nil, fmt.Errorf("%q is not one address", c.Email)
+		}
+		addresses = append(addresses, parsed[0])
+	}
+	return addresses, nil
 }
 
 // composeRecipients reads who the message in the compose form goes to. One
@@ -7612,7 +7652,12 @@ type messageBulkRequest struct {
 	Permanent bool `json:"permanent,omitempty"`
 	// ForGood deletes the messages for good from whatever folder they are
 	// in, without passing through Trash, as a move that deletes them does.
-	ForGood     bool                    `json:"for_good,omitempty"`
+	ForGood bool `json:"for_good,omitempty"`
+	// AllOrNone is for a caller that has looked up which folder each target
+	// is in and names it: a delete then moves every message from there to
+	// Trash, or with ForGood deletes every one for good, or changes none when
+	// one has left its folder since. Without ForGood it deletes nothing.
+	AllOrNone   bool                    `json:"all_or_none,omitempty"`
 	SearchScope *models.MailSearchScope `json:"search_scope,omitempty"`
 	Targets     []messageBulkTarget     `json:"targets"`
 	State       string                  `json:"state"`
@@ -7938,6 +7983,10 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
 		return
 	}
+	if payload.AllOrNone {
+		h.deleteAllOrNone(w, r, payload)
+		return
+	}
 	ctx := h.messageMutationContext(r.Context())
 	sourceFolderID := strings.TrimSpace(payload.FolderID)
 	targets, err := h.resolveMessageBulkTargets(ctx, payload, sourceFolderID, false)
@@ -8001,6 +8050,94 @@ func (h *Handler) handleDeleteMessages(w http.ResponseWriter, r *http.Request) {
 		result["kept_trash"] = keptTrash
 	}
 	json.NewEncoder(w).Encode(result)
+}
+
+// deleteAllOrNone is handleDeleteMessages for a request with AllOrNone. The
+// folder a message was found in is checked again by the transaction that
+// changes it, so a message that reaches or leaves Trash meanwhile is a
+// conflict, and is never deleted in place of being moved.
+func (h *Handler) deleteAllOrNone(w http.ResponseWriter, r *http.Request, payload messageBulkRequest) {
+	ctx := storage.WithUserMailAction(h.messageMutationContext(r.Context()), storage.MailActionDelete)
+	targets, err := h.resolveOwnedMessageTargets(ctx, messageBulkTargets(payload), "", false)
+	if err != nil {
+		writeDeleteAllOrNoneError(w, r, err)
+		return
+	}
+	for _, target := range targets {
+		if target.Target.FolderID == "" {
+			http.Error(w, i18n.T(r.Context(), "server.error.invalid_request_body"), http.StatusBadRequest)
+			return
+		}
+	}
+	// Two messages of one conversation, both named, bring each other along.
+	var infos []storage.ThreadMessageMutationInfo
+	var places []storage.MessageInFolder
+	for _, target := range targets {
+		for _, info := range target.Infos {
+			place := storage.MessageInFolder{MessageID: info.MessageID, FolderID: info.FolderID}
+			if !slices.Contains(places, place) {
+				infos, places = append(infos, info), append(places, place)
+			}
+		}
+	}
+	var sends storage.DeletedSendOutcome
+	if payload.ForGood {
+		sends, err = h.db.PermanentlyDeleteFromFoldersAndQueueForUser(ctx, places, h.userID(ctx))
+	} else {
+		sends, err = h.moveAllToTrash(ctx, w, infos)
+	}
+	if err != nil {
+		writeDeleteAllOrNoneError(w, r, err)
+		return
+	}
+	h.signalMessageMutationWorker()
+	h.publishThreadMutation(infos)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(withSendOutcome(map[string]any{"updated": len(targets)}, sends))
+}
+
+// moveAllToTrash moves every message to its mailbox's Trash, or none. One in
+// Trash, or without a Trash to go to, is errMessageTargetNotFound.
+func (h *Handler) moveAllToTrash(ctx context.Context, w http.ResponseWriter, infos []storage.ThreadMessageMutationInfo) (storage.DeletedSendOutcome, error) {
+	var moves []storage.MessageMove
+	accounts := map[string]string{} // by the Trash folder
+	for _, info := range infos {
+		if i := slices.IndexFunc(moves, func(m storage.MessageMove) bool { return m.SourceFolderID == info.FolderID }); i >= 0 {
+			moves[i].MessageIDs = append(moves[i].MessageIDs, info.MessageID)
+			continue
+		}
+		trashFolderID, _, err := h.db.FolderIDByRoleNear(ctx, info.AccountID, info.FolderID, "trash")
+		if info.FolderRole == "trash" || missingFolder(w, info.AccountID, "trash", trashFolderID, err) {
+			return storage.DeletedSendOutcome{}, errMessageTargetNotFound
+		}
+		if err != nil {
+			return storage.DeletedSendOutcome{}, err
+		}
+		accounts[trashFolderID] = info.AccountID
+		moves = append(moves, storage.MessageMove{MessageIDs: []int64{info.MessageID}, SourceFolderID: info.FolderID, DestinationFolderID: trashFolderID})
+	}
+	sends, err := h.db.MoveMessageGroupsAndQueueForUser(ctx, moves, h.userID(ctx))
+	if err != nil {
+		return sends, err
+	}
+	for trashFolderID, accountID := range accounts {
+		h.publishMutation(accountID, trashFolderID)
+	}
+	return sends, nil
+}
+
+// writeDeleteAllOrNoneError says that nothing was changed. Only MCP clients
+// read it.
+func writeDeleteAllOrNoneError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, errMessageTargetNotFound), errors.Is(err, sql.ErrNoRows):
+		http.Error(w, "nothing was changed: a message was moved or deleted meanwhile, so look the messages up again", http.StatusConflict)
+	case errors.Is(err, errInvalidMessageTarget), errors.Is(err, errUserMessageMutationUnsupported):
+		writeMessageTargetError(w, r, err)
+	default:
+		log.Printf("delete messages, all or none: %v", err)
+		http.Error(w, "nothing was changed: Gofer could not save the change", http.StatusInternalServerError)
+	}
 }
 
 // handleMoveMessages moves messages to a folder. The destination is either one

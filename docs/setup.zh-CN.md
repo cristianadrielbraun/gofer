@@ -14,12 +14,12 @@ managed 模式会将每个用户的邮件、联系人、日历和偏好设置保
 
 ## 账户
 
-通用 IMAP/SMTP 账户不需要 OAuth 应用凭据。Gmail 和 Outlook 目前需要你自己的服务商客户端 ID 和密钥。
+通用 IMAP/SMTP 账户不需要 OAuth 应用凭据。Gmail 目前需要你自己的 Google 客户端 ID 和密钥。Outlook 无需任何设置：Gofer 自带应用注册，使用设备代码连接邮箱。如需使用你自己的应用注册或隐藏 Outlook，请参阅 [.env.example](../.env.example) 中的 `MICROSOFT_OAUTH_` 设置。
 
 iCloud 是预先填好 Apple 服务器的 IMAP/SMTP 账户。Apple 不允许其他邮件应用使用你的 Apple 账户密码登录，因此请在 [account.apple.com](https://account.apple.com) 的 **登录与安全** 下创建一个 App 专用密码（这需要启用双重认证），并在添加账户时输入它。联系人和日历通过 CardDAV 和 CalDAV 使用同样的登录信息。更改 Apple 账户密码会撤销所有 App 专用密码，届时你需要创建一个新的，并在 **编辑账户** 中输入。iCloud+ 的自定义域名地址应该可以通过使用你的 @icloud.com 地址登录来使用，但尚未经过测试。邮箱授权和可选的 Google/Microsoft 应用登录使用各自独立的客户端和回调地址。
 
 > [!NOTE]
-> 我计划添加不需要你自己提供 OAuth 应用凭据的 Gmail 和 Outlook 连接方式。首先，我需要研究如何正确设置公开的 OAuth 应用，并完成服务商要求的身份验证和应用审核。在那之前，你需要按上面所述使用自己的凭据。
+> 我计划添加不需要你自己提供 OAuth 应用凭据的 Gmail 连接方式。首先，我需要研究如何正确设置公开的 OAuth 应用，并完成 Google 要求的身份验证和应用审核。在那之前，你需要按上面所述使用自己的凭据。
 
 在 **设置 → 账户** 中配置日历：为某个账户启用日历、发现日历，并选择要同步哪些日历。Google 和 Outlook 使用该账户现有的 OAuth 连接；如有需要，请重新连接较早添加的账户，以授予日历访问权限。通用账户可以使用 HTTPS URL 和服务器凭据连接 CalDAV 服务器，这可能需要 App 专用密码。iCloud 账户会使用该账户的 App 专用密码连接 iCloud 的 CalDAV 服务器。
 
@@ -73,7 +73,7 @@ docker compose logs gofer   # 显示首次运行的设置令牌
 docker compose exec gofer gofer auth setup-token rotate
 ```
 
-你的邮件、设置和加密密钥都保存在该卷中。请在 Gofer 停止时备份它。`latest` 会跟随每个新版本；如果你更想自己决定何时升级，请固定一个版本，例如 `ghcr.io/cristianadrielbraun/gofer:0.9`。如果你会自动更新镜像，请先阅读上面的升级说明，并考虑在 managed 模式下设置 `GOFER_PREVENT_STORAGE_CONVERSION=true`。
+你的邮件、设置和加密密钥都保存在该卷中。请在 Gofer 停止时备份它。`latest` 会跟随每个新版本；如果你更想自己决定何时升级，请固定一个版本，例如 `ghcr.io/cristianadrielbraun/gofer:0.30`。如果你会自动更新镜像，请先阅读上面的升级说明，并考虑在 managed 模式下设置 `GOFER_PREVENT_STORAGE_CONVERSION=true`。
 
 ## 管理面板
 

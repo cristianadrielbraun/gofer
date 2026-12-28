@@ -52,7 +52,7 @@ func (db *DB) rawMessageSnapshotTx(ctx context.Context, tx *sql.Tx, owner string
  JOIN message_folder_state ms ON ms.message_id=m.id JOIN folders f ON f.id=ms.folder_id AND f.account_id=a.id
  WHERE m.id=? AND a.user_id=? AND COALESCE(a.is_deleting,0)=0
  AND u.status='active' AND u.deletion_pending=0 AND ms.is_deleted=0`+db.userProviderDraftProtectionSQL("m")+`
- ORDER BY f.id LIMIT 1`, id, owner).Scan(&s.info.AccountID, &s.info.Provider, &s.info.Subject, &s.info.AuthMethod, &s.info.EmailAddress,
+ ORDER BY ms.is_further_copy,f.id LIMIT 1`, id, owner).Scan(&s.info.AccountID, &s.info.Provider, &s.info.Subject, &s.info.AuthMethod, &s.info.EmailAddress,
 		&s.info.RawPath, &s.info.RemoteID, &s.info.InternetMessageID, &s.info.FolderID, &s.info.FolderRemoteID, &s.info.RemoteUID, &s.info.UIDValidity,
 		&host, &port, &tlsMode, &username, &password, &s.info.JMAPSessionURL)
 	if err != nil {

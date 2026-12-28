@@ -142,7 +142,7 @@ func (h *Handler) testCalendarSubscription(ctx context.Context, owner string, su
 		location = time.UTC
 	}
 	start, end := calendarBackgroundWindow(time.Now(), location)
-	if _, err := calendarFeedEvents(feed, start, end, location); err != nil {
+	if _, err := calendarFeedEvents(ctx, feed, start, end, location); err != nil {
 		return err
 	}
 	if subscription.Name == "" {

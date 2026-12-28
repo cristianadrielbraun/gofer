@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/emersion/go-smtp"
 )
@@ -37,6 +38,13 @@ func CheckSender(ctx context.Context, cfg *models.AccountConfig, password, addre
 }
 
 func (client *Client) checkSender(ctx context.Context, address, recipient string) (SenderCheck, error) {
+	address, err := message.EnvelopeAddress(address)
+	if err != nil {
+		return SenderCheck{}, err
+	}
+	if recipient, err = message.EnvelopeAddress(strings.TrimSpace(recipient)); err != nil {
+		return SenderCheck{}, err
+	}
 	stop := context.AfterFunc(nonNilContext(ctx), func() { _ = client.conn.Close() })
 	defer stop()
 
@@ -50,7 +58,7 @@ func (client *Client) checkSender(ctx context.Context, address, recipient string
 	if err := client.client.Mail(address, nil); err != nil {
 		return refused("mail", err)
 	}
-	if strings.TrimSpace(recipient) != "" {
+	if recipient != "" {
 		if err := client.client.Rcpt(recipient, nil); err != nil {
 			_ = client.client.Reset()
 			return refused("rcpt", err)

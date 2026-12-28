@@ -14,9 +14,10 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
 
+// migrateV175ToV176 lets each shared Outlook mailbox have its own messages.
 // The same delivery can reach several Graph mailboxes of one account. Keep
 // its real Internet Message-ID for replies, but give each copy its own row.
-func migrateV173ToV174(db *sql.DB) error {
+func migrateV175ToV176(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -26,7 +27,7 @@ func migrateV173ToV174(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 174 {
+	if version >= 176 {
 		return nil
 	}
 	if exists, err := tableExistsTx(tx, "messages"); err != nil {
@@ -36,8 +37,9 @@ func migrateV173ToV174(db *sql.DB) error {
 			return err
 		} else if has {
 			// Preview 171 lacked opened mail. Preview 172 already tracked it
-			// but lacked daily rule checks, and preview 173 lacked paused
-			// sync. Don't date mail a second time.
+			// but lacked daily rule checks, preview 173 lacked paused sync,
+			// and preview 174 lacked a message's further copies. Don't date
+			// mail a second time.
 			if opened, err := tableExistsTx(tx, "opened_messages"); err != nil {
 				return err
 			} else if !opened {
@@ -50,6 +52,9 @@ func migrateV173ToV174(db *sql.DB) error {
 			}
 			if err := addSyncPausedTx(tx); err != nil {
 				return fmt.Errorf("add paused sync to shared Outlook store: %w", err)
+			}
+			if err := addFurtherCopiesTx(tx); err != nil {
+				return fmt.Errorf("add further copies to shared Outlook store: %w", err)
 			}
 		} else if _, err := tx.Exec(`ALTER TABLE messages ADD COLUMN graph_mailbox TEXT NOT NULL DEFAULT ''`); err != nil {
 			return fmt.Errorf("add Graph mailbox: %w", err)
@@ -73,7 +78,7 @@ func migrateV173ToV174(db *sql.DB) error {
 			log.Printf("storage: message identity index done in %s", time.Since(start))
 		}
 	}
-	if err := markSchemaVersion(tx, 174); err != nil {
+	if err := markSchemaVersion(tx, 176); err != nil {
 		return err
 	}
 	return tx.Commit()

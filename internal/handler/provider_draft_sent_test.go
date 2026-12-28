@@ -55,6 +55,7 @@ func newProviderDrafts(t *testing.T, provider string) *providerDrafts {
 		if err := db.AddPrivateTargetException(ctx, "http", endpoint.Host, endpoint.Port, "fixture"); err != nil {
 			t.Fatal(err)
 		}
+		setTestAccountType(t, h, "owner", "victim-account", provider)
 		if err := h.accountStore.UpdateAccount(ctx, "victim-account", &models.CreateAccountRequest{
 			Provider: provider, JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "owner@example.com", Password: "secret",
 		}); err != nil {

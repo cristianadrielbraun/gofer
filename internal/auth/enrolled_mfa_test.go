@@ -20,11 +20,21 @@ func TestEnrolledMFAAppliesToPasswordAndEveryFederatedPrimary(t *testing.T) {
 					}
 					if factor == "passkey" || factor == "both" || factor == "foreign-passkey" {
 						insertPolicyTestPasskey(t, m, "person", now)
+						insertPasskeyUserHandle(t, m, "person", now)
 					}
 					if factor == "foreign-passkey" {
-						if _, err := m.db.Write().Exec(`UPDATE webauthn_credentials SET rp_id='foreign.example'`); err != nil {
-							t.Fatal(err)
+						for _, table := range []string{"webauthn_credentials", "webauthn_users"} {
+							if _, err := m.db.Write().Exec(`UPDATE ` + table + ` SET rp_id='foreign.example'`); err != nil {
+								t.Fatal(err)
+							}
 						}
+					}
+					if required && factor == "passkey" {
+						// Only the passkey will do: setting up an app after
+						// anything else would let a stolen password pick the
+						// second step.
+						requirePasskeyRefusal(t, m, "person", method)
+						return
 					}
 					var session *Session
 					var challenge *PreAuthChallenge

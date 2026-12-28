@@ -75,7 +75,7 @@ func TestPasswordSecurityPageRendersLocalAccessibleChangeForm(t *testing.T) {
 		`name="confirm_password"`,
 		`autocomplete="new-password"`,
 		`minlength="15"`,
-		"Changing your password signs out every other browser and device.",
+		"Changing your password signs out every other browser and device, and the AI apps and access tokens in AI access stop working.",
 	} {
 		if !strings.Contains(html, want) {
 			t.Fatalf("security settings missing %q", want)

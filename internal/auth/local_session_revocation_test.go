@@ -196,3 +196,19 @@ func TestRevokeUserSessionsLocallyDoesNotMutateWhenEventIDGenerationFails(t *tes
 		t.Fatalf("active sessions after generator failure = %d, %v", active, err)
 	}
 }
+
+// The command-line sign-out ends the person's AI apps and access tokens too.
+func TestRevokeUserSessionsLocallyEndsMCPAccess(t *testing.T) {
+	now := time.Date(2026, time.August, 8, 11, 0, 0, 0, time.UTC)
+	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})
+	insertActiveUser(t, manager, "person", false, now)
+	insertActiveUser(t, manager, "other-person", false, now)
+	access := createMCPAccess(t, manager, "person", now)
+	other := createMCPAccess(t, manager, "other-person", now)
+	result, err := manager.RevokeUserSessionsLocally(t.Context(), "person")
+	if err != nil || result.RevokedSessions != 0 || result.RevokedAIAccess != 2 {
+		t.Fatalf("RevokeUserSessionsLocally() = %#v, %v", result, err)
+	}
+	access.requireEnded(t, manager, now)
+	other.requireWorking(t, manager, now)
+}

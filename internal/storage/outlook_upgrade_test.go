@@ -7,22 +7,33 @@ import (
 )
 
 // useSharedSchemaBeforeGraphMailboxes restores the exact message table
-// and uniqueness constraint used by upstream schema 173.
+// and uniqueness constraint used by upstream schema 175.
 func useSharedSchemaBeforeGraphMailboxes(t *testing.T, db *DB) {
 	t.Helper()
 	migrationFixtureSQL(t, db, `DROP INDEX idx_messages_account_internet_msg_id;
  ALTER TABLE messages DROP COLUMN graph_mailbox;
  CREATE UNIQUE INDEX idx_messages_account_internet_msg_id ON messages(account_id,internet_message_id);
- DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(173)`)
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(175)`)
 }
 
+const dropFurtherCopiesSQL = `DROP TABLE imap_folder_copies; ALTER TABLE message_folder_state DROP COLUMN is_further_copy;`
+const dropPushSessionSQL = `ALTER TABLE web_push_subscriptions DROP COLUMN session_id; ALTER TABLE web_push_subscriptions DROP COLUMN auth_version;`
+
 func TestOutlookSharedUpgrade(t *testing.T) {
-	for _, version := range []int{169, 170, 171, 172, 173, 174} {
+	for _, version := range []int{169, 170, 171, 172, 173, 174, 175, 176} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			ctx := t.Context()
 			db := sharedMigrationFixture(t)
-			if version < 174 {
+			if version < 176 {
 				useSharedSchemaBeforeGraphMailboxes(t, db)
+			}
+			if version < 175 {
+				// Before notification devices were tied to a session.
+				migrationFixtureSQL(t, db, dropPushSessionSQL+` DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(174)`)
+			}
+			if version < 174 {
+				// Before a message's further copies were told apart.
+				migrationFixtureSQL(t, db, dropFurtherCopiesSQL+` DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(173)`)
 			}
 			if version < 173 {
 				// Before an account's sync could be paused.
@@ -89,14 +100,14 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 					t.Fatalf("copied paused sync=%v: %v", paused, err)
 				}
 			}
-			if version < 174 {
+			if version < 176 {
 				copyOwner(1)
 			}
 			if err := db.migrate(); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				if err := migrateV173ToV174(db.Write()); err != nil {
+				if err := migrateV175ToV176(db.Write()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -117,7 +128,7 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 				}
 			}
 			report = migrationCopyReport(t, db)
-			if report.SchemaVersion != 174 {
+			if report.SchemaVersion != 176 {
 				t.Fatalf("upgraded version %d", report.SchemaVersion)
 			}
 			copyOwner(3)
@@ -130,7 +141,7 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 func TestOutlookSharedUpgradeFromPreview(t *testing.T) {
 	db := sharedMigrationFixture(t)
 	useSchemaBeforeMailRuleAges(t, db)
-	migrationFixtureSQL(t, db, `DROP TABLE opened_messages;
+	migrationFixtureSQL(t, db, dropPushSessionSQL+dropFurtherCopiesSQL+`DROP TABLE opened_messages;
  ALTER TABLE accounts DROP COLUMN keep_opened;
  ALTER TABLE accounts DROP COLUMN sync_paused;
  DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(171);
@@ -153,8 +164,8 @@ func TestOutlookSharedUpgradeFromPreview(t *testing.T) {
 	if copies != 2 || dated != 1 {
 		t.Fatalf("got %d copies and %d dated shared messages, want 2 and 1", copies, dated)
 	}
-	if got := migrationCopyReport(t, db).SchemaVersion; got != 174 {
-		t.Fatalf("upgraded version %d, want 174", got)
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
+		t.Fatalf("upgraded version %d, want 176", got)
 	}
 }
 
@@ -162,7 +173,7 @@ func TestOutlookSharedUpgradeFromPreview(t *testing.T) {
 func TestOutlookSharedUpgradeFromPreview172(t *testing.T) {
 	db := sharedMigrationFixture(t)
 	useSchemaBeforeMailRuleAges(t, db)
-	migrationFixtureSQL(t, db, `ALTER TABLE accounts DROP COLUMN sync_paused;
+	migrationFixtureSQL(t, db, dropPushSessionSQL+dropFurtherCopiesSQL+`ALTER TABLE accounts DROP COLUMN sync_paused;
  DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(172);
  UPDATE accounts SET provider='outlook', keep_opened='days:30' WHERE id='alice-mail';
  INSERT INTO messages(account_id,internet_message_id,graph_mailbox,raw_path)
@@ -186,10 +197,10 @@ func TestOutlookSharedUpgradeFromPreview172(t *testing.T) {
 	}
 }
 
-// The last preview had version 173 before an account's sync could be paused.
+// The preview after that had version 173 before an account's sync could be paused.
 func TestOutlookSharedUpgradeFromPreview173(t *testing.T) {
 	db := sharedMigrationFixture(t)
-	migrationFixtureSQL(t, db, `ALTER TABLE accounts DROP COLUMN sync_paused;
+	migrationFixtureSQL(t, db, dropPushSessionSQL+dropFurtherCopiesSQL+`ALTER TABLE accounts DROP COLUMN sync_paused;
  DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(173);
  UPDATE accounts SET provider='outlook', keep_opened='days:30' WHERE id='alice-mail';
  INSERT INTO messages(account_id,internet_message_id,graph_mailbox,raw_path)
@@ -213,8 +224,45 @@ func TestOutlookSharedUpgradeFromPreview173(t *testing.T) {
 	if paused, err := db.AccountSyncPaused(t.Context(), "alice-mail"); err != nil || paused {
 		t.Fatalf("paused sync after the upgrade=%v: %v", paused, err)
 	}
-	if got := migrationCopyReport(t, db).SchemaVersion; got != 174 {
-		t.Fatalf("upgraded version %d, want 174", got)
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
+		t.Fatalf("upgraded version %d, want 176", got)
+	}
+}
+
+// The last preview had version 174 before a message's further copies were
+// told apart and notification devices tied to a session.
+func TestOutlookSharedUpgradeFromPreview174(t *testing.T) {
+	db := sharedMigrationFixture(t)
+	migrationFixtureSQL(t, db, dropPushSessionSQL+dropFurtherCopiesSQL+`
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(174);
+ UPDATE accounts SET provider='outlook', sync_paused=1 WHERE id='alice-mail';
+ INSERT INTO messages(account_id,internet_message_id,graph_mailbox,raw_path)
+ VALUES('alice-mail','<alice@test>','sales@example.com','/files/sales/raw.eml')`)
+	var states int
+	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM message_folder_state`).Scan(&states); err != nil || states == 0 {
+		t.Fatalf("folder states before the upgrade=%d: %v", states, err)
+	}
+	for range 2 {
+		if err := db.migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var boxes, first, further, devices int
+	if err := db.Read().QueryRow(`SELECT
+ (SELECT COUNT(DISTINCT graph_mailbox) FROM messages WHERE account_id='alice-mail' AND internet_message_id='<alice@test>'),
+ (SELECT COUNT(*) FROM message_folder_state WHERE is_further_copy=0),
+ (SELECT COUNT(*) FROM imap_folder_copies),
+ (SELECT COUNT(*) FROM web_push_subscriptions WHERE session_id<>'' OR auth_version<>0)`).Scan(&boxes, &first, &further, &devices); err != nil {
+		t.Fatal(err)
+	}
+	if boxes != 2 || first != states || further != 0 || devices != 0 {
+		t.Fatalf("got %d mailboxes, %d of %d first copies, %d further ones and %d devices with a session", boxes, first, states, further, devices)
+	}
+	if paused, err := db.AccountSyncPaused(t.Context(), "alice-mail"); err != nil || !paused {
+		t.Fatalf("paused sync after the upgrade=%v: %v", paused, err)
+	}
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
+		t.Fatalf("upgraded version %d, want 176", got)
 	}
 }
 

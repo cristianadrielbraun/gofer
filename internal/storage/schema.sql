@@ -208,6 +208,9 @@ CREATE TABLE IF NOT EXISTS message_folder_state (
     message_has_attachments INTEGER NOT NULL DEFAULT 0,
     deleted_at DATETIME,
     remote_keywords TEXT,
+    -- 1 for a copy that joined a message already stored from another copy,
+    -- which the message's details and body are never taken from.
+    is_further_copy INTEGER NOT NULL DEFAULT 0 CHECK (is_further_copy IN (0, 1)),
     PRIMARY KEY (message_id, folder_id)
 );
 
@@ -218,6 +221,16 @@ CREATE TABLE IF NOT EXISTS message_folder_copies (
     folder_id TEXT NOT NULL,
     remote_message_id TEXT NOT NULL CHECK (remote_message_id != ''),
     PRIMARY KEY (message_id, folder_id, remote_message_id),
+    FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
+);
+
+-- Further IMAP copies of a message in a folder whose state has another copy's
+-- UID, such as mail delivered twice.
+CREATE TABLE IF NOT EXISTS imap_folder_copies (
+    message_id INTEGER NOT NULL,
+    folder_id TEXT NOT NULL,
+    remote_uid INTEGER NOT NULL CHECK (remote_uid > 0),
+    PRIMARY KEY (folder_id, remote_uid),
     FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
 );
 
@@ -675,6 +688,9 @@ ON message_folder_state(folder_id, remote_uid);
 
 CREATE INDEX IF NOT EXISTS idx_message_folder_state_remote_message
 ON message_folder_state(remote_message_id) WHERE remote_message_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_imap_folder_copies_message
+ON imap_folder_copies(message_id, folder_id);
 
 CREATE INDEX IF NOT EXISTS idx_message_folder_copies_remote_message
 ON message_folder_copies(remote_message_id);
@@ -1892,7 +1908,9 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
     last_error TEXT NOT NULL DEFAULT '',
     revision TEXT NOT NULL DEFAULT '',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    session_id TEXT NOT NULL DEFAULT '',
+    auth_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_user
@@ -2391,4 +2409,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (174);
+INSERT OR REPLACE INTO schema_version (version) VALUES (176);

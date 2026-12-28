@@ -327,6 +327,14 @@ func TestAdministratorCanSignSomeoneOutEverywhere(t *testing.T) {
 	if flash, ok := adminFlashOf(t, again); again.Code != http.StatusSeeOther || !ok || flash.Message != "The user wasn't signed in anywhere." {
 		t.Fatalf("sign out again = %d %+v", again.Code, flash)
 	}
+	// An AI access token is a way in too, even with no session.
+	if _, _, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: "roaming-person", Name: "Laptop", Scopes: []string{"mail.read"}}); err != nil {
+		t.Fatal(err)
+	}
+	onlyAI := postSecuritySettings(t, stack, path, url.Values{auth.CSRFFormFieldName: {proof}}, sessionCookie)
+	if flash, ok := adminFlashOf(t, onlyAI); onlyAI.Code != http.StatusSeeOther || !ok || flash.Message != "The user wasn't signed in to Gofer. Their AI apps and access tokens no longer work." {
+		t.Fatalf("sign out of AI access = %d %+v", onlyAI.Code, flash)
+	}
 	// Someone disabled is signed out already; the menu doesn't offer it.
 	if _, err := db.Write().ExecContext(t.Context(), `UPDATE users SET status = 'disabled' WHERE id = 'roaming-person'`); err != nil {
 		t.Fatal(err)

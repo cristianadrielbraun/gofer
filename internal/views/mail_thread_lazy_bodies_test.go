@@ -21,7 +21,7 @@ func TestThreadLoadsOnlyTheOpenMessageBody(t *testing.T) {
 		{ID: "703", Subject: "Re: Lunch on Friday?", From: models.Contact{Name: "Alex Rivera", Email: "alex@example.com"}},
 	}
 	var out bytes.Buffer
-	if err := MailViewThreadContent(email, thread).Render(context.Background(), &out); err != nil {
+	if err := MailViewThreadContent(email, thread, false).Render(context.Background(), &out); err != nil {
 		t.Fatalf("Render() error = %v", err)
 	}
 	doc, err := html.Parse(strings.NewReader(out.String()))

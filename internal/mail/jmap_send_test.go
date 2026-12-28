@@ -32,6 +32,7 @@ import (
 //   - "partialFail": stores and submits, then answers the submission with
 //     serverPartialFail
 type jmapSendServer struct {
+	envelope    json.RawMessage // as the last submission gave it
 	mu          sync.Mutex
 	mode        string
 	blobs       map[string][]byte
@@ -114,6 +115,13 @@ func (f *jmapSendServer) answer(t *testing.T, w http.ResponseWriter, calls [][]j
 			} `json:"emails"`
 		}
 		_ = json.Unmarshal(calls[0][1], &args)
+		var submission struct {
+			Create map[string]struct {
+				Envelope json.RawMessage `json:"envelope"`
+			} `json:"create"`
+		}
+		_ = json.Unmarshal(calls[1][1], &submission)
+		f.envelope = submission.Create["send"].Envelope
 		if f.mode == "503" {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
@@ -227,6 +235,25 @@ func (f *jmapSendServer) answer(t *testing.T, w http.ResponseWriter, calls [][]j
 }
 
 const jmapSendRaw = "Message-ID: <lunch-1@example.test>\r\nFrom: robin@example.test\r\nTo: sam@example.test\r\nSubject: Lunch?\r\n\r\nNoon?\r\n"
+
+// The envelope names addresses as SMTP does, quoted where they need it.
+func TestSendJMAPMessageQuotesTheEnvelopeAddresses(t *testing.T) {
+	f, server := newJMAPSendServer(t, "accept")
+	cfg := jmapTestConfig(server.URL+"/.well-known/jmap", true, true)
+	to := []string{"sam@example.org, x@example.test", "sam@example.test"}
+	if _, err := SendJMAPMessage(context.Background(), cfg, "secret", "robin@example.test", to, []byte(jmapSendRaw), time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"mailFrom":{"email":"robin@example.test"},"rcptTo":[{"email":"\"sam@example.org, x\"@example.test"},{"email":"sam@example.test"}]}`
+	if string(f.envelope) != want {
+		t.Fatalf("envelope = %s, want %s", f.envelope, want)
+	}
+	_, err := SendJMAPMessage(context.Background(), cfg, "secret", "robin@example.test", []string{"sam@example.test> x"}, []byte(jmapSendRaw), time.Time{})
+	var notSent *JMAPNotSentError
+	if !errors.As(err, &notSent) || notSent.Retryable || f.sends != 1 {
+		t.Fatalf("address that can't be written: %v after %d sends", err, f.sends)
+	}
+}
 
 // A send whose request got no clear answer is settled by what the server
 // stored: in Sent means sent, a stored but unsubmitted copy is removed and

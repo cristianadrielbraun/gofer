@@ -50,7 +50,10 @@ const (
 	// FederatedLoginFailureMethodNotAllowed: the person's policies leave this
 	// way to sign in out (ErrSignInMethodNotAllowed).
 	FederatedLoginFailureMethodNotAllowed FederatedLoginFailureReason = "method_not_allowed"
-	FederatedLoginFailureInternal         FederatedLoginFailureReason = "internal_failure"
+	// FederatedLoginFailurePasskeyRequired: the person has to sign in with
+	// their passkey (ErrPasskeySignInRequired).
+	FederatedLoginFailurePasskeyRequired FederatedLoginFailureReason = "passkey_required"
+	FederatedLoginFailureInternal        FederatedLoginFailureReason = "internal_failure"
 )
 
 type FederatedLoginError struct {

@@ -23,3 +23,21 @@ func TestBaseSubjectDropsReplyAndForwardPrefixes(t *testing.T) {
 		t.Errorf("a subject starting with a word that begins with 回复 is not a reply: BaseSubject = %q", got)
 	}
 }
+
+// Some letters take more bytes in lower case, such as Ⱥ, and a byte that
+// isn't UTF-8 becomes a longer one, so a place found in the lowercase subject
+// can be past the end of the subject itself.
+func TestBaseSubjectWithLettersThatGrowInLowerCase(t *testing.T) {
+	for subject, want := range map[string]string{
+		"Re[\u023a\u023a:":         "",
+		"fw[\u023a\u023a:":         "",
+		"Re[\u023a\u023a]: Plans":  "plans",
+		"Re[\xff\xff:":             "",
+		"Re[\xff\xff]: Plans":      "plans",
+		"\u023a\u023a\u023a (fwd)": "\u2c65\u2c65\u2c65",
+	} {
+		if got := BaseSubject(subject); got != want {
+			t.Errorf("BaseSubject(%q) = %q, want %q", subject, got, want)
+		}
+	}
+}

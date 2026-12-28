@@ -135,11 +135,10 @@ func mailCalendarEvents(raw []byte, accountEmail string, location *time.Location
 	if len(raw) > message.CalendarIncomingMaxSize {
 		return nil
 	}
-	reader, err := mail.CreateReader(bytes.NewReader(raw))
+	reader, err := message.CreatePartReader(bytes.NewReader(raw))
 	if err != nil {
 		return nil
 	}
-	defer reader.Close()
 	var from string
 	if senders, err := reader.Header.AddressList("From"); err == nil && len(senders) == 1 {
 		from = strings.ToLower(senders[0].Address)

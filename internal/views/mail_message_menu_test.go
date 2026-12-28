@@ -58,7 +58,7 @@ func TestEachThreadMessageHasItsOwnMenu(t *testing.T) {
 		{ID: "902", FolderID: "acc-inbox", Subject: "Re: Lunch on Friday?", From: models.Contact{Name: "Sam Lee", Email: "sam@example.com"}},
 	}
 	var out bytes.Buffer
-	if err := MailViewThreadContent(email, thread).Render(context.Background(), &out); err != nil {
+	if err := MailViewThreadContent(email, thread, false).Render(context.Background(), &out); err != nil {
 		t.Fatalf("Render() error = %v", err)
 	}
 	doc, err := html.Parse(strings.NewReader(out.String()))
@@ -111,7 +111,7 @@ func TestThreadMessageMenusAndTooltipsWaitInTemplates(t *testing.T) {
 		{ID: "902", FolderID: "acc-inbox", Subject: "Re: Lunch on Friday?", From: models.Contact{Name: "Sam Lee", Email: "sam@example.com"}},
 	}
 	var out bytes.Buffer
-	if err := MailViewThreadContent(email, thread).Render(context.Background(), &out); err != nil {
+	if err := MailViewThreadContent(email, thread, false).Render(context.Background(), &out); err != nil {
 		t.Fatalf("Render() error = %v", err)
 	}
 	doc, err := html.Parse(strings.NewReader(out.String()))

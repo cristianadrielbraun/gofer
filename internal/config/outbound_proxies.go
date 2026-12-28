@@ -20,6 +20,11 @@ const passwordKindProxy = "proxy"
 // proxies for their own accounts.
 var ErrOwnOutboundProxiesOff = errors.New("your Gofer administrator doesn't let people add their own proxies")
 
+// ErrOutboundProxyPasswordNeeded means a proxy with a saved password was
+// changed to another type, host or port without entering a password. The
+// saved one is only for the server it was entered for.
+var ErrOutboundProxyPasswordNeeded = errors.New("the proxy's type, host or port changed, so its password has to be entered again")
+
 // OutboundProxyInput is a proxy as someone entered it.
 type OutboundProxyInput struct {
 	// ID is empty for a new proxy.
@@ -29,8 +34,9 @@ type OutboundProxyInput struct {
 	Host     string
 	Port     int
 	Username string
-	// Password nil keeps the saved password of an existing proxy; any other
-	// value replaces it, and "" removes it.
+	// Password nil keeps the saved password of an existing proxy, which only
+	// works while its type, host and port stay the same; any other value
+	// replaces it, and "" removes it.
 	Password *string
 	// MakeDefault, when set, makes an administrator's proxy the Default
 	// policy's default proxy, or stops it being that. It's how personal
@@ -44,7 +50,9 @@ type OutboundProxyInput struct {
 
 // SaveOutboundProxy validates and saves a proxy, and returns its id. Only
 // "http" and "socks5" proxies are accepted. A new administrator's proxy is
-// offered to everyone: it joins the Default policy's proxies.
+// offered to everyone: it joins the Default policy's proxies. A saved proxy
+// with a password that gets another type, host or port without a new one is
+// ErrOutboundProxyPasswordNeeded.
 func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProxyInput, createdBy string) (string, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -96,6 +104,10 @@ func (s *AccountStore) SaveOutboundProxy(ctx context.Context, input OutboundProx
 		Username: username, Password: password}
 	if err := proxy.Validate(); err != nil {
 		return "", err
+	}
+	if keepPassword && proxy.Password != "" &&
+		(proxy.Type != existing.Type || !strings.EqualFold(proxy.Host, existing.Host) || proxy.Port != existing.Port) {
+		return "", ErrOutboundProxyPasswordNeeded
 	}
 	if owner != "" {
 		// Checked again on every connection; this tells the person now.

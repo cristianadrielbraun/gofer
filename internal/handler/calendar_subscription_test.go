@@ -86,7 +86,7 @@ func TestCalendarFeedEvents(t *testing.T) {
 	}
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
-	events, err := calendarFeedEvents(feed, start, end, time.UTC)
+	events, err := calendarFeedEvents(t.Context(), feed, start, end, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestCalendarFeedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := calendarFeedEvents(broken, start, end, time.UTC); err != errCalendarFeedEvents {
+	if _, err := calendarFeedEvents(t.Context(), broken, start, end, time.UTC); err != errCalendarFeedEvents {
 		t.Errorf("a feed of unreadable events read as %v", err)
 	}
 }

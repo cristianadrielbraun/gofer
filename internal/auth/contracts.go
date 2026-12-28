@@ -169,6 +169,9 @@ const (
 	// AuthEventReasonMethodNotAllowed: the person's policies leave the way
 	// they signed in or verified out.
 	AuthEventReasonMethodNotAllowed AuthEventReason = "method_not_allowed"
+	// AuthEventReasonPasskeyRequired: they signed in another way, but need a
+	// second step and have a passkey and no authenticator app.
+	AuthEventReasonPasskeyRequired AuthEventReason = "passkey_required"
 )
 
 type SecurityTransition string

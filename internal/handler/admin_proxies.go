@@ -82,7 +82,8 @@ func outboundProxyActions(base string, proxies []models.OutboundProxyView) []str
 }
 
 // handleSaveOutboundProxy adds a proxy, or changes the one named by the
-// form's id. A password left empty keeps the saved one.
+// form's id. A password left empty keeps the saved one, unless the proxy is
+// now another server.
 func (h *Handler) handleSaveOutboundProxy(w http.ResponseWriter, r *http.Request) {
 	if h.ownedMailbox != nil {
 		ctx, cancel := h.ownedAdminDiagnosticContext(r.Context())
@@ -117,6 +118,8 @@ func (h *Handler) handleSaveOutboundProxy(w http.ResponseWriter, r *http.Request
 			h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "admin.proxies.name_taken"))
 		case errors.Is(err, storage.ErrOutboundProxyNotFound):
 			h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "admin.proxies.not_found"))
+		case errors.Is(err, config.ErrOutboundProxyPasswordNeeded):
+			h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "admin.proxies.password_needed"))
 		default:
 			h.redirectAdminSecurity(w, r, "", i18n.T(r.Context(), "admin.proxies.invalid", "reason", err.Error()))
 		}

@@ -271,12 +271,14 @@ func TestArrivalsAreSetAsideOnlyWithRules(t *testing.T) {
 	if count() != 0 {
 		t.Fatal("mail found by a backfill was set aside")
 	}
-	arrive(t, db, "inbox", SyncMessage{MessageID: "<new@harbor-bakery.example>", FromEmail: "news@harbor-bakery.example"})
+	// The same date both times: with another one it would be another message.
+	sent := time.Now()
+	arrive(t, db, "inbox", SyncMessage{DateSent: sent, MessageID: "<new@harbor-bakery.example>", FromEmail: "news@harbor-bakery.example"})
 	if count() != 1 {
 		t.Fatal("an arrival was not set aside")
 	}
 	// Seen again in another folder, it is not new.
-	arrive(t, db, "archive", SyncMessage{MessageID: "<new@harbor-bakery.example>", FromEmail: "news@harbor-bakery.example"})
+	arrive(t, db, "archive", SyncMessage{DateSent: sent, MessageID: "<new@harbor-bakery.example>", FromEmail: "news@harbor-bakery.example"})
 	if count() != 1 {
 		t.Fatal("a known message was set aside again")
 	}

@@ -490,13 +490,31 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpTagsOut{}, err
 			}
 			accounts, err := h.mcpAccounts(ctx, userID, "")
+			if err != nil {
+				return nil, mcpTagsOut{}, err
+			}
 			out := mcpTagsOut{Tags: []mcpTag{}}
 			for _, a := range accounts {
+				// A limited token gets the tags on the mail it may reach.
+				var used map[string]bool
+				limited := mcpPolicy(ctx).Limited()
+				if limited {
+					err := h.withMCPStore(ctx, func(db *storage.DB) error {
+						var err error
+						used, err = db.TagsInMailboxes(ctx, a.ID, mcpPolicy(ctx).mailboxesOf(a.ID))
+						return err
+					})
+					if err != nil {
+						return nil, mcpTagsOut{}, err
+					}
+				}
 				for _, l := range a.Labels {
-					out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
+					if !limited || used[strings.ToLower(strings.TrimSpace(l.Name))] {
+						out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
+					}
 				}
 			}
-			return nil, out, err
+			return nil, out, nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "rename_tag", Title: "Rename a tag", Annotations: changes,
@@ -529,8 +547,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		accounts, err := h.mcpAccounts(ctx, userID, accountID)
 		out := mcpIdentitiesOut{Identities: []mcpIdentity{}}
 		for _, a := range accounts {
+			allows, err := h.mcpSenders(ctx, &a)
+			if err != nil {
+				return out, err
+			}
 			for _, i := range a.Identities {
-				if !mcpPolicy(ctx).Allows(mcpIdentityMailboxKey(a.ID, i)) {
+				if !allows(i.Email) {
 					continue
 				}
 				out.Identities = append(out.Identities, mcpIdentity{

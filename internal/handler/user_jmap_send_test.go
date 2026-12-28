@@ -39,6 +39,7 @@ type fakeJMAPSender struct {
 func TestUserJMAPQueuedDraftEditKeepsBcc(t *testing.T) {
 	f := newUserContactPushFixture(t, "carddav", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	id := f.accounts["alice"].ID
+	setTestAccountType(t, f.h, "alice", id, "jmap")
 	if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", id, &models.CreateAccountRequest{
 		Provider: "jmap", JMAPSessionURL: "https://mail.example.test/.well-known/jmap", Username: "alice@example.com", Password: "secret",
 	}); err != nil {
@@ -174,6 +175,7 @@ func TestUserJMAPDeliveryOutcomes(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := f.accounts["alice"].ID
+			setTestAccountType(t, f.h, "alice", id, "jmap")
 			if err := f.h.userAccounts.UpdateAccount(t.Context(), "alice", id, &models.CreateAccountRequest{
 				Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "alice@example.com", Password: "secret",
 			}); err != nil {

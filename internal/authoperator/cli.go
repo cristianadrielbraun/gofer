@@ -317,8 +317,8 @@ func runSessionRevocation(ctx context.Context, target UserTarget, mutate mutatio
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(stdout, "user_id: %s\nrevoked_sessions: %d\n",
-			printableField(result.UserID), result.RevokedSessions,
+		if _, err := fmt.Fprintf(stdout, "user_id: %s\nrevoked_sessions: %d\nrevoked_ai_access: %d\n",
+			printableField(result.UserID), result.RevokedSessions, result.RevokedAIAccess,
 		); err != nil {
 			return fmt.Errorf("write session revocation result: %w", err)
 		}

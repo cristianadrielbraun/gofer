@@ -14,6 +14,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // davHTTPTransport carries every CalDAV and CardDAV request. People enter
@@ -120,6 +121,12 @@ func checkSavedPasswordHost(ctx context.Context, host string) error {
 	return config.ErrPasswordForNewServer
 }
 
+// checkSavedPasswordURL is checkSavedPasswordHost for a server address. One
+// whose host can't be read is refused where the context lists hosts.
+func checkSavedPasswordURL(ctx context.Context, address string) error {
+	return checkSavedPasswordHost(ctx, config.ServerURLHost(address))
+}
+
 // withICloudDAVServers adds iCloud's CardDAV and CalDAV servers to hosts for
 // an account whose mail is on iCloud: Gofer names them itself, and the
 // app-specific password is for all of them.
@@ -131,19 +138,24 @@ func withICloudDAVServers(hosts []string, imapHost string) []string {
 }
 
 // accountServerHosts are the servers an account already uses: its mail
-// servers and the CardDAV and CalDAV servers it syncs with.
+// servers and the CardDAV and CalDAV servers it syncs with. Address books and
+// calendars that come over JMAP have IDs, which name no server.
 func accountServerHosts(data models.EditAccountData) []string {
 	hosts := []string{
 		data.IMAPHost, data.SMTPHost, config.ServerURLHost(data.JMAPSessionURL),
-		config.ServerURLHost(data.ContactSync.BaseURL), config.ServerURLHost(data.ContactSync.AddressBookURL),
 		config.ServerURLHost(data.CalendarSync.CalDAVBaseURL),
 	}
-	for _, book := range data.ContactSync.AddressBooks {
-		hosts = append(hosts, config.ServerURLHost(book.URL))
+	if data.ContactSync.Provider != providers.ProviderJMAP {
+		hosts = append(hosts, config.ServerURLHost(data.ContactSync.BaseURL), config.ServerURLHost(data.ContactSync.AddressBookURL))
+		for _, book := range data.ContactSync.AddressBooks {
+			hosts = append(hosts, config.ServerURLHost(book.URL))
+		}
 	}
-	for _, source := range data.CalendarSync.Sources {
-		if strings.Contains(source.RemoteID, "://") {
-			hosts = append(hosts, config.ServerURLHost(source.RemoteID))
+	if data.CalendarSync.Protocol != storage.CalendarSourceProviderJMAP {
+		for _, source := range data.CalendarSync.Sources {
+			if strings.Contains(source.RemoteID, "://") {
+				hosts = append(hosts, config.ServerURLHost(source.RemoteID))
+			}
 		}
 	}
 	hosts = withICloudDAVServers(hosts, data.IMAPHost)

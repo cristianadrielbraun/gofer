@@ -183,6 +183,7 @@ func TestUserTestAccountChecksJMAPSession(t *testing.T) {
 	f := newUserGmailFixture(t)
 	server := jmapMailServer(t, true, nil)
 	sessionURL := server.URL + "/.well-known/jmap"
+	f.makeJMAP(t, "alice")
 	if err := f.worker.accounts.UpdateAccount(t.Context(), "alice", f.ids["alice"], &models.CreateAccountRequest{
 		Provider: "jmap", JMAPSessionURL: sessionURL, Username: "robin@example.test", Password: "secret",
 	}); err != nil {

@@ -42,6 +42,16 @@ var retryableJMAPSubmissionErrors = map[string]bool{"rateLimit": true, "serverUn
 // sends the message twice. since is zero on the first attempt.
 func SendJMAPMessage(ctx context.Context, cfg *models.AccountConfig, password, from string, to []string, raw []byte, since time.Time) (string, error) {
 	notSent := func(err error, retryable bool) error { return &JMAPNotSentError{Err: err, Retryable: retryable} }
+	envelope := jmap.Envelope{RcptTo: make([]string, len(to))}
+	var err error
+	if envelope.MailFrom, err = message.EnvelopeAddress(from); err != nil {
+		return "", notSent(err, false)
+	}
+	for i, recipient := range to {
+		if envelope.RcptTo[i], err = message.EnvelopeAddress(recipient); err != nil {
+			return "", notSent(err, false)
+		}
+	}
 	client, err := newJMAPAccountClient(cfg, password)
 	if err != nil {
 		return "", notSent(err, false)
@@ -100,7 +110,7 @@ func SendJMAPMessage(ctx context.Context, cfg *models.AccountConfig, password, f
 	sending := time.Now()
 	result, err := client.SendEmail(ctx, session, account, jmap.Outgoing{
 		BlobID: blob, IdentityID: identity.ID, DraftsID: drafts, SentID: sent,
-		Envelope: jmap.Envelope{MailFrom: from, RcptTo: to},
+		Envelope: envelope,
 	})
 	var refused *jmap.SubmissionError
 	var httpErr *jmap.HTTPError

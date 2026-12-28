@@ -87,7 +87,7 @@ func TestRunApplicationDispatchesAuthBeforeServerStartup(t *testing.T) {
 	exitCode = runApplication(t.Context(), []string{"auth", "sessions", "revoke", "--user-id", "owner", "--confirm", "owner"}, &stdout, &stderr, func() {
 		serverStarted = true
 	})
-	if exitCode != 0 || serverStarted || stdout.String() != "user_id: \"owner\"\nrevoked_sessions: 1\n" || stderr.Len() != 0 {
+	if exitCode != 0 || serverStarted || stdout.String() != "user_id: \"owner\"\nrevoked_sessions: 1\nrevoked_ai_access: 0\n" || stderr.Len() != 0 {
 		t.Fatalf("auth session revocation dispatch = code:%d serverStarted:%t stdout:%q stderr:%q", exitCode, serverStarted, stdout.String(), stderr.String())
 	}
 }

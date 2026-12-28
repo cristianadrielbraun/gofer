@@ -370,6 +370,18 @@ func (c *Client) SendRaw(ctx context.Context, from string, recipients []string, 
 		return models.SendFailed, markDeliveryError(fmt.Errorf("message is %d bytes, but the SMTP server accepts at most %d bytes", messageSize, maxSize), false)
 	}
 
+	from, err := message.EnvelopeAddress(from)
+	if err != nil {
+		return models.SendFailed, markDeliveryError(err, false)
+	}
+	envelope := make([]string, len(recipients))
+	for i, recipient := range recipients {
+		if envelope[i], err = message.EnvelopeAddress(recipient); err != nil {
+			return models.SendFailed, markDeliveryError(err, false)
+		}
+	}
+	recipients = envelope
+
 	requiresSMTPUTF8 := smtpEnvelopeRequiresUTF8(from, recipients)
 	mailOptions := &smtp.MailOptions{
 		Size: messageSize,

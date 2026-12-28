@@ -414,11 +414,33 @@ func TestRevokeOtherSecuritySessionsEndsMCPAccess(t *testing.T) {
 		t.Fatalf("RecordSessionStepUp() = %t, %v", steppedUp, err)
 	}
 	ctx := t.Context()
-	_, personal, err := manager.db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "person", Name: "Laptop", Scopes: []string{"mail.read"}})
-	if err != nil {
-		t.Fatal(err)
+	access := createMCPAccess(t, manager, "person", now)
+	other := createMCPAccess(t, manager, "other-person", now)
+
+	result, err := manager.RevokeOtherSecuritySessions(ctx, current.Token, "Security Browser")
+	if err != nil || result == nil || result.RevokedSessions != 0 || result.RevokedAIAccess != 2 {
+		t.Fatalf("RevokeOtherSecuritySessions() = %#v, %v", result, err)
 	}
-	_, foreign, err := manager.db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "other-person", Name: "Desktop", Scopes: []string{"mail.read"}})
+	access.requireEnded(t, manager, now)
+	other.requireWorking(t, manager, now)
+	if found, err := manager.GetSessionByToken(ctx, current.Token); err != nil || found == nil {
+		t.Fatalf("current session = %#v, %v", found, err)
+	}
+}
+
+// mcpAccess is one person's AI access: a token they made, an app they let in,
+// and another app they let in that hasn't traded its code for tokens yet.
+type mcpAccess struct {
+	client   storage.OAuthClient
+	personal string
+	app      storage.OAuthTokens
+	pending  string
+}
+
+func createMCPAccess(t *testing.T, manager *Manager, userID string, now time.Time) mcpAccess {
+	t.Helper()
+	ctx := t.Context()
+	_, personal, err := manager.db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: userID, Name: "Laptop", Scopes: []string{"mail.read"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,11 +448,14 @@ func TestRevokeOtherSecuritySessionsEndsMCPAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeSecret, err := manager.db.CreateOAuthCode(ctx, storage.OAuthCode{ClientID: client.ID, UserID: "person", RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}, nil)
-	if err != nil {
-		t.Fatal(err)
+	newCode := func() string {
+		secret, err := manager.db.CreateOAuthCode(ctx, storage.OAuthCode{ClientID: client.ID, UserID: userID, RedirectURI: client.RedirectURIs[0], Scopes: []string{"mail.read"}, CodeChallenge: "challenge"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return secret
 	}
-	code, err := manager.db.ConsumeOAuthCode(ctx, codeSecret, client.ID, now)
+	code, err := manager.db.ConsumeOAuthCode(ctx, newCode(), client.ID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,23 +463,47 @@ func TestRevokeOtherSecuritySessionsEndsMCPAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return mcpAccess{client: client, personal: personal, app: app, pending: newCode()}
+}
 
-	result, err := manager.RevokeOtherSecuritySessions(ctx, current.Token, "Security Browser")
-	if err != nil || result == nil || result.RevokedSessions != 0 || result.RevokedAIAccess != 2 {
-		t.Fatalf("RevokeOtherSecuritySessions() = %#v, %v", result, err)
+// tradePending trades the pending app's code for tokens and uses them.
+func (a mcpAccess) tradePending(t *testing.T, manager *Manager, now time.Time) error {
+	t.Helper()
+	code, err := manager.db.ConsumeOAuthCode(t.Context(), a.pending, a.client.ID, now)
+	if err != nil {
+		return err
 	}
-	for name, secret := range map[string]string{"token": personal, "app token": app.AccessToken} {
-		if _, err := manager.db.VerifyMCPToken(ctx, secret, now); !errors.Is(err, storage.ErrMCPTokenInvalid) {
-			t.Fatalf("%s after signing out others: %v, want ErrMCPTokenInvalid", name, err)
+	tokens, err := manager.db.CreateOAuthGrantFromCode(t.Context(), a.client, code, now)
+	if err != nil {
+		return err
+	}
+	_, err = manager.db.VerifyMCPToken(t.Context(), tokens.AccessToken, now)
+	return err
+}
+
+func (a mcpAccess) requireEnded(t *testing.T, manager *Manager, now time.Time) {
+	t.Helper()
+	for name, secret := range map[string]string{"token": a.personal, "app token": a.app.AccessToken} {
+		if _, err := manager.db.VerifyMCPToken(t.Context(), secret, now); !errors.Is(err, storage.ErrMCPTokenInvalid) {
+			t.Errorf("%s still works: %v, want ErrMCPTokenInvalid", name, err)
 		}
 	}
-	if _, err := manager.db.RefreshOAuthGrant(ctx, app.RefreshToken, client.ID, now); !errors.Is(err, storage.ErrOAuthInvalidGrant) {
-		t.Fatalf("app refresh after signing out others: %v, want ErrOAuthInvalidGrant", err)
+	if _, err := manager.db.RefreshOAuthGrant(t.Context(), a.app.RefreshToken, a.client.ID, now); !errors.Is(err, storage.ErrOAuthInvalidGrant) {
+		t.Errorf("app can still refresh: %v, want ErrOAuthInvalidGrant", err)
 	}
-	if _, err := manager.db.VerifyMCPToken(ctx, foreign, now); err != nil {
-		t.Fatalf("another person's token: %v", err)
+	if err := a.tradePending(t, manager, now); !errors.Is(err, storage.ErrOAuthInvalidGrant) && !errors.Is(err, storage.ErrMCPTokenInvalid) {
+		t.Errorf("app let in just before can still sign in: %v", err)
 	}
-	if found, err := manager.GetSessionByToken(ctx, current.Token); err != nil || found == nil {
-		t.Fatalf("current session = %#v, %v", found, err)
+}
+
+func (a mcpAccess) requireWorking(t *testing.T, manager *Manager, now time.Time) {
+	t.Helper()
+	for name, secret := range map[string]string{"token": a.personal, "app token": a.app.AccessToken} {
+		if _, err := manager.db.VerifyMCPToken(t.Context(), secret, now); err != nil {
+			t.Errorf("another person's %s: %v", name, err)
+		}
+	}
+	if err := a.tradePending(t, manager, now); err != nil {
+		t.Errorf("another person's app sign-in: %v", err)
 	}
 }

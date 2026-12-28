@@ -123,7 +123,7 @@ func (h *Handler) deleteGmailAPIMessage(ctx context.Context, token, providerMess
 }
 
 func (h *Handler) fetchGmailAPIMessageMIME(ctx context.Context, messageID int64) ([]byte, bool, error) {
-	info, err := h.db.GetMessageMutationInfoInternal(ctx, messageID)
+	info, err := h.db.GetMessageContentInfoInternal(ctx, messageID)
 	if err != nil || info == nil {
 		return nil, false, err
 	}

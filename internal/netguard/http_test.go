@@ -3,6 +3,7 @@ package netguard
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -54,6 +55,84 @@ func TestHTTPTransportRefusesUnapprovedPrivateServers(t *testing.T) {
 	}
 	if internalHits.Load() != before {
 		t.Fatal("a redirect reached an unapproved private server")
+	}
+}
+
+type testPerson struct{}
+
+// People with different exceptions share a transport. A connection one of them
+// opened to an approved private server isn't handed to someone without that
+// exception, and stops serving the first person too once theirs is taken away.
+func TestHTTPTransportAsksThePolicyForReusedConnections(t *testing.T) {
+	server, hits, _ := localServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("internal")) })
+	proxy := startTestProxy(t, ProxyHTTP, "", "")
+	for name, via := range map[string]*Proxy{"directly": nil, "through a proxy": proxy.config("", "")} {
+		t.Run(name, func(t *testing.T) {
+			approved := map[string]bool{"alex": true}
+			client := &http.Client{Transport: NewHTTPTransport(func(ctx context.Context, _, _ string, _ int) bool {
+				person, _ := ctx.Value(testPerson{}).(string)
+				return approved[person]
+			})}
+			get := func(person string) error {
+				t.Helper()
+				ctx := WithProxy(context.WithValue(t.Context(), testPerson{}, person), via)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					return err
+				}
+				defer resp.Body.Close()
+				// Read to the end, so the connection is kept for reuse.
+				_, err = io.Copy(io.Discard, resp.Body)
+				return err
+			}
+
+			if err := get("alex"); err != nil {
+				t.Fatalf("approved person: %v", err)
+			}
+			before := hits.Load()
+			if err := get("robin"); !IsBlocked(err) {
+				t.Fatalf("person without the exception after an approved one: error = %v, want it blocked", err)
+			}
+			if hits.Load() != before {
+				t.Fatal("the private server got a request from someone without the exception")
+			}
+			if err := get("alex"); err != nil {
+				t.Fatalf("approved person again: %v", err)
+			}
+			approved["alex"] = false
+			if err := get("alex"); !IsBlocked(err) {
+				t.Fatalf("person whose exception was taken away: error = %v, want it blocked", err)
+			}
+		})
+	}
+}
+
+// The policy is asked about the host and port the transport connects to.
+func TestHTTPTransportAsksThePolicyForTheServerItConnectsTo(t *testing.T) {
+	for address, want := range map[string]string{
+		"http://intranet.example/a":       "http intranet.example 80",
+		"https://intranet.example/a":      "https intranet.example 443",
+		"https://intranet.example:8443/a": "https intranet.example 8443",
+		"http://[fd00::1]/a":              "http fd00::1 80",
+		"https://bücher.example/a":        "https xn--bcher-kva.example 443",
+		"http://under_score.example/a":    "http under_score.example 80",
+	} {
+		target, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		transport := &guardedTransport{allowPrivate: func(_ context.Context, protocol, host string, port int) bool {
+			got = protocol + " " + host + " " + strconv.Itoa(port)
+			return true
+		}}
+		if !transport.privateAllowed(t.Context(), target) || got != want {
+			t.Errorf("%s asked about %q, want %q", address, got, want)
+		}
 	}
 }
 

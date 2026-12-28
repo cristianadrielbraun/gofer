@@ -329,13 +329,13 @@ var serverTextPrefixes = []struct{ english, key string }{
 
 // serverTextKeys maps each English text serverText knows to its message.
 var serverTextKeys = map[string]string{
-	"shared Outlook mailbox temporarily unavailable": "compose.outlook.busy",
-	"conflicting Outlook senders":                    "compose.outlook.sender_mismatch",
-	"shared mailbox unavailable":                     "compose.outlook.off",
-	"shared mail permission required":                "compose.outlook.consent",
-	"shared Microsoft mail access is unavailable":    "compose.outlook.consent",
-	"could not check Outlook sender":                 "compose.outlook.lookup",
-
+	"shared Outlook mailbox temporarily unavailable":                                                          "compose.outlook.busy",
+	"conflicting Outlook senders":                                                                             "compose.outlook.sender_mismatch",
+	"shared mailbox unavailable":                                                                              "compose.outlook.off",
+	"shared mail permission required":                                                                         "compose.outlook.consent",
+	"shared Microsoft mail access is unavailable":                                                             "compose.outlook.consent",
+	"could not check Outlook sender":                                                                          "compose.outlook.lookup",
+	"Something went wrong; see the server log":                                                                "admin.users.bulk.reason.internal",
 	"Your Gofer administrator doesn't allow accounts with only calendars or contacts.":                        "server.account_type_dav",
 	"The provider requires consent again.":                                                                    "server.text.the_provider_requires_consent_again_2",
 	"The provider authorization is no longer valid.":                                                          "server.text.the_provider_authorization_is_no_longer_valid_2",
@@ -1043,6 +1043,7 @@ var serverTextKeys = map[string]string{
 	"The Google Meet link could not be loaded. Toggle Google Meet off and on to prepare it again.":                                "server.text.the_google_meet_link_could_not_be_loaded",
 	"The Teams link could not be loaded. Toggle Teams off and on to prepare it again.":                                            "server.text.the_teams_link_could_not_be_loaded_toggle",
 	"The ZIP file could not be read.":                                                                                             "server.text.the_zip_file_could_not_be_read",
+	"The ZIP file unpacks to far more than mail does, so Gofer didn't read it.":                                                   "server.text.the_zip_file_unpacks_to_far_more_than",
 	"The account is no longer available.":                                                                                         "server.text.the_account_is_no_longer_available",
 	"The account settings could not be read.":                                                                                     "server.text.the_account_settings_could_not_be_read",
 	"The account was not active.":                                                                                                 "server.text.the_account_was_not_active",

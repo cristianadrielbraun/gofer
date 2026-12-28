@@ -55,6 +55,9 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	}
 	progress()
 	resp.Body = &progressBody{ReadCloser: resp.Body, ctx: ctx, progress: progress, stop: stop}
+	if c.MaxRead > 0 {
+		resp.Body = &limitedBody{ReadCloser: resp.Body, read: &c.read, most: c.MaxRead}
+	}
 	return resp, nil
 }
 

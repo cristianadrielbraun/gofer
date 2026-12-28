@@ -77,6 +77,23 @@ func TestMCPReplyRecipientsWorkedOut(t *testing.T) {
 	}
 }
 
+// An address that holds a comma stays one address, so a reply doesn't also go
+// to the address a sender hid in theirs.
+func TestMCPReplyKeepsAQuotedAddressWhole(t *testing.T) {
+	original := &models.Email{From: models.Contact{Email: "sam@example.org, x@example.net"}}
+	to, cc := mcpReplyRecipients(original, nil, false)
+	if len(to) != 1 || to[0] != `"sam@example.org, x"@example.net` {
+		t.Fatalf("to %q", to)
+	}
+	if err := mcpCheckReplyRecipients(to, to, cc, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	err := mcpCheckReplyRecipients([]string{"sam@example.org", "x@example.net"}, to, cc, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), `"sam@example.org, x"@example.net`) {
+		t.Fatalf("two addresses for one: %v", err)
+	}
+}
+
 func TestMCPReplyRecipientsUnreadableOriginal(t *testing.T) {
 	if err := mcpCheckReplyRecipients([]string{"alex@example.net"}, []string{""}, nil, nil, nil); err == nil {
 		t.Fatal("accepted a reply with no address to go to")
