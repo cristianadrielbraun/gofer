@@ -249,6 +249,69 @@ func TestAFurtherCopyKeepsAMessageInItsFolder(t *testing.T) {
 	}
 }
 
+// A folder emptied by another app, or by the server's own cleanup, can lose
+// more messages at once than SQLite takes parameters. They still all go,
+// mail with a further copy stays, and new mail arrives.
+func TestAFolderCanLoseMoreMessagesThanAQueryTakesParameters(t *testing.T) {
+	const old = 33000
+	ctx := t.Context()
+	db := newMessageIDCollisionDB(t, "imap")
+	for _, statement := range []string{
+		`INSERT INTO messages (id, account_id, internet_message_id, subject, from_email)
+			WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+			SELECT i, 'acc', '<old-' || i || '@example.com>', 'Lunch on Friday?', 'alex@example.com' FROM n`,
+		`INSERT INTO message_folder_state (message_id, folder_id, remote_uid) SELECT id, 'inbox', id FROM messages WHERE id <= ?`,
+	} {
+		if _, err := db.Write().Exec(statement, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first message was deleted from the Inbox in Gofer, and is in Archive too.
+	for _, statement := range []string{
+		`INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (1, 'archive', 1)`,
+		`UPDATE message_folder_state SET is_deleted = 1 WHERE message_id = 1 AND folder_id = 'inbox'`,
+		`INSERT INTO message_mutations (id, account_id, message_id, folder_id, provider_type, kind, target_value, status)
+			VALUES ('deleted', 'acc', 1, 'inbox', 'imap', 'delete', 1, 'applied')`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upsertSync(t, db, invoiceCopy("inbox", old+1), invoiceCopy("inbox", old+2))
+
+	gone := make([]uint32, old+1)
+	for i := range gone {
+		gone[i] = uint32(i + 1)
+	}
+	removed, err := db.RemoveExpungedUIDs(ctx, "inbox", gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != old {
+		t.Fatalf("removed %d messages, want %d", removed, old)
+	}
+	if got := folderCopies(t, db, "inbox"); !slices.Equal(got, []uint32{old + 2}) {
+		t.Fatalf("copies left in the Inbox = %v, want only %d", got, old+2)
+	}
+	if got := folderCopies(t, db, "archive"); !slices.Equal(got, []uint32{1}) {
+		t.Fatalf("copies left in Archive = %v, want 1", got)
+	}
+	var messages, deletes int
+	if err := db.Read().QueryRow(`SELECT (SELECT COUNT(*) FROM messages), (SELECT COUNT(*) FROM message_mutations)`).Scan(&messages, &deletes); err != nil {
+		t.Fatal(err)
+	}
+	if messages != 2 || deletes != 0 {
+		t.Fatalf("%d messages and %d deletes left, want 2 and 0", messages, deletes)
+	}
+
+	fresh := invoiceCopy("inbox", old+3)
+	fresh.MessageID, fresh.Subject = "<invoice-7732@example.com>", "Invoice 7732"
+	upsertSync(t, db, fresh)
+	if got := folderCopies(t, db, "inbox"); !slices.Equal(got, []uint32{old + 2, old + 3}) {
+		t.Fatalf("copies after new mail = %v", got)
+	}
+}
+
 // The Sent copy of mail to oneself says who its Bcc is, also when the copy in
 // the Inbox was stored first. A copy anywhere else can't add one.
 func TestOnlyASentCopyAddsBcc(t *testing.T) {

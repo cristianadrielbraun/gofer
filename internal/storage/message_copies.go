@@ -137,18 +137,16 @@ func recordIMAPFolderCopyTx(ctx context.Context, tx *sql.Tx, messageID int64, fo
 
 // promoteIMAPFolderCopiesTx forgets the further copies whose UIDs left the
 // folder, and gives each visible state whose own copy left to the first
-// further copy still there, so the message stays. uidList is a list of
-// placeholders for uids.
-func promoteIMAPFolderCopiesTx(ctx context.Context, tx *sql.Tx, folderID, uidList string, uids []any) error {
-	args := append([]any{folderID}, uids...)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM imap_folder_copies WHERE folder_id = ? AND remote_uid IN (`+uidList+`)`, args...); err != nil {
+// further copy still there, so the message stays. uids is a JSON list.
+func promoteIMAPFolderCopiesTx(ctx context.Context, tx *sql.Tx, folderID, uids string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM imap_folder_copies WHERE folder_id = ? AND remote_uid IN (SELECT value FROM json_each(?))`, folderID, uids); err != nil {
 		return fmt.Errorf("forget folder copies: %w", err)
 	}
 	const recorded = `FROM imap_folder_copies c
 		WHERE c.message_id = message_folder_state.message_id AND c.folder_id = message_folder_state.folder_id`
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE message_folder_state SET remote_uid = (SELECT MIN(c.remote_uid) `+recorded+`), remote_keywords = NULL
-		WHERE folder_id = ? AND remote_uid IN (`+uidList+`) AND is_deleted = 0 AND EXISTS (SELECT 1 `+recorded+`)`, args...); err != nil {
+		WHERE folder_id = ? AND remote_uid IN (SELECT value FROM json_each(?)) AND is_deleted = 0 AND EXISTS (SELECT 1 `+recorded+`)`, folderID, uids); err != nil {
 		return fmt.Errorf("promote folder copies: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `

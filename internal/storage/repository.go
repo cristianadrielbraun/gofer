@@ -9670,10 +9670,20 @@ func (db *DB) GetLocalUIDs(ctx context.Context, folderID string) (map[uint32]int
 	return result, nil
 }
 
+// RemoveExpungedUIDs takes the messages with these UIDs, which the server no
+// longer has, out of the folder and returns how many left it. A message with
+// a further copy still in the folder stays, and so does one being moved into
+// it or a draft being saved. A whole folder can go at once, more messages than
+// SQLite takes parameters, so the UIDs go to each query as one JSON list.
 func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedUIDs []uint32) (int, error) {
 	if len(expungedUIDs) == 0 {
 		return 0, nil
 	}
+	encoded, err := json.Marshal(expungedUIDs)
+	if err != nil {
+		return 0, fmt.Errorf("encode expunged uids: %w", err)
+	}
+	uids := string(encoded)
 
 	tx, err := db.Write().BeginTx(ctx, nil)
 	if err != nil {
@@ -9681,33 +9691,25 @@ func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedU
 	}
 	defer tx.Rollback()
 
-	placeholders := make([]string, len(expungedUIDs))
-	args := make([]any, len(expungedUIDs)+1)
-	args[0] = folderID
-	for i, uid := range expungedUIDs {
-		placeholders[i] = "?"
-		args[i+1] = uid
-	}
-	confirmQuery := fmt.Sprintf(`
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM message_mutations
 		WHERE kind = 'delete' AND status = 'applied' AND EXISTS (
 			SELECT 1 FROM message_folder_state mfs
 			WHERE mfs.message_id = message_mutations.message_id
-			  AND mfs.folder_id = ? AND mfs.remote_uid IN (%s)
-		)`, strings.Join(placeholders, ","))
-	if _, err := tx.ExecContext(ctx, confirmQuery, args...); err != nil {
+			  AND mfs.folder_id = ? AND mfs.remote_uid IN (SELECT value FROM json_each(?))
+		)`, folderID, uids); err != nil {
 		return 0, fmt.Errorf("confirm expunged deletes: %w", err)
 	}
 
-	if err := promoteIMAPFolderCopiesTx(ctx, tx, folderID, strings.Join(placeholders, ","), args[1:]); err != nil {
+	if err := promoteIMAPFolderCopiesTx(ctx, tx, folderID, uids); err != nil {
 		return 0, err
 	}
 
 	// A draft being saved keeps its row: the new revision is stored on the
 	// server, and the old one removed, before the new UID is recorded here.
-	query := fmt.Sprintf(
+	res, err := tx.ExecContext(ctx,
 		`DELETE FROM message_folder_state
-		 WHERE folder_id = ? AND remote_uid IN (%s)
+		 WHERE folder_id = ? AND remote_uid IN (SELECT value FROM json_each(?))
 		   AND NOT EXISTS (
 		     SELECT 1 FROM message_mutations mm
 		     WHERE mm.message_id = message_folder_state.message_id
@@ -9717,10 +9719,7 @@ func (db *DB) RemoveExpungedUIDs(ctx context.Context, folderID string, expungedU
 		     SELECT 1 FROM imap_draft_states ds
 		     JOIN imap_draft_operations op ON op.account_id = ds.account_id AND op.draft_key = ds.draft_key
 		     WHERE ds.local_message_id = message_folder_state.message_id
-		   )`,
-		strings.Join(placeholders, ","))
-
-	res, err := tx.ExecContext(ctx, query, args...)
+		   )`, folderID, uids)
 	if err != nil {
 		return 0, fmt.Errorf("delete expunged: %w", err)
 	}
