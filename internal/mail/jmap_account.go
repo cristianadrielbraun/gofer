@@ -98,6 +98,25 @@ func jmapLoginError(err error) error {
 	return fmt.Errorf("%w (server said: %s)", rejected, reason)
 }
 
+// TestJMAPLogin signs in to a JMAP account's own server with password. A
+// refused password is ErrJMAPLoginRejected or ErrJMAPTokenRejected. An
+// answer without a mail account is an error too: it doesn't show that the
+// server checked the password.
+func TestJMAPLogin(ctx context.Context, cfg *models.AccountConfig, password string) error {
+	client, err := newJMAPAccountClient(cfg, password)
+	if err != nil {
+		return err
+	}
+	session, err := client.Session(ctx, cfg.JMAPSessionURL)
+	if err != nil {
+		return jmapLoginError(err)
+	}
+	if _, ok := session.Capabilities[jmap.CapabilityCore]; !ok || session.PrimaryAccount(jmap.CapabilityMail) == "" {
+		return errors.New("the server offers no mail account for this login")
+	}
+	return nil
+}
+
 // jmapPlaintextGuard refuses every request, including each redirect, that
 // would go out without TLS anywhere but the approved endpoint.
 type jmapPlaintextGuard struct {

@@ -236,6 +236,10 @@ func securityEventDetail(ctx context.Context, reason auth.AuthEventReason, succe
 		return i18n.T(ctx, "security.event.detail.method_not_allowed")
 	case auth.AuthEventReasonPasskeyRequired:
 		return i18n.T(ctx, "security.event.detail.passkey_required")
+	case auth.AuthEventReasonMailServerUnavailable:
+		return i18n.T(ctx, "security.event.detail.mail_server_unavailable")
+	case auth.AuthEventReasonMailAccountChanged:
+		return i18n.T(ctx, "security.event.detail.mail_account_changed")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.detail.completed")

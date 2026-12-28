@@ -23,6 +23,9 @@ const (
 	AuthenticationMethodFederatedGoogle    AuthenticationMethod = "federated_google"
 	AuthenticationMethodFederatedMicrosoft AuthenticationMethod = "federated_microsoft"
 	AuthenticationMethodFederatedOIDC      AuthenticationMethod = "federated_oidc"
+	// AuthenticationMethodMailPassword: the address and password of the
+	// person's login account, checked with its mail server.
+	AuthenticationMethodMailPassword AuthenticationMethod = "mail_password"
 )
 
 type AssuranceLevel string
@@ -69,7 +72,8 @@ func (method AuthenticationMethod) Valid() bool {
 		AuthenticationMethodRecoveryCode,
 		AuthenticationMethodFederatedGoogle,
 		AuthenticationMethodFederatedMicrosoft,
-		AuthenticationMethodFederatedOIDC:
+		AuthenticationMethodFederatedOIDC,
+		AuthenticationMethodMailPassword:
 		return true
 	default:
 		return false
@@ -172,6 +176,12 @@ const (
 	// AuthEventReasonPasskeyRequired: they signed in another way, but need a
 	// second step and have a passkey and no authenticator app.
 	AuthEventReasonPasskeyRequired AuthEventReason = "passkey_required"
+	// AuthEventReasonMailServerUnavailable: the login account's mail server
+	// couldn't say whether the password is right.
+	AuthEventReasonMailServerUnavailable AuthEventReason = "mail_server_unavailable"
+	// AuthEventReasonMailAccountChanged: the login account is gone, or isn't
+	// on the server or under the username it was turned on for.
+	AuthEventReasonMailAccountChanged AuthEventReason = "mail_account_changed"
 )
 
 type SecurityTransition string

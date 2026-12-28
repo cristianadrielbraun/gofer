@@ -90,7 +90,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
 	if empty.Bool(MFARequired) || empty.Int(SecurityRetentionDays) != 180 || empty.Bool(OwnProxies) ||
-		strings.Join(empty.Strings(SignInMethods), " ") != "google microsoft oidc passkey password" ||
+		strings.Join(empty.Strings(SignInMethods), " ") != "google mail microsoft oidc passkey password" ||
 		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 ||
 		len(empty.Strings(MailDiscoveryOverHTTP)) != 0 || len(empty.Strings(MailUnencryptedServers)) != 0 || len(empty.Strings(MailPrivateServers)) != 0 ||
 		strings.Join(empty.Strings(TranslationProviders), " ") != "google_web_basic" || !empty.Bool(CalendarSubscriptions) || !empty.Bool(WebPush) || empty.Int(MinSyncInterval) != 0 || !empty.Bool(GroupConversations) || empty.String(ThemeMode) != "dark" || empty.String(ThemeStyle) != "classic" ||
@@ -574,7 +574,7 @@ func TestSignInMethodsTakeOneOrMoreMethods(t *testing.T) {
 		}
 	}
 	subsets := SignInMethods.Subsets()
-	if len(subsets) != 31 || subsets[len(subsets)-1] != `["google","microsoft","oidc","passkey","password"]` {
+	if len(subsets) != 63 || subsets[len(subsets)-1] != `["google","mail","microsoft","oidc","passkey","password"]` {
 		t.Fatalf("subsets = %d, last %s", len(subsets), subsets[len(subsets)-1])
 	}
 	for _, subset := range subsets {

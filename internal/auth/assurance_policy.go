@@ -46,8 +46,9 @@ const (
 	signInWithGoogle
 	signInWithMicrosoft
 	signInWithOIDC
+	signInWithMail
 
-	everySignInMethod = signInWithPassword | signInWithPasskey | signInWithGoogle | signInWithMicrosoft | signInWithOIDC
+	everySignInMethod = signInWithPassword | signInWithPasskey | signInWithGoogle | signInWithMicrosoft | signInWithOIDC | signInWithMail
 )
 
 // signInMethodBit is the method's bit, or false for the methods policies
@@ -65,6 +66,8 @@ func signInMethodBit(method AuthenticationMethod) (signInMethodSet, bool) {
 		return signInWithMicrosoft, true
 	case AuthenticationMethodFederatedOIDC:
 		return signInWithOIDC, true
+	case AuthenticationMethodMailPassword:
+		return signInWithMail, true
 	}
 	return 0, false
 }
@@ -88,6 +91,8 @@ func parseSignInMethodSet(raw string) (signInMethodSet, error) {
 			set |= signInWithMicrosoft
 		case policy.SignInOIDC:
 			set |= signInWithOIDC
+		case policy.SignInMail:
+			set |= signInWithMail
 		}
 	}
 	return set, nil

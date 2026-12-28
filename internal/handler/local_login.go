@@ -103,13 +103,24 @@ func (h *Handler) handlePasswordLoginSubmit(w http.ResponseWriter, r *http.Reque
 		h.renderLoginPage(w, r, http.StatusOK, "", identifier)
 		return
 	}
-	result, err := h.auth.AuthenticatePassword(r.Context(), auth.PasswordLoginOptions{
-		Identifier:       identifier,
-		Password:         r.FormValue("password"),
-		RequiredUserType: requiredType,
-		Source:           loginSource(r),
-		UserAgent:        r.UserAgent(),
-	})
+	var result *auth.PrimaryAuthenticationResult
+	var err error
+	if requiredType == auth.UserTypeWebmail && h.auth.HasMailLogin() && auth.IsMailAddress(identifier) {
+		result, err = h.auth.AuthenticateMailLogin(r.Context(), auth.MailLoginOptions{
+			Address:   identifier,
+			Password:  r.FormValue("password"),
+			Source:    loginSource(r),
+			UserAgent: r.UserAgent(),
+		})
+	} else {
+		result, err = h.auth.AuthenticatePassword(r.Context(), auth.PasswordLoginOptions{
+			Identifier:       identifier,
+			Password:         r.FormValue("password"),
+			RequiredUserType: requiredType,
+			Source:           loginSource(r),
+			UserAgent:        r.UserAgent(),
+		})
+	}
 	if err != nil {
 		var throttleError *auth.LoginThrottleError
 		switch {
@@ -127,14 +138,14 @@ func (h *Handler) handlePasswordLoginSubmit(w http.ResponseWriter, r *http.Reque
 		case errors.Is(err, auth.ErrPasskeySignInRequired):
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusForbidden, i18n.T(r.Context(), "auth.login.passkey_required"), identifier)
 		default:
-			log.Printf("local password login failed: %v", err)
+			log.Printf("password login failed: %v", err)
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusInternalServerError, i18n.T(r.Context(), "auth.login.unavailable"), identifier)
 		}
 		return
 	}
 
 	if result == nil || (result.Session == nil && result.PreAuthChallenge == nil) || (result.Session != nil && result.PreAuthChallenge != nil) {
-		log.Printf("local password login returned an invalid completion result")
+		log.Printf("password login returned an invalid completion result")
 		h.renderTypedLoginPage(w, r, requiredType, http.StatusInternalServerError, i18n.T(r.Context(), "auth.login.unavailable"), identifier)
 		return
 	}
@@ -364,6 +375,8 @@ func (h *Handler) renderLoginMFAContinuationPage(w http.ResponseWriter, r *http.
 		primarySignIn = i18n.T(r.Context(), "auth.primary.microsoft")
 	case auth.AuthenticationMethodFederatedOIDC:
 		primarySignIn = i18n.T(r.Context(), "auth.primary.oidc", "provider", h.auth.OIDCLoginName())
+	case auth.AuthenticationMethodMailPassword:
+		primarySignIn = i18n.T(r.Context(), "auth.primary.mail")
 	}
 	component := views.LoginMFAContinuationPage(message, views.LoginMFAFactors{Username: factors.Username, HasTOTP: factors.HasTOTP, PrimarySignIn: primarySignIn})
 	if management {

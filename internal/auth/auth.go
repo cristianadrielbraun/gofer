@@ -349,6 +349,7 @@ type Manager struct {
 	config                     *Config
 	db                         *storage.DB
 	userStorage                atomic.Pointer[storage.AccountRouting]
+	mailLogin                  mailLogin
 	clock                      Clock
 	tokens                     TokenGenerator
 	bucketHashKey              []byte
@@ -405,6 +406,7 @@ func NewManager(config *Config, db *storage.DB, dependencies ...Dependencies) *M
 		)
 	}
 	return &Manager{
+		mailLogin:                  mailLogin{failureTime: mailLoginFailureTime},
 		config:                     config,
 		db:                         db,
 		clock:                      deps.Clock,

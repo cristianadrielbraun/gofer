@@ -95,6 +95,9 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		option.IMAP.OnKeptContentRun(routed.keptContentJob)
 		option.IMAP.OnAccountSynced(routed.mailRuleAges.add)
 		option.IMAP.OnJMAPContactsChange(routed.JMAPContactsChanged)
+		if err := h.auth.SetMailLoginAccounts(mailLoginAccounts{h: routed}); err != nil {
+			return err
+		}
 		created, updated := routed.userAccountHooks.Created, routed.userAccountHooks.Updated
 		routed.userAccountHooks.Created = func(ctx context.Context, id string) error {
 			err := errors.Join(created(ctx, id), routed.wakeUserContactAccountID(ctx, id), routed.wakeUserCalendarAccountID(ctx, id))

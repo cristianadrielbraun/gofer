@@ -18,6 +18,7 @@ var authenticationSchemaTables = []string{
 	"auth_identities",
 	"auth_system_state",
 	"auth_throttle",
+	"mail_logins",
 	"password_credentials",
 	"recovery_codes",
 	"sessions",

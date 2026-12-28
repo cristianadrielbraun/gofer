@@ -14,7 +14,7 @@ var centralAuthenticationTables = []string{
 	"sessions", "auth_identities", "password_credentials", "webauthn_credentials",
 	"webauthn_users", "totp_credentials", "recovery_codes", "auth_challenges",
 	"auth_throttle", "auth_events", "user_enrollment_tokens", "auth_system_state",
-	"oauth_accounts", "oauth_account_flows",
+	"oauth_accounts", "oauth_account_flows", "mail_logins",
 }
 
 func initializeUserStore(ctx context.Context, db *DB, owner userStoreOwner) error {

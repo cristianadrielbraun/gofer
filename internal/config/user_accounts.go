@@ -31,6 +31,29 @@ func (s *UserAccountStore) UpdateAccount(ctx context.Context, userID, accountID 
 	})
 }
 
+// SaveAcceptedPassword keeps a password the account's own server has just
+// accepted, as if it had been typed in the account's settings, and reports
+// whether it wasn't the saved one already. A separate password for sending
+// stays. check gets the account as it is now and can refuse with an error.
+func (s *UserAccountStore) SaveAcceptedPassword(ctx context.Context, userID, accountID, password string, check func(*models.AccountConfig) error) (changed bool, err error) {
+	err = s.WithAccountForUser(ctx, userID, accountID, func(local *AccountStore, _ *storage.DB) error {
+		cfg, err := local.GetConfig(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if err := check(cfg); err != nil {
+			return err
+		}
+		// A saved password that can't be read is replaced as well.
+		if saved, err := local.DecryptPassword(ctx, accountID); err == nil && saved == password {
+			return nil
+		}
+		changed = true
+		return local.updateAccount(ctx, accountID, userID, &models.CreateAccountRequest{Provider: cfg.Provider, Password: password})
+	})
+	return changed && err == nil, err
+}
+
 func NewUserAccountStore(routing *storage.AccountRouting, secretKey []byte) (*UserAccountStore, error) {
 	if routing == nil {
 		return nil, errors.New("account routing is required")

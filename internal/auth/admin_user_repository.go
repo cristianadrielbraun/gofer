@@ -193,6 +193,7 @@ var administratorPeople = `
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'google') AS has_google,
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'microsoft') AS has_microsoft,
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'oidc') AS has_oidc,
+		       EXISTS(SELECT 1 FROM mail_logins l WHERE l.user_id = u.id) AS has_mail_login,
 		       COALESCE(sign_in.value_json, '') AS sign_in_methods, COALESCE(sign_in.policy_id, '') AS sign_in_policy_id,
 		       COALESCE((SELECT p.name FROM policies p WHERE p.id = sign_in.policy_id), '') AS sign_in_policy_name,
 		       (u.user_type = 'webmail' AND u.is_admin = 0 AND u.id IN (SELECT user_id FROM policy_mfa)) AS policy_mfa_required,
@@ -245,6 +246,7 @@ func (m *Manager) peopleCantSignIn() string {
 		{signInWithGoogle, policy.SignInGoogle, "(people.has_google = 1 OR people.status = 'pending')"},
 		{signInWithMicrosoft, policy.SignInMicrosoft, "people.has_microsoft = 1"},
 		{signInWithOIDC, policy.SignInOIDC, "people.has_oidc = 1"},
+		{signInWithMail, policy.SignInMail, "people.has_mail_login = 1"},
 	} {
 		if offered&way.bit == 0 {
 			continue
