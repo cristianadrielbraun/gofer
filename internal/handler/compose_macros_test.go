@@ -127,7 +127,9 @@ func TestComposeMacrosFromForm(t *testing.T) {
 	const testLink = `{"text":"0-1-2","items":[],"links":[{"at":1,"href":"mailto:{{my-address}}?subject=Lunch"}]}`
 	// Any message with a signature says which part it is.
 	const testSignature = `{"text":"0-1-2","items":[],"signature":{"at":2,"length":0,"id":"club","source":"auto","edited":true}}`
-	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
+	// Who the message goes to, however many, and its subject.
+	const testFields = `{"text":"0-1-2","items":[{"kind":"to","at":0,"length":90000},{"kind":"cc","at":90000,"length":3},{"kind":"subject","at":90003,"length":5}]}`
+	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, testFields: testFields, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
 		if got, err := read(value); err != nil || got != want {
 			t.Errorf("%q = %q, %v", value, got, err)
 		}
@@ -138,6 +140,7 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		testDraftMacros + testDraftMacros,
 		`{"text":"a","items":[{"kind":"bcc","at":0,"length":4}]}`,
 		`{"text":"a","items":[{"kind":"name","at":-1,"length":4}]}`,
+		`{"text":"a","items":[{"kind":"to","at":0,"length":9000000000}]}`,
 		`{"text":"a","items":[{"kind":"name","at":0,"length":0}]}`,
 		`{"text":"a","items":[{"kind":"name","at":5,"length":4},{"kind":"date","at":8,"length":2}]}`,
 		`{"text":"a","items":[],"html":"<b>"}`,

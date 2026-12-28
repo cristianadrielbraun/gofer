@@ -21,6 +21,7 @@ vm.runInContext([
   slice('var _COMPOSE_TEXT_BLOCK =', '// _composeNodeText turns compose markup'),
   slice('// _composeNodeText turns compose markup', 'function _composeHTMLText('),
   slice('function _composeMacroKnown(', 'function _composeMacros('),
+  slice('var _COMPOSE_MACRO_CODES', '// _composeSignatureLinkCodes'),
   slice('function _composeMarkdownText(', 'var _COMPOSE_MARKDOWN_BLOCK'),
   slice('function _normalizeLinkAddress(', 'function pasteCalendarDescription('),
   slice("// Markdown mode's toolbar writes Markdown", 'function composeExec('),

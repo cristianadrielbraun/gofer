@@ -22,11 +22,15 @@ import (
 const (
 	composeMacrosMaxBytes = 64 << 10
 	composeMacrosMaxItems = 1000
+	// One macro's text can be long: To may hold a whole mailing.
+	composeMacrosMaxLength = 64 << 20
 )
 
 // composeMacroKinds are the macros a message can have, by the names the
 // compose window gives them (_composeMacroKind in app.js).
-var composeMacroKinds = map[string]bool{"name": true, "address": true, "date": true}
+//
+// There is none for Bcc: it would show the others who else gets the message.
+var composeMacroKinds = map[string]bool{"name": true, "address": true, "to": true, "cc": true, "subject": true, "date": true}
 
 // composeMacros says which pieces of a draft's text are macros, and which is
 // the signature. The text itself is saved and sent as plain text, so mail
@@ -98,7 +102,7 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 	}
 	end := 0
 	for _, item := range macros.Items {
-		if !composeMacroKinds[item.Kind] || item.At < end || item.Length < 1 || item.Length > composeMacrosMaxBytes {
+		if !composeMacroKinds[item.Kind] || item.At < end || item.Length < 1 || item.Length > composeMacrosMaxLength {
 			return nil, errors.New("invalid macro")
 		}
 		end = item.At + item.Length

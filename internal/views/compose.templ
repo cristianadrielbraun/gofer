@@ -564,6 +564,9 @@ templ composeMacroMenu(action string) {
 templ composeMacroItems(action string) {
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","name"]`})
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","address"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.to"), icon.UserRound(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","to"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.cc"), icon.Users(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","cc"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.subject"), icon.Type(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","subject"]`})
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date"]`})
 }
 

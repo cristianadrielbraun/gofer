@@ -1,5 +1,5 @@
-// Macros in a message: they show the name and address in From and the date
-// it goes out, follow changes, go out as plain text, keep their places in a
+// Macros in a message: they show the name and address in From, who is in To
+// and Cc, the subject and the date it goes out, follow changes, go out as plain text, keep their places in a
 // draft and through a change of format, and nothing else can become one.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -118,7 +118,7 @@ const context = vm.createContext({
   document: { createElement: tag => tag === 'template' ? new Template() : new Element(tag) },
   existingComposeSignature: editor => editor.querySelectorAll('[data-gofer-signature]')[0] || null,
   _composeSignatureUnedited: node => node.getAttribute('data-signature-html') === node.innerHTML,
-  goferT: (key, params) => ({ 'js.compose.macro.name': 'Your name', 'js.compose.macro.address': 'Your address', 'js.compose.macro.date': 'Date' })[key] || `${key} ${params && params.macro}`,
+  goferT: (key, params) => ({ 'js.compose.macro.name': 'Your name', 'js.compose.macro.address': 'Your address', 'js.compose.macro.date': 'Date', 'js.compose.macro.to': 'To', 'js.compose.macro.cc': 'Cc', 'js.compose.macro.subject': 'Subject' })[key] || `${key} ${params && params.macro}`,
   goferDates: { date: (date, zone) => date.toISOString().slice(0, 10) + (zone === 'UTC' ? '' : ' ' + zone) },
   getGoferTimezone: () => 'UTC',
   composeFormat: form => form.format,
@@ -134,6 +134,8 @@ vm.runInContext([
   slice('var _COMPOSE_TEXT_BLOCK =', 'function _composeHTMLText('),
   slice('function _composeMarkdownText(', '// _composeTableMarkdown writes'),
   slice('function _composeTextPieces(', '// _composeMarkdownModel is'),
+  slice('function _scanComposeRecipients(', '// _composeRecipientHasSeparator says'),
+  slice('function _composeRecipientValueInput(', 'function _makeComposeRecipientChip('),
 ].join('\n'), context)
 
 const accounts = [
@@ -143,7 +145,13 @@ const accounts = [
 ]
 const formWith = (editor, more = {}) => ({
   format: 'html', account: 'home', dataset: {},
-  querySelector(selector) { return selector === '[data-compose-editor]' ? editor : { value: this.account } },
+  fields: {},
+  querySelector(selector) {
+    if (selector === '[data-compose-editor]') return editor
+    const name = selector.match(/^input\[name="(\w+)"\]$/)[1]
+    assert.notEqual(name, 'bcc', 'who is in Bcc is never read')
+    return name === 'account_id' ? { value: this.account } : name in this.fields ? this.fields[name] : null
+  },
   querySelectorAll: () => accounts.map(dataset => ({ dataset })),
   ...more,
 })
@@ -182,6 +190,57 @@ assert.equal(show(editor), 'Regards, ⟨[Your name]⟩ (⟨work@example.net⟩)\
 form.account = 'home'
 assert.equal(context.readyComposeMacros(form, day), true)
 assert.equal(status.length, 1)
+
+// To and Cc name everyone there, by the address when there is no name. They
+// and the subject follow their fields.
+const wrote = h('div', {}, h('p', {}, 'Hi ', macro('to', ''), '!'), h('p', {}, 'Copy: ', macro('cc', '')), h('p', {}, 'About ', macro('subject', '')))
+form = formWith(wrote, { fields: { to: { value: '' }, cc: { value: '' }, subject: { value: '' } } })
+const emptyOnes = () => wrote.querySelectorAll('[data-compose-macro-empty]').map(node => node.getAttribute('data-gofer-macro'))
+context.refreshComposeMacros(form, day)
+assert.equal(show(wrote), 'Hi ⟨[To]⟩!\nCopy: ⟨[Cc]⟩\nAbout ⟨[Subject]⟩\n')
+assert.deepEqual(emptyOnes(), ['to', 'cc', 'subject'])
+const pick = (name, ...values) => context._syncComposeRecipientField({
+  dataset: { recipientName: name },
+  closest: () => form,
+  querySelectorAll: () => values.map(value => ({ dataset: { value } })),
+})
+pick('to', 'Sam  Example <sam@example.com>', '"Example, Kim \\"K\\"" <kim@example.com>', 'Lee@example.com', '<jo@example.com>', '"a, b"@example.com')
+assert.equal(show(wrote.childNodes[0]), 'Hi ⟨Sam Example, Example, Kim "K", Lee@example.com, jo@example.com, "a, b"@example.com⟩!\n')
+pick('to', 'Sam Example <sam@example.com>')
+form.fields.subject.value = '  Lunch on\tFriday? '
+context.refreshComposeMacros(form, day)
+assert.equal(show(wrote), 'Hi ⟨Sam Example⟩!\nCopy: ⟨[Cc]⟩\nAbout ⟨Lunch on Friday?⟩\n')
+// One that is still empty stops the message. Only then is it a problem to
+// mark, until it is filled in.
+status.length = 0
+assert.equal(form.dataset.composeMacrosRefused, undefined)
+assert.equal(context.readyComposeMacros(form, day), false)
+assert.deepEqual(status, ['failed: js.compose.macro.empty_field Cc'])
+assert.equal(form.dataset.composeMacrosRefused, 'true')
+pick('cc', 'kim@example.com')
+assert.equal(show(wrote.childNodes[1]), 'Copy: ⟨kim@example.com⟩\n')
+assert.equal(form.dataset.composeMacrosRefused, undefined)
+assert.equal(context.readyComposeMacros(form, day), true)
+pick('cc')
+assert.deepEqual(emptyOnes(), ['cc'])
+assert.equal(form.dataset.composeMacrosRefused, undefined)
+// In Markdown a name is still only a name.
+form.format = 'markdown'
+pick('to', 'Sam *Star* <sam@example.com>')
+assert.equal(show(wrote.childNodes[0]), 'Hi ⟨Sam \\*Star\\*⟩!\n')
+// A signature can have them, and a draft keeps them.
+assert.equal(show(Object.assign(h('div', {}), { innerHTML: context._composeSignatureMacros('{{to}} {{cc}} {{subject}} {{bcc}}') })), '⟨To⟩ ⟨Cc⟩ ⟨Subject⟩ {{bcc}}')
+const addressed = h('div', {}, h('p', {}, 'Hi ', macro('to', 'Sam Example'), ', ', macro('subject', 'Lunch')))
+const readdressed = h('div', {}, h('p', {}, 'Hi Sam Example, Lunch'))
+context._restoreComposeMacros(readdressed, context._composeMacroState(addressed))
+assert.equal(show(readdressed), show(addressed))
+// Typing the subject is what updates it, and without anyone to send to, that
+// is what the message says, not that To is empty.
+assert.match(source, /if \(event\.target\.name === "subject"\) refreshComposeMacros\(form\)\n  _markComposeDirty\(form\)/)
+for (const [from, to] of [['function sendCompose(', 'function prepareComposeSchedule('], ['function scheduleCompose(', 'function composeAddress(']]) {
+  const code = slice(from, to)
+  assert.ok(code.indexOf('composeHasRecipients(form)') > 0 && code.indexOf('composeHasRecipients(form)') < code.indexOf('readyComposeMacros('))
+}
 
 // A mail link around an address follows it; one with its own text doesn't.
 const linked = h('div', {}, h('a', { href: 'mailto:alex@example.com' }, macro('address', 'alex@example.com')), h('a', { href: 'mailto:alex@example.com' }, 'Write to ', macro('address', 'alex@example.com')))

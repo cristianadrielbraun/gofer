@@ -21023,6 +21023,7 @@ function _composeRecipientValues(field) {
 function _syncComposeRecipientField(field) {
   var hidden = _composeRecipientValueInput(field)
   if (hidden) hidden.value = _composeRecipientValues(field).join(", ")
+  refreshComposeMacros(field && field.closest("#compose-form, #compose-pane-form"))
 }
 
 function _makeComposeRecipientChip(value) {
@@ -21703,15 +21704,16 @@ function syncComposeEditor(editor) {
 }
 
 // A macro is a piece of the message that Gofer put in and keeps up to date
-// while it is written: the name or the address in From, or the date the
-// message goes out. It is a data element, marked data-gofer-macro, that holds
-// the text recipients get: not a span, which clearing the formatting takes
-// off. Text is never searched for macros, and pasted or quoted markup loses
-// the element (_sanitizeComposeHTML), so nothing else can become one. It
-// isn't sent either: which pieces are macros is kept beside a draft
-// (_composeMacroState), and found again when it opens.
+// while it is written: the name or the address in From, who is in To or Cc,
+// the subject, or the date the message goes out. Never who is in Bcc, which
+// the others must not see. It is a data element, marked data-gofer-macro,
+// that holds the text recipients get: not a span, which clearing the
+// formatting takes off. Text is never searched for macros, and pasted or
+// quoted markup loses the element (_sanitizeComposeHTML), so nothing else can
+// become one. It isn't sent either: which pieces are macros is kept beside a
+// draft (_composeMacroState), and found again when it opens.
 function _composeMacroKnown(kind) {
-  return kind === "name" || kind === "address" || kind === "date"
+  return Object.keys(_COMPOSE_MACRO_CODES).some(function (code) { return _COMPOSE_MACRO_CODES[code] === kind })
 }
 
 // _composeMacroKind is the kind of the macro node is, or "".
@@ -21743,6 +21745,28 @@ function _composeSender(form) {
   return { name: text(items[0].dataset.accountName), address: text(items[0].dataset.accountEmail) }
 }
 
+// _composeRecipientName is what a To or Cc macro calls someone: the name
+// written with the address, or the address when there is none.
+function _composeRecipientName(value) {
+  value = String(value || "").trim()
+  var angle = /^([^]*)<([^<>]*)>$/.exec(value)
+  if (!angle) return value.replace(/^mailto:/i, "")
+  // A name with a comma or another such character is written in quotes.
+  var name = angle[1].replace(/"((?:[^"\\]|\\.)*)"/g, function (match, quoted) { return quoted.replace(/\\(.)/g, "$1") })
+  return name.replace(/\s+/g, " ").trim() || angle[2].trim()
+}
+
+// _composeMacroValue is what a macro stands for, or "" while that is empty.
+function _composeMacroValue(form, kind, date) {
+  if (kind === "date") return goferDates.date(date, getGoferTimezone())
+  if (kind === "name" || kind === "address") return _composeSender(form)[kind]
+  // The fields as they are sent. Who is still being typed isn't in them.
+  var field = form.querySelector('input[name="' + kind + '"]')
+  var value = field ? field.value : ""
+  if (kind === "subject") return value.replace(/\s+/g, " ").trim()
+  return _splitComposeRecipients(value).map(_composeRecipientName).filter(Boolean).join(", ")
+}
+
 // _composeMacroDate is the day a date macro shows: the one a scheduled
 // message that is being edited goes out, or today.
 function _composeMacroDate(form) {
@@ -21753,7 +21777,7 @@ function _composeMacroDate(form) {
 // _composeMacroText is what a macro shows in the message's format, and
 // whether it has no value: then it shows its own name, in brackets.
 function _composeMacroText(form, kind, date) {
-  var value = kind === "date" ? goferDates.date(date, getGoferTimezone()) : _composeSender(form)[kind]
+  var value = _composeMacroValue(form, kind, date)
   var text = value || "[" + goferT("js.compose.macro." + kind) + "]"
   // As at the start of a line, where "2. Nov 2026" would be a list.
   if (composeFormat(form) === "markdown") text = _composeMarkdownText(text, true)
@@ -21780,20 +21804,22 @@ function _markComposeMacro(macro, empty) {
 // In a signature, a macro is written as a code, which Gofer's own menu
 // types there (insertSignatureMacro). It becomes a macro when the signature
 // goes into a message; only these codes do.
-var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "date": "date" }
+var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "to": "to", "cc": "cc", "subject": "subject", "date": "date" }
+var _COMPOSE_MACRO_CODE = "(" + Object.keys(_COMPOSE_MACRO_CODES).join("|") + ")"
 var _COMPOSE_ADDRESS_CODE = "{{my-address}}"
 
 // _composeSignatureLinkCodes readies the codes in a signature's links. The
 // address can be one in a mail link, which Markdown writes percent-encoded.
 // Any other code in a link stays part of its address.
 function _composeSignatureLinkCodes(html) {
-  if (!/(\{\{|%7B%7B)(my-name|my-address|date)/i.test(html)) return html
+  if (!new RegExp("(\\{\\{|%7B%7B)" + _COMPOSE_MACRO_CODE, "i").test(html)) return html
+  var codes = new RegExp("(?:\\{\\{|%7B%7B)" + _COMPOSE_MACRO_CODE + "(?:\\}\\}|%7D%7D)", "gi")
   var template = document.createElement("template")
   template.innerHTML = html
   Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
     var href = link.getAttribute("href")
     var mail = /^mailto:/i.test(href)
-    link.setAttribute("href", href.replace(/(?:\{\{|%7B%7B)(my-name|my-address|date)(?:\}\}|%7D%7D)/gi, function (match, code) {
+    link.setAttribute("href", href.replace(codes, function (match, code) {
       return mail && code.toLowerCase() === "my-address" ? _COMPOSE_ADDRESS_CODE : "%7B%7B" + code + "%7D%7D"
     }))
   })
@@ -21803,7 +21829,8 @@ function _composeSignatureLinkCodes(html) {
 // _composeSignatureMacros makes macros of the codes in a signature's markup.
 // refreshComposeMacros gives them their values once it is in the message.
 function _composeSignatureMacros(html) {
-  if (!/\{\{(my-name|my-address|date)\}\}/.test(html)) return html
+  var macroCode = new RegExp("\\{\\{" + _COMPOSE_MACRO_CODE + "\\}\\}")
+  if (!macroCode.test(html)) return html
   var template = document.createElement("template")
   template.innerHTML = html
   Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
@@ -21816,7 +21843,7 @@ function _composeSignatureMacros(html) {
         walk(child)
         return
       }
-      for (var code; (code = /\{\{(my-name|my-address|date)\}\}/.exec(child.nodeValue));) {
+      for (var code; (code = macroCode.exec(child.nodeValue));) {
         var found = child.splitText(code.index)
         child = found.splitText(code[0].length)
         var kind = _COMPOSE_MACRO_CODES[code[1]]
@@ -21866,11 +21893,16 @@ function _setComposeMacroText(macro, text) {
 
 // refreshComposeMacros gives the message's macros their current values, with
 // date as the day it goes out. A mail link around an address macro follows it.
+// Once none is empty, one that gets empty later is shown as an ordinary macro
+// again until the message is refused for it (readyComposeMacros).
 function refreshComposeMacros(form, date) {
   var editor = form && form.querySelector("[data-compose-editor]")
   var macros = _composeMacros(editor)
   var links = _composeMacroLinks(editor)
-  if (!macros.length && !links.length) return
+  if (!macros.length && !links.length) {
+    if (form) delete form.dataset.composeMacrosRefused
+    return
+  }
   date = date || _composeMacroDate(form)
   var changed = false
   _composeKeepingSignature(editor, function () {
@@ -21890,6 +21922,7 @@ function refreshComposeMacros(form, date) {
       if (_setComposeMacroLink(link, _composeSender(form).address)) changed = true
     })
   })
+  if (!macros.some(function (macro) { return macro.hasAttribute("data-compose-macro-empty") })) delete form.dataset.composeMacrosRefused
   if (changed) syncComposeEditor(editor)
 }
 
@@ -21899,7 +21932,10 @@ function readyComposeMacros(form, date) {
   refreshComposeMacros(form, date)
   var empty = _composeMacros(form.querySelector("[data-compose-editor]")).filter(function (macro) { return macro.hasAttribute("data-compose-macro-empty") })[0]
   if (!empty) return true
-  showSendStatus("failed", goferT("js.compose.macro.empty", { macro: goferT("js.compose.macro." + _composeMacroKind(empty)) }))
+  form.dataset.composeMacrosRefused = "true"
+  var kind = _composeMacroKind(empty)
+  var message = kind === "name" || kind === "address" ? "js.compose.macro.empty" : "js.compose.macro.empty_field"
+  showSendStatus("failed", goferT(message, { macro: goferT("js.compose.macro." + kind) }))
   return false
 }
 
@@ -23113,6 +23149,7 @@ function _syncComposeFormEditor(form) {
 // pieces of its text are macros (_composeMacroState); they get today's values.
 function _setComposeEditorValue(form, plain, html, inlineImages, macros) {
   if (!form) return
+  delete form.dataset.composeMacrosRefused
   var editor = form.querySelector("[data-compose-editor]")
   var plainField = form.querySelector('textarea[name="body"]')
   var htmlField = form.querySelector('textarea[name="html_body"]')
@@ -26619,6 +26656,7 @@ function discardComposeDialog() {
 document.addEventListener("input", function (event) {
   var form = event.target && event.target.closest ? event.target.closest("#compose-form, #compose-pane-form") : null
   if (!form || event.target.matches("[data-compose-editor]")) return
+  if (event.target.name === "subject") refreshComposeMacros(form)
   _markComposeDirty(form)
 })
 
@@ -26648,14 +26686,14 @@ function sendCompose(fromPane) {
     return
   }
   if (!validateComposeOneTimeFrom(form)) return
-  if (!readyComposeMacros(form, new Date())) return
-  _syncComposeFormEditor(form)
-  if (!validateComposeMessageSize(form)) return
-
+  // Before the macros: an empty To macro would only say half of it.
   if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
+  if (!readyComposeMacros(form, new Date())) return
+  _syncComposeFormEditor(form)
+  if (!validateComposeMessageSize(form)) return
 
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
