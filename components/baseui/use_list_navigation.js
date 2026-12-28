@@ -336,9 +336,11 @@
       forceSyncFocus = true;
       syncCurrentTarget(event, item);
     });
+    // Gofer: before the item's own handler, which may move focus somewhere
+    // else, such as back to the message for compose's menus.
     on(floating, "click", (event) => {
       itemOf(event.target)?.focus({ preventScroll: true });
-    });
+    }, true);
     on(floating, "mousemove", (event) => {
       const item = itemOf(event.target);
       if (!item) return;
