@@ -21,6 +21,8 @@ type imapSyncRepository interface {
 	UpdateFolderIncrementalSync(ctx context.Context, folderID string, highestUID uint32, uidValidity uint32, totalCount int) error
 	RefreshFolderUnreadCount(ctx context.Context, folderID string) (int, error)
 	GetLocalUIDs(ctx context.Context, folderID string) (map[uint32]int64, error)
+	FolderSyncedBefore(ctx context.Context, folderID string) (bool, error)
+	ResumeFolderSync(ctx context.Context, folderID string, uidValidity uint32) ([]uint32, error)
 	IMAPFolderLocalCounts(ctx context.Context, folderID string) (messages, unseen int, err error)
 	SetFolderUIDNext(ctx context.Context, folderID string, uidValidity, uidNext uint32) error
 	MarkStaleUIDNext(ctx context.Context, accountID string) error
@@ -131,6 +133,24 @@ func (r *userIMAPScope) GetLocalUIDs(ctx context.Context, folderID string) (map[
 	var result map[uint32]int64
 	err := r.call(ctx, func(db *storage.DB) error { var err error; result, err = db.GetLocalUIDs(ctx, folderID); return err })
 	return result, err
+}
+func (r *userIMAPScope) FolderSyncedBefore(ctx context.Context, folderID string) (bool, error) {
+	var synced bool
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		synced, err = db.FolderSyncedBefore(ctx, folderID)
+		return err
+	})
+	return synced, err
+}
+func (r *userIMAPScope) ResumeFolderSync(ctx context.Context, folderID string, uidValidity uint32) ([]uint32, error) {
+	var saved []uint32
+	err := r.call(ctx, func(db *storage.DB) error {
+		var err error
+		saved, err = db.ResumeFolderSync(ctx, folderID, uidValidity)
+		return err
+	})
+	return saved, err
 }
 func (r *userIMAPScope) MarkStaleUIDNext(ctx context.Context, accountID string) error {
 	return r.call(ctx, func(db *storage.DB) error { return db.MarkStaleUIDNext(ctx, accountID) })

@@ -1722,6 +1722,13 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 	}()
 	// One folder's message must not keep the others from syncing.
 	defer recoverSyncPanic(accountID+"/"+folder.RemoteID, &syncErr)
+	synced, err := o.imapRepository().FolderSyncedBefore(ctx, folder.ID)
+	if err != nil {
+		return err
+	}
+	if !synced {
+		return o.syncFolderMessages(ctx, client, accountID, accountProvider, folder.ID, folder.RemoteID)
+	}
 	storedValidity, err := o.imapRepository().GetStoredUIDValidity(ctx, folder.ID)
 	if err != nil {
 		return err
@@ -1732,17 +1739,15 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 	}
 	expectedUIDValidity := storedValidity
 
-	if folder.LastFullSyncAt.Valid {
-		currentValidity, changed, err := o.reconcileFolder(ctx, client, accountID, folder, expectedUIDValidity, highestUID)
-		if err != nil {
-			return err
-		}
-		if changed {
-			return o.resetFolderUIDStateAndSync(ctx, client, accountID, accountProvider, folder, storedValidity, currentValidity)
-		}
-		if currentValidity > 0 {
-			expectedUIDValidity = currentValidity
-		}
+	currentValidity, changed, err := o.reconcileFolder(ctx, client, accountID, folder, expectedUIDValidity, highestUID)
+	if err != nil {
+		return err
+	}
+	if changed {
+		return o.resetFolderUIDStateAndSync(ctx, client, accountID, accountProvider, folder, storedValidity, currentValidity)
+	}
+	if currentValidity > 0 {
+		expectedUIDValidity = currentValidity
 	}
 
 	if highestUID > 0 {
@@ -1758,7 +1763,7 @@ func (o *SyncOrchestrator) fullFolderSync(ctx context.Context, client *imap.Clie
 		return o.syncFolderMessages(ctx, client, accountID, accountProvider, folder.ID, folder.RemoteID)
 	}
 
-	currentValidity, changed, err := o.refreshFlags(ctx, client, accountID, folder, expectedUIDValidity)
+	currentValidity, changed, err = o.refreshFlags(ctx, client, accountID, folder, expectedUIDValidity)
 	if err != nil {
 		return err
 	}
@@ -2747,6 +2752,9 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 	return labelSyncErr
 }
 
+// syncFolderMessages downloads all mail of a folder that no sync has finished
+// yet. A download that was interrupted goes on where it stopped. None of the
+// mail counts as new, and what the server removed meanwhile goes too.
 func (o *SyncOrchestrator) syncFolderMessages(ctx context.Context, client folderMessageSyncer, accountID, accountProvider, folderID, remoteName string) (syncErr error) {
 	defer func() {
 		if syncErr != nil {
@@ -2760,7 +2768,7 @@ func (o *SyncOrchestrator) syncFolderMessages(ctx context.Context, client folder
 	}
 	totalHint, _ := o.imapRepository().GetFolderEmailCount(ctx, folderID)
 	folderName := displayName(remoteName, folderRole)
-	fetched := 0
+	fetched, saved := 0, 0
 	total := totalHint
 	started := false
 	publishStarted := func() {
@@ -2771,7 +2779,13 @@ func (o *SyncOrchestrator) syncFolderMessages(ctx context.Context, client folder
 		ChunkSize: 500,
 		OnTotal: func(remoteTotal int) {
 			total = max(0, remoteTotal)
+			fetched = min(saved, total)
 			publishStarted()
+		},
+		Saved: func(uidValidity uint32) ([]uint32, error) {
+			uids, err := o.imapRepository().ResumeFolderSync(ctx, folderID, uidValidity)
+			saved = len(uids)
+			return uids, err
 		},
 	}, func(msgs []storage.SyncMessage) error {
 		fetched += len(msgs)
@@ -2794,11 +2808,18 @@ func (o *SyncOrchestrator) syncFolderMessages(ctx context.Context, client folder
 		total = int(result.NumMessages)
 		publishStarted()
 	}
+	if len(result.Gone) > 0 {
+		removed, err := o.imapRepository().RemoveExpungedUIDs(ctx, folderID, result.Gone)
+		if err != nil {
+			return fmt.Errorf("remove deleted messages %s/%s: %w", accountID, remoteName, err)
+		}
+		log.Printf("sync %s/%s: removed %d messages deleted on the server", accountID, remoteName, removed)
+	}
 	if err := o.imapRepository().UpdateFolderSyncState(ctx, folderID, result.HighestUID, result.UIDValidity, int(result.NumMessages)); err != nil {
 		return fmt.Errorf("save sync state %s/%s: %w", accountID, remoteName, err)
 	}
 	total = int(result.NumMessages)
-	o.publishEvent(Event{Type: EventSyncProgress, AccountID: accountID, FolderID: folderID, FolderRole: folderRole, Current: int(result.TotalFetched), Total: total, Payload: o.folderSyncProgressPayload(ctx, accountID, folderName, accountProvider, nil)})
+	o.publishEvent(Event{Type: EventSyncProgress, AccountID: accountID, FolderID: folderID, FolderRole: folderRole, Current: total, Total: total, Payload: o.folderSyncProgressPayload(ctx, accountID, folderName, accountProvider, nil)})
 	if _, err := o.imapRepository().RefreshFolderUnreadCount(ctx, folderID); err != nil {
 		return fmt.Errorf("refresh unread count %s/%s: %w", accountID, remoteName, err)
 	}
@@ -2870,6 +2891,22 @@ func (o *SyncOrchestrator) syncIncremental(syncCtx context.Context, accountID, f
 		return
 	}
 	defer client.Close()
+
+	// Watching starts even when the first sync failed. The rest of its mail
+	// isn't new.
+	synced, err := o.db.FolderSyncedBefore(syncCtx, folderID)
+	if err == nil && !synced {
+		err = o.syncFolderMessages(syncCtx, client, accountID, cfg.Provider, folderID, remoteName)
+	}
+	if err != nil {
+		log.Printf("incremental %s/%s: %v", accountID, remoteName, err)
+		o.markAccountSyncError(syncCtx, accountID, err)
+		return
+	}
+	if !synced {
+		o.accountSyncSucceeded(syncCtx, accountID)
+		return
+	}
 
 	folderRole, _ := o.db.GetFolderRole(syncCtx, folderID)
 	folder := storage.FolderSyncInfo{

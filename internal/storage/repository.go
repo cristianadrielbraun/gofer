@@ -9648,6 +9648,44 @@ func (db *DB) GetHighestModSeq(ctx context.Context, folderID string) (uint64, er
 	return 0, nil
 }
 
+// FolderSyncedBefore reports whether a sync of the IMAP folder ever finished.
+// Until then the folder may hold only part of its mail.
+func (db *DB) FolderSyncedBefore(ctx context.Context, folderID string) (bool, error) {
+	var synced bool
+	err := db.Read().QueryRowContext(ctx,
+		`SELECT last_full_sync_at IS NOT NULL OR last_incremental_sync_at IS NOT NULL FROM folders WHERE id = ?`, folderID,
+	).Scan(&synced)
+	return synced, err
+}
+
+// ResumeFolderSync prepares an IMAP folder for downloading all of its mail and
+// returns the UIDs of the mail it has already, from a download that was
+// interrupted. UIDs only say which message is which together with the
+// folder's UIDVALIDITY, so it is saved here, before any mail, and mail saved
+// under another one is dropped.
+func (db *DB) ResumeFolderSync(ctx context.Context, folderID string, uidValidity uint32) ([]uint32, error) {
+	stored, err := db.GetStoredUIDValidity(ctx, folderID)
+	if err != nil {
+		return nil, err
+	}
+	local, err := db.GetLocalUIDs(ctx, folderID)
+	if err != nil {
+		return nil, err
+	}
+	if stored != uidValidity && uidValidity > 0 {
+		if len(local) > 0 {
+			return nil, db.ResetFolderUIDState(ctx, folderID, uidValidity)
+		}
+		_, err := db.Write().ExecContext(ctx, `UPDATE folders SET uid_validity = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, uidValidity, folderID)
+		return nil, err
+	}
+	uids := make([]uint32, 0, len(local))
+	for uid := range local {
+		uids = append(uids, uid)
+	}
+	return uids, nil
+}
+
 func (db *DB) GetLocalUIDs(ctx context.Context, folderID string) (map[uint32]int64, error) {
 	rows, err := db.Read().QueryContext(ctx,
 		`SELECT mfs.remote_uid, mfs.message_id
