@@ -275,13 +275,18 @@
   // The calendar keeps itself (hx-preserve) when Mail is drawn again, so it
   // doesn't load a second time. The empty placeholder of a Mail drawn with the
   // calendar off has the same id, though, and htmx would keep that instead of
-  // the calendar coming in to replace it.
+  // the calendar coming in to replace it. htmx also starts a new element with
+  // the class and style of the one it replaces when their ids match, and
+  // restores its own a moment later. The placeholder has neither, so the
+  // calendar would flash at the window's left edge, over the sidebar. Without
+  // its id the placeholder isn't matched.
   document.addEventListener("htmx:oobBeforeSwap", function (event) {
     const target = event.detail && event.detail.target;
     if (!target || target.id !== "mail-calendar-sidebar-slot" || target.hasAttribute("data-mail-calendar-shell")) return;
 
     event.detail.fragment.querySelectorAll("[data-mail-calendar-shell][hx-preserve]").forEach(function (shell) {
       shell.removeAttribute("hx-preserve");
+      target.removeAttribute("id");
     });
   });
 

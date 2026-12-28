@@ -221,11 +221,15 @@ assert.equal(page.settings.mail_calendar_width, '340', 'The dragged width is sav
 const attributes = names => ({names: new Set(names), hasAttribute(name) { return this.names.has(name) }, removeAttribute(name) { this.names.delete(name) }})
 const incoming = () => attributes(['data-mail-calendar-shell', 'hx-preserve'])
 let arriving = incoming()
-page.oobSwap(Object.assign(attributes([]), {id: 'mail-calendar-sidebar-slot'}), arriving)
+const placeholder = Object.assign(attributes(['id', 'hidden']), {id: 'mail-calendar-sidebar-slot'})
+page.oobSwap(placeholder, arriving)
 assert.equal(arriving.hasAttribute('hx-preserve'), false, 'The calendar replaces the placeholder')
+assert.equal(placeholder.hasAttribute('id'), false, 'htmx can\'t match the placeholder and give the calendar its missing class, which would flash it over the sidebar')
 arriving = incoming()
-page.oobSwap(Object.assign(attributes(['data-mail-calendar-shell']), {id: 'mail-calendar-sidebar-slot'}), arriving)
+const onScreen = Object.assign(attributes(['id', 'data-mail-calendar-shell']), {id: 'mail-calendar-sidebar-slot'})
+page.oobSwap(onScreen, arriving)
 assert.equal(arriving.hasAttribute('hx-preserve'), true, 'The calendar on screen keeps itself')
+assert.equal(onScreen.hasAttribute('id'), true, 'The calendar on screen keeps its id, which is how htmx finds it')
 
 // Events come in like a new mail list's rows, once for each day or month
 // that arrives, but not while the calendar is still loading.
