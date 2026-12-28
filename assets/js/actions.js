@@ -335,7 +335,8 @@
   // goferPrompt asks for one text and resolves it, or null when cancelled.
   // With fields (up to two, each { label, value, placeholder }) it resolves
   // their texts as an array, focusing fields[focus]. With extraLabel, a
-  // button beside the answer resolves { extra: true }.
+  // button beside the answer resolves { extra: true }. A message that is a
+  // function is written again from the first text as it is typed.
   window.goferPrompt = function (options) {
     options = options || {}
     return new Promise(function (resolve) {
@@ -360,8 +361,12 @@
       }
       root.querySelector("[data-app-prompt-title]").textContent = options.title || ""
       var message = root.querySelector("[data-app-prompt-message]")
-      message.textContent = options.message || ""
-      message.hidden = !options.message
+      function explain() {
+        message.textContent = (typeof options.message === "function" ? options.message(inputs[0].value) : options.message) || ""
+        message.hidden = !message.textContent
+      }
+      explain()
+      form.oninput = explain
       root.querySelector("[data-app-prompt-accept]").textContent = options.confirmLabel || goferT("js.common.ok")
       var extra = root.querySelector("[data-app-prompt-extra]")
       extra.textContent = options.extraLabel || ""
@@ -378,6 +383,7 @@
       }
       var opened = openAppDialog("app-prompt-dialog", function () {
         form.onsubmit = null
+        form.oninput = null
         extra.onclick = null
         resolve(value)
       })

@@ -122,6 +122,7 @@ const requests = []
 const restored = []
 const typed = []
 let macroForms = []
+let askedFormat = ''
 let signatureReply = body => ({ id: body.get('id') || 'sig-new', name: body.get('name'), html_body: body.get('html_body') })
 const context = {
   window: { getSelection: () => ({}) },
@@ -133,7 +134,8 @@ const context = {
   htmx: { ajax() {} },
   _saveComposeSelection(editor) { editor._composeRange = 'picked place' },
   _restoreComposeSelection(editor) { restored.push(editor._composeRange) },
-  _COMPOSE_MACRO_CODES: { 'my-name': 'name', 'my-address': 'address', 'date': 'date' },
+  _composeMacroCode: kind => ({ name: 'my-name', address: 'my-address', date: 'date' })[kind] || (/^date\+./.test(kind) ? kind : ''),
+  _askComposeDateFormat: () => Promise.resolve(askedFormat),
   // As on a phone, where the menu's items are outside the form.
   menuPopupFor: trigger => trigger && { contains: item => item.menuOf === trigger },
   document: { querySelectorAll: () => macroForms, execCommand: (command, ui, text) => typed.push([command, text, focused]) },
@@ -184,6 +186,16 @@ const sent = r => new URLSearchParams(r.options.body)
     context.insertSignatureMacro({ menuOf: trigger }, 'bcc')
     context.insertSignatureMacro({ menuOf: null }, 'date')
     assert.equal(typed.length, 2)
+    // A date with a format of its own asks for it first.
+    signatureForm.isConnected = true
+    context.insertSignatureMacro({ menuOf: trigger }, 'date+')
+    await settle()
+    assert.equal(typed.length, 2, 'cancelled')
+    askedFormat = 'date+%Y-%m-%d'
+    context.insertSignatureMacro({ menuOf: trigger }, 'date+')
+    assert.equal(typed.length, 2)
+    await settle()
+    assert.deepEqual(typed[2], ['insertText', '{{date+%Y-%m-%d}}', markdown])
     timers = []
     focused = null
   }

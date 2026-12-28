@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
@@ -33,7 +34,17 @@ const (
 var composeMacroKinds = map[string]bool{
 	"name": true, "address": true, "reply_to": true,
 	"to": true, "cc": true, "recipients": true, "original_sender": true,
-	"subject": true, "date": true,
+	"subject": true, "date": true, "date_long": true, "date_time": true, "time": true,
+}
+
+// validComposeMacroKind also takes a date with a format of its own, which is
+// part of its kind: "date+%Y-%m-%d". The format only says how to write a date
+// in the compose window.
+func validComposeMacroKind(kind string) bool {
+	if format, ok := strings.CutPrefix(kind, "date+"); ok {
+		return format != "" && utf8.RuneCountInString(format) <= 100
+	}
+	return composeMacroKinds[kind]
 }
 
 // composeMacros says which pieces of a draft's text are macros, and which is
@@ -116,7 +127,7 @@ func composeMacrosFromForm(r *http.Request) ([]byte, error) {
 	}
 	end := 0
 	for _, item := range macros.Items {
-		if !composeMacroKinds[item.Kind] || item.At < end || item.Length < 1 || item.Length > composeMacrosMaxLength {
+		if !validComposeMacroKind(item.Kind) || item.At < end || item.Length < 1 || item.Length > composeMacrosMaxLength {
 			return nil, errors.New("invalid macro")
 		}
 		end = item.At + item.Length

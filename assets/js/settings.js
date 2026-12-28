@@ -2256,8 +2256,17 @@ function insertSignatureMacro(el, kind) {
     var popup = menuPopupFor(candidate.querySelector("[data-signature-macros] [data-templ-controls]"))
     return popup && popup.contains(el)
   })[0]
-  var code = Object.keys(_COMPOSE_MACRO_CODES).filter(function (name) { return _COMPOSE_MACRO_CODES[name] === kind })[0]
-  if (!form || !code) return
+  if (!form) return
+  if (kind === "date+") {
+    _askComposeDateFormat(form.querySelector("[data-signature-editor]")).then(function (asked) { if (asked && form.isConnected) typeSignatureMacro(form, asked) })
+    return
+  }
+  typeSignatureMacro(form, kind)
+}
+
+function typeSignatureMacro(form, kind) {
+  var code = _composeMacroCode(kind)
+  if (!code) return
   var mode = signatureEditorMode(form)
   var box = form.querySelector(mode === "markdown" ? "[data-signature-markdown]" : mode === "source" ? "[data-signature-source]" : "[data-signature-editor]")
   box.focus()

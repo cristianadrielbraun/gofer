@@ -131,7 +131,9 @@ func TestComposeMacrosFromForm(t *testing.T) {
 	const testOriginal = `{"text":"0-1-2","items":[],"original":{"name":"","address":"kim@example.com"}}`
 	// Who the message goes to, however many, and its subject.
 	const testFields = `{"text":"0-1-2","items":[{"kind":"to","at":0,"length":90000},{"kind":"cc","at":90000,"length":3},{"kind":"subject","at":90003,"length":5}]}`
-	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, testFields: testFields, testOriginal: testOriginal, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
+	// A date can have a format of its own.
+	const testDates = `{"text":"0-1-2","items":[{"kind":"date_long","at":0,"length":9},{"kind":"date+%d.%m.%Y %H:%M","at":9,"length":15}]}`
+	for value, want := range map[string]string{"": "", " ": "", testDraftMacros: testDraftMacros, testFields: testFields, testOriginal: testOriginal, testDates: testDates, `{"text":"0-1-2","items":[]}`: "", testLink: testLink, testSignature: testSignature} {
 		if got, err := read(value); err != nil || got != want {
 			t.Errorf("%q = %q, %v", value, got, err)
 		}
@@ -141,6 +143,8 @@ func TestComposeMacrosFromForm(t *testing.T) {
 		`x`, `[]`, `{"items":[{"kind":"name","at":0,"length":4}]}`,
 		testDraftMacros + testDraftMacros,
 		`{"text":"a","items":[{"kind":"bcc","at":0,"length":4}]}`,
+		`{"text":"a","items":[{"kind":"date+","at":0,"length":4}]}`,
+		`{"text":"a","items":[{"kind":"date+` + strings.Repeat("x", 101) + `","at":0,"length":4}]}`,
 		`{"text":"a","items":[{"kind":"name","at":-1,"length":4}]}`,
 		`{"text":"a","items":[{"kind":"to","at":0,"length":9000000000}]}`,
 		`{"text":"a","items":[{"kind":"name","at":0,"length":0}]}`,

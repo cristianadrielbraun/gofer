@@ -21733,7 +21733,7 @@ function syncComposeEditor(editor) {
 // either: which pieces are macros is kept beside a draft (_composeMacroState),
 // and found again when it opens.
 function _composeMacroKnown(kind) {
-  return Object.keys(_COMPOSE_MACRO_CODES).some(function (code) { return _COMPOSE_MACRO_CODES[code] === kind })
+  return !!_composeMacroCode(kind)
 }
 
 // _composeMacroKind is the kind of the macro node is, or "".
@@ -21785,6 +21785,10 @@ function _composeRecipientParts(value) {
 // _composeMacroValue is what a macro stands for, or "" while that is empty.
 function _composeMacroValue(form, kind, date) {
   if (kind === "date") return goferDates.date(date, getGoferTimezone())
+  if (kind === "date_long") return goferDates.longDate(date, getGoferTimezone())
+  if (kind === "date_time") return goferDates.dateTime(date, getGoferTimezone())
+  if (kind === "time") return goferDates.time(date, getGoferTimezone())
+  if (kind.indexOf("date+") === 0) return goferDates.format(date, kind.slice(5), getGoferTimezone())
   if (kind === "name" || kind === "address") return _composeSender(form)[kind]
   if (kind === "reply_to") return _composeSender(form).replyTo
   var original = form._composeOriginal || {}
@@ -21831,7 +21835,7 @@ function _composeMacroDate(form) {
 // whether it has no value: then it shows its own name, in brackets.
 function _composeMacroText(form, kind, date) {
   var value = _composeMacroValue(form, kind, date)
-  var text = value || "[" + goferT("js.compose.macro." + kind) + "]"
+  var text = value || "[" + _composeMacroLabel(kind) + "]"
   // As at the start of a line, where "2. Nov 2026" would be a list.
   if (composeFormat(form) === "markdown") text = _composeMarkdownText(text, true)
   return { text: text, empty: !value }
@@ -21849,7 +21853,7 @@ function _makeComposeMacro(kind, text) {
 // order: a signature counts as changed when its markup does.
 function _markComposeMacro(macro, empty) {
   ;["title", "data-compose-macro-empty", "contenteditable"].forEach(function (name) { macro.removeAttribute(name) })
-  macro.setAttribute("title", goferT("js.compose.macro." + _composeMacroKind(macro)))
+  macro.setAttribute("title", _composeMacroLabel(_composeMacroKind(macro)))
   if (empty) macro.setAttribute("data-compose-macro-empty", "")
   macro.setAttribute("contenteditable", "false")
 }
@@ -21857,9 +21861,61 @@ function _markComposeMacro(macro, empty) {
 // In a signature, a macro is written as a code, which Gofer's own menu
 // types there (insertSignatureMacro). It becomes a macro when the signature
 // goes into a message; only these codes do.
-var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "reply-to": "reply_to", "to": "to", "cc": "cc", "recipients": "recipients", "original-sender": "original_sender", "subject": "subject", "date": "date" }
+var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "reply-to": "reply_to", "to": "to", "cc": "cc", "recipients": "recipients", "original-sender": "original_sender", "subject": "subject", "date": "date", "date-long": "date_long", "date-time": "date_time", "time": "time" }
 var _COMPOSE_MACRO_CODE = "(" + Object.keys(_COMPOSE_MACRO_CODES).join("|") + ")"
 var _COMPOSE_ADDRESS_CODE = "{{my-address}}"
+
+// A date can have a format of its own (goferDates.format). It is part of the
+// macro's kind and of its code, which are the same: date+%Y-%m-%d.
+// _composeDateFormat is value as such a format, or "" when it can't be one.
+function _composeDateFormat(value) {
+  return String(value || "").replace(/[{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 100).trim()
+}
+
+// _composeMacroCode is the code of a kind of macro, or "" when there is no
+// such kind, and _composeMacroOfCode the other way around.
+function _composeMacroCode(kind) {
+  kind = String(kind || "")
+  if (kind.indexOf("date+") === 0) return kind.length > 5 && _composeDateFormat(kind.slice(5)) === kind.slice(5) ? kind : ""
+  return Object.keys(_COMPOSE_MACRO_CODES).filter(function (code) { return _COMPOSE_MACRO_CODES[code] === kind })[0] || ""
+}
+
+function _composeMacroOfCode(code) {
+  if (code.indexOf("date+") !== 0) return _COMPOSE_MACRO_CODES[code]
+  var format = _composeDateFormat(code.slice(5))
+  return format ? "date+" + format : "date"
+}
+
+function _composeMacroLabel(kind) {
+  return goferT("js.compose.macro." + (kind.indexOf("date+") === 0 ? "date" : kind))
+}
+
+// _askComposeDateFormat asks for a format of the person's own, showing the
+// current date in it, and resolves the kind of macro it makes, or "". The
+// macro goes in editor, where the caret is.
+function _askComposeDateFormat(editor) {
+  return _composePrompt(editor, {
+    title: goferT("js.compose.macro.format.title"),
+    label: goferT("js.compose.macro.format.label"),
+    value: "%Y-%m-%d %H:%M",
+    confirmLabel: goferT("js.compose.macro.format.confirm"),
+    message: function (value) {
+      var format = _composeDateFormat(value)
+      return goferT("js.compose.macro.format.codes") + (format ? "\n\n" + goferT("js.compose.macro.format.now", { date: goferDates.format(new Date(), format, getGoferTimezone()) }) : "")
+    },
+  }).then(function (value) {
+    var format = _composeDateFormat(value)
+    return format ? "date+" + format : ""
+  })
+}
+
+// _showComposeDateSamples has the macro menus show how each kind of date
+// looks now.
+function _showComposeDateSamples() {
+  Array.prototype.forEach.call(document.querySelectorAll("[data-compose-date-sample]"), function (sample) {
+    sample.textContent = _composeMacroValue(null, sample.getAttribute("data-compose-date-sample"), new Date())
+  })
+}
 
 // _composeSignatureLinkCodes readies the codes in a signature's links. The
 // address can be one in a mail link, which Markdown writes percent-encoded.
@@ -21882,7 +21938,7 @@ function _composeSignatureLinkCodes(html) {
 // _composeSignatureMacros makes macros of the codes in a signature's markup.
 // refreshComposeMacros gives them their values once it is in the message.
 function _composeSignatureMacros(html) {
-  var macroCode = new RegExp("\\{\\{" + _COMPOSE_MACRO_CODE + "\\}\\}")
+  var macroCode = new RegExp("\\{\\{(" + _COMPOSE_MACRO_CODE + "|date\\+[^{}]{1,100})\\}\\}")
   if (!macroCode.test(html)) return html
   var template = document.createElement("template")
   template.innerHTML = html
@@ -21899,8 +21955,8 @@ function _composeSignatureMacros(html) {
       for (var code; (code = macroCode.exec(child.nodeValue));) {
         var found = child.splitText(code.index)
         child = found.splitText(code[0].length)
-        var kind = _COMPOSE_MACRO_CODES[code[1]]
-        found.parentNode.replaceChild(_makeComposeMacro(kind, goferT("js.compose.macro." + kind)), found)
+        var kind = _composeMacroOfCode(code[1])
+        found.parentNode.replaceChild(_makeComposeMacro(kind, _composeMacroLabel(kind)), found)
       }
     })
   })(template.content)
@@ -21989,15 +22045,30 @@ function readyComposeMacros(form, date) {
   var kind = _composeMacroKind(empty)
   var message = { recipients: "js.compose.macro.empty_recipients", original_sender: "js.compose.macro.empty_original" }[kind] ||
     (kind === "to" || kind === "cc" || kind === "subject" ? "js.compose.macro.empty_field" : "js.compose.macro.empty")
-  showSendStatus("failed", goferT(message, { macro: goferT("js.compose.macro." + kind) }))
+  showSendStatus("failed", goferT(message, { macro: _composeMacroLabel(kind) }))
   return false
 }
 
-// insertComposeMacro is an item of the macro menu.
+// insertComposeMacro is an item of the macro menu. "date+", without a
+// format, asks for one first.
 function insertComposeMacro(el, kind) {
   var editor = _composeEditorFrom(el)
   var form = _composeFormFrom(editor)
   if (!editor || !form) return
+  if (kind === "date+") {
+    editor.focus()
+    _restoreComposeSelection(editor)
+    _saveComposeSelection(editor)
+    _askComposeDateFormat(editor).then(function (asked) {
+      if (asked && editor.isConnected) {
+        insertComposeMacro(editor, asked)
+        return
+      }
+      editor.focus()
+      _restoreComposeSelection(editor)
+    })
+    return
+  }
   var shown = _composeMacroText(form, kind, _composeMacroDate(form))
   var macro = _makeComposeMacro(kind, shown.text)
   _markComposeMacro(macro, shown.empty)
@@ -26708,6 +26779,10 @@ function discardComposeDialog() {
     _updateComposeBtn(false)
   })
 }
+
+document.addEventListener("dropdownmenu-open-change", function (event) {
+  if (event.detail && event.detail.open) _showComposeDateSamples()
+})
 
 document.addEventListener("input", function (event) {
   var form = event.target && event.target.closest ? event.target.closest("#compose-form, #compose-pane-form") : null

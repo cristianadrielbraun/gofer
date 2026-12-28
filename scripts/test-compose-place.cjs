@@ -68,7 +68,8 @@ const pick = offset => { selected = range(text, offset); context._saveComposeSel
   editor.focus()
   context._restoreComposeSelection(editor)
   assert.deepEqual(place(), [true, 7])
-  // The HTML link dialog asks that way.
+  // The HTML link dialog and the date format one ask that way.
   assert.match(source.slice(source.indexOf('function composeCreateLink('), source.indexOf('function _composeMarkdownLink(')), /\n  _composePrompt\(editor, \{/)
+  assert.match(source.slice(source.indexOf('function _askComposeDateFormat('), source.indexOf('function _showComposeDateSamples(')), /return _composePrompt\(editor, \{/)
   console.log('compose place ok')
 })().catch(err => { console.error(err); process.exit(1) })

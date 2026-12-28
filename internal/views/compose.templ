@@ -575,7 +575,24 @@ templ composeMacroItems(action string) {
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.original_sender"), icon.MailOpen(icon.Props{Class: "size-4"}), templ.Attributes{"data-compose-original-item": true, "hidden": action == "insertComposeMacro", "data-on-click": `["` + action + `","$this","original_sender"]`})
 	@dropdownmenu.Separator()
 	@composeMenuItem(i18n.T(ctx, "js.compose.macro.subject"), icon.Type(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","subject"]`})
-	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date"), icon.Calendar(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date"]`})
+	@dropdownmenu.Separator()
+	@composeDateMacroItem(action, "date", icon.Calendar(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "date_long", icon.CalendarDays(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "date_time", icon.CalendarClock(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "time", icon.Clock(icon.Props{Class: "size-4"}))
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date_other"), icon.Pencil(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date+"]`})
+}
+
+// composeDateMacroItem is a macro for a date, with how it looks now, which
+// app.js fills in as the menu opens.
+templ composeDateMacroItem(action, kind string, ic templ.Component) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "gap-6", Attributes: templ.Attributes{"data-on-click": `["` + action + `","$this","` + kind + `"]`}}) {
+		<span class="flex shrink-0 items-center gap-2">
+			@ic
+			{ i18n.T(ctx, "js.compose.macro."+kind) }
+		</span>
+		@dropdownmenu.Shortcut(dropdownmenu.ShortcutProps{Class: "min-w-0 truncate tracking-normal", Attributes: templ.Attributes{"data-compose-date-sample": kind}})
+	}
 }
 
 // composeOverflowMenu holds the tools that no longer fit in the toolbar;

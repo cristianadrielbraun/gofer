@@ -119,7 +119,13 @@ const context = vm.createContext({
   existingComposeSignature: editor => editor.querySelectorAll('[data-gofer-signature]')[0] || null,
   _composeSignatureUnedited: node => node.getAttribute('data-signature-html') === node.innerHTML,
   goferT: (key, params) => ({ 'js.compose.macro.name': 'Your name', 'js.compose.macro.address': 'Your address', 'js.compose.macro.date': 'Date', 'js.compose.macro.to': 'To', 'js.compose.macro.cc': 'Cc', 'js.compose.macro.subject': 'Subject' })[key] || `${key} ${params && params.macro}`,
-  goferDates: { date: (date, zone) => date.toISOString().slice(0, 10) + (zone === 'UTC' ? '' : ' ' + zone) },
+  goferDates: {
+    date: (date, zone) => date.toISOString().slice(0, 10) + (zone === 'UTC' ? '' : ' ' + zone),
+    longDate: date => 'long ' + date.toISOString().slice(0, 10),
+    dateTime: date => date.toISOString().slice(0, 16),
+    time: date => date.toISOString().slice(11, 16),
+    format: (date, format) => date.toISOString().slice(0, 10) + ' as ' + format,
+  },
   getGoferTimezone: () => 'UTC',
   composeFormat: form => form.format,
   composeOneTimeActive: form => !!form.oneTime,
@@ -283,10 +289,33 @@ assert.ok(filled.indexOf('_setComposeOriginal(form, vals._original || ') > 0 && 
 
 // Every macro in the menus is one Gofer knows, with a code for signatures.
 const menu = fs.readFileSync(path.join(__dirname, '../internal/views/compose.templ'), 'utf8').match(/templ composeMacroItems\([^]*?\n}\n/)[0]
-const kinds = [...menu.matchAll(/","\$this","(\w+)"\]`/g)].map(match => match[1])
+const kinds = [...menu.matchAll(/","\$this","(\w+)"\]`|@composeDateMacroItem\(action, "(\w+)"/g)].map(match => match[1] || match[2])
+assert.ok(menu.includes('"$this","date+"]'), 'and one that asks for a format')
 assert.deepEqual([...kinds].sort(), Object.values(context._COMPOSE_MACRO_CODES).sort())
 const goKinds = fs.readFileSync(path.join(__dirname, '../internal/handler/compose_macros.go'), 'utf8').match(/composeMacroKinds = map\[string\]bool\{([^}]*)\}/)[1]
 assert.deepEqual([...goKinds.matchAll(/"(\w+)"/g)].map(match => match[1]).sort(), [...kinds].sort())
+
+// Dates come in a few kinds, or in a format of the person's own, which is
+// part of the macro, so a draft and a change of format keep it.
+const when = h('div', {}, macro('date_long', ''), ', ', macro('date_time', ''), ', ', macro('time', ''), ', ', macro('date+%d.%m.%Y', ''))
+context.refreshComposeMacros(formWith(when), day)
+const shownDates = '⟨long 2026-12-28⟩, ⟨2026-12-28T10:00⟩, ⟨10:00⟩, ⟨2026-12-28 as %d.%m.%Y⟩'
+assert.equal(show(when), shownDates)
+assert.equal(context._makeComposeMacro('date+%Y', '').getAttribute('title'), 'Date')
+const later2 = h('div', {}, when.textContent)
+context._restoreComposeMacros(later2, context._composeMacroState(when))
+assert.equal(show(later2), shownDates)
+context.refreshComposeMacros(formWith(later2), new Date('2027-01-02T08:15:00Z'))
+assert.equal(show(later2), '⟨long 2027-01-02⟩, ⟨2027-01-02T08:15⟩, ⟨08:15⟩, ⟨2027-01-02 as %d.%m.%Y⟩')
+for (const [value, want] of [[' %Y-%m\u00a0%d ', '%Y-%m %d'], ['{{%H}}', '%H'], ['  ', ''], [null, ''], ['x'.repeat(200), 'x'.repeat(100)]]) assert.equal(context._composeDateFormat(value), want)
+for (const kind of ['date+', 'date+ %Y', 'date+{%Y}', 'date+' + 'x'.repeat(101), 'time+%H', 'toString', '']) assert.equal(context._composeMacroKnown(kind), false, kind)
+// In a signature the format is in the code.
+const datedSignature = h('div', {})
+datedSignature.innerHTML = context._composeSignatureMacros('{{date-long}} {{date-time}} {{time}} {{date+%Y-%m-%d\u00a0%H:%M}} {{date+ }} {{date-other}}')
+assert.deepEqual(datedSignature.querySelectorAll('[data-gofer-macro]').map(node => node.getAttribute('data-gofer-macro')), ['date_long', 'date_time', 'time', 'date+%Y-%m-%d %H:%M', 'date'])
+assert.ok(datedSignature.textContent.endsWith('{{date-other}}'))
+assert.equal(context._composeMacroCode('date+%Y'), 'date+%Y')
+assert.equal(context._composeMacroCode('date_long'), 'date-long')
 
 // Typing the subject is what updates it, and without anyone to send to, that
 // is what the message says, not that To is empty.
