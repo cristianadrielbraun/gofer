@@ -19982,7 +19982,7 @@ function selectComposeAccount(el, fromPane) {
   var form = document.getElementById(prefix + "form")
   clearSharedComposeFrom(form)
   _markComposeDirty(form)
-  applyDefaultComposeSignature(form, true)
+  applyDefaultComposeSignature(form, true, true)
 }
 
 // A sender chosen by hand stays chosen when the message moves between
@@ -19990,12 +19990,20 @@ function selectComposeAccount(el, fromPane) {
 function clearSharedComposeFrom(form) {
   if (!form._composeSharedFrom) return
   delete form._composeSharedFrom
+  _removeAutoComposeSignature(form)
+}
+
+// _removeAutoComposeSignature takes out the signature Gofer put in, with the
+// empty line above it. One picked by hand or changed since stays.
+function _removeAutoComposeSignature(form) {
   var editor = form.querySelector("[data-compose-editor]")
   var signature = existingComposeSignature(editor)
-  if (signature && signature.getAttribute("data-gofer-signature") === "auto" && !autoComposeSignatureWasEdited(signature)) {
-    signature.remove()
-    syncComposeEditor(editor)
-  }
+  if (!signature || signature.getAttribute("data-gofer-signature") !== "auto" || autoComposeSignatureWasEdited(signature)) return
+  var gap = signature.previousSibling
+  // The message keeps its first line, to write on.
+  if (gap && gap.previousSibling && gap.nodeType === Node.ELEMENT_NODE && gap.tagName === "P" && !_composeNodeHasContent(gap)) gap.remove()
+  signature.remove()
+  syncComposeEditor(editor)
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
@@ -20198,7 +20206,7 @@ function _applyComposeOneTimeRoute(form, route) {
   var accountField = form.querySelector('input[name="account_id"]')
   if (route && accountField && accountField.value !== route.dataset.accountId) {
     accountField.value = route.dataset.accountId
-    applyDefaultComposeSignature(form, true)
+    applyDefaultComposeSignature(form, true, true)
   }
   _renderComposeOneTimeDisplay(form)
   _renderComposeOneTimeNote(form, row.dataset.composeOneTimeChecked === "true")
@@ -20273,7 +20281,7 @@ function selectComposeOneTimeFrom(el, fromPane) {
   var accountField = form.querySelector('input[name="account_id"]')
   syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", accountField ? accountField.value : "", "")
   if (!wasActive) {
-    applyDefaultComposeSignature(form, true)
+    applyDefaultComposeSignature(form, true, true)
     _markComposeDirty(form)
   }
   var email = composeOneTimeRow(form).querySelector("[data-compose-one-time-email]")
@@ -20509,6 +20517,47 @@ function placeComposeCursorBeforeSignature(editor, signatureNode) {
   }
 }
 
+// _composeQuoteStart is where the quoted message starts in a reply or
+// forward, or null when that isn't known, as in a reopened draft.
+function _composeQuoteStart(form, editor) {
+  var start = form._composeQuoteStartNode
+  return start && start.parentNode === editor ? start : null
+}
+
+// _rememberComposeQuoteStart notes where the quoted message starts in a
+// reply or forward that has just opened, before anything is written.
+function _rememberComposeQuoteStart(form) {
+  var editor = form.querySelector("[data-compose-editor]")
+  form._composeQuoteStartNode = null
+  if (!editor || composeModeForForm(form) === "new") return
+  form._composeQuoteStartNode = Array.prototype.filter.call(editor.childNodes, _composeNodeHasContent)[0] || null
+}
+
+function _composeNodeHasContent(node) {
+  if (node.textContent.trim()) return true
+  return node.nodeType === Node.ELEMENT_NODE && (/^(IMG|TABLE|HR)$/.test(node.tagName) || !!node.querySelector("img, table, hr"))
+}
+
+// _insertComposeSignatureBelowText puts the signature under what is already
+// written: at the end of a new message, and above the quoted one in a reply
+// or forward. It does nothing, and says so, when nothing is written there.
+function _insertComposeSignatureBelowText(form, editor, html) {
+  var quote = _composeQuoteStart(form, editor)
+  if (!quote && composeModeForForm(form) !== "new") return false
+  var nodes = Array.prototype.slice.call(editor.childNodes)
+  if (quote) nodes = nodes.slice(0, nodes.indexOf(quote))
+  if (!nodes.some(_composeNodeHasContent)) return false
+  var last = nodes[nodes.length - 1]
+  // Text formats write an empty line as two line breaks.
+  var emptyLine = last.nodeType === Node.ELEMENT_NODE && !_composeNodeHasContent(last) &&
+    (last.tagName === "P" || last.tagName === "BR" && last.previousSibling && last.previousSibling.nodeName === "BR")
+  var gap = emptyLine ? "" : autoComposeSignatureGapHTML()
+  var holder = document.createElement("div")
+  holder.innerHTML = gap + html
+  while (holder.firstChild) editor.insertBefore(holder.firstChild, quote)
+  return true
+}
+
 function insertComposeSignature(form, sig, source) {
   return insertComposeSignatureWithPlacement(form, sig, source, "before")
 }
@@ -20520,7 +20569,11 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   var html = composeSignatureHTML(sig, source, composeFormat(form))
   if (existing) {
     if (source === "auto" && autoComposeSignatureWasEdited(existing)) return false
-    if (source === "auto") {
+    // Another sender's signature takes the place of the one before, so what
+    // is written above it stays above. It moves only when the two senders
+    // want it on different sides of the quoted message.
+    var moves = source === "auto" && _composeQuoteStart(form, editor) && form._composeSignaturePlacement && form._composeSignaturePlacement !== placement
+    if (moves) {
       existing.remove()
       existing = null
     } else {
@@ -20530,9 +20583,10 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
       return true
     }
   }
+  if (source === "auto") form._composeSignaturePlacement = placement
   if (source === "auto" && placement === "after" && (composeModeForForm(form) === "reply" || composeModeForForm(form) === "reply-all" || composeModeForForm(form) === "forward")) {
     editor.insertAdjacentHTML("beforeend", autoComposeSignatureSpacerHTML() + html)
-  } else if (source === "auto") {
+  } else if (source === "auto" && !_insertComposeSignatureBelowText(form, editor, html)) {
     var first = editor.firstElementChild
     if (first && first.tagName === "P" && !first.textContent.trim() && !first.querySelector("img")) {
       // A reply already starts with an empty line: type there instead of
@@ -20542,7 +20596,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
     } else {
       editor.insertAdjacentHTML(editor.textContent.trim() ? "afterbegin" : "beforeend", autoComposeSignatureSpacerHTML() + html)
     }
-  } else {
+  } else if (source !== "auto") {
     editor.focus()
     _restoreComposeSelection(editor)
     // A text editor would take the markup as text.
@@ -20658,11 +20712,18 @@ function composeSignaturePlacement(form, data) {
   return "before"
 }
 
-function applyDefaultComposeSignature(form, refresh) {
+// applyDefaultComposeSignature puts in the sender's own signature. After a
+// change of sender (senderChanged), one without a signature leaves none of
+// the sender's before.
+function applyDefaultComposeSignature(form, refresh, senderChanged) {
   if (!form) return Promise.resolve(false)
   var key = composeSignatureCacheKey(form)
   return loadComposeSignatures(form, refresh).then(function (data) {
-    if (key !== composeSignatureCacheKey(form) || !data || !data.default_signature) return
+    if (key !== composeSignatureCacheKey(form) || !data) return
+    if (!data.default_signature) {
+      if (senderChanged) _removeAutoComposeSignature(form)
+      return
+    }
     return insertComposeSignatureWithPlacement(form, data.default_signature, "auto", composeSignaturePlacement(form, data))
   })
 }
@@ -26705,6 +26766,7 @@ function writeComposePrefill(form, vals, prefix, mode) {
   _showComposeOptionalFields(form, vals)
   setComposeAccount(form, vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)
+  _rememberComposeQuoteStart(form)
   applyDefaultComposeSignature(form, true)
   syncComposeRemoteImagesNotice(form)
   focusComposePrefill(form, mode)

@@ -91,6 +91,7 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     requestAnimationFrame: fn => fn(), openComposeDialog() { open = true }, composeDialogOpen: () => open,
     showSendStatus: (state, error) => errors.push(state === 'sending' ? state : error),
     existingComposeSignature: editor => editor.signature,
+    _rememberComposeQuoteStart: noop,
     insertComposeSignatureWithPlacement(form, sig) {
       signatures.push(sig.id)
       form.editor.signature = {
