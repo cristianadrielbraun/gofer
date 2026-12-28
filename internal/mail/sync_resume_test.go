@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -175,15 +177,23 @@ func (f *resumeTest) poll() {
 }
 
 // deleteOldest removes the n oldest messages with another mail app.
-func (f *resumeTest) deleteOldest(n uint32) {
+func (f *resumeTest) deleteOldest(n uint32) { f.deleteMessages(1, n) }
+
+// deleteNewest removes the n newest messages, which a first sync downloads
+// before the others.
+func (f *resumeTest) deleteNewest(n uint32) {
+	f.deleteMessages(resumeTestMessages-n+1, resumeTestMessages)
+}
+
+func (f *resumeTest) deleteMessages(first, last uint32) {
 	f.t.Helper()
 	other := mailboxClient(f.t, f.direct)
 	if _, err := other.Select("INBOX", nil).Wait(); err != nil {
 		f.t.Fatal(err)
 	}
-	var oldest goimap.SeqSet
-	oldest.AddRange(1, n)
-	if err := other.Store(oldest, &goimap.StoreFlags{Op: goimap.StoreFlagsAdd, Silent: true, Flags: []goimap.Flag{goimap.FlagDeleted}}, nil).Close(); err != nil {
+	var messages goimap.SeqSet
+	messages.AddRange(first, last)
+	if err := other.Store(messages, &goimap.StoreFlags{Op: goimap.StoreFlagsAdd, Silent: true, Flags: []goimap.Flag{goimap.FlagDeleted}}, nil).Close(); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := other.Expunge().Close(); err != nil {
@@ -220,7 +230,7 @@ func (f *resumeTest) check(messages int) {
 func TestInterruptedFirstSyncGoesOnWhereItStopped(t *testing.T) {
 	f := newResumeTest(t)
 	f.interrupt()
-	f.deleteOldest(10)
+	f.deleteNewest(10)
 	f.poll()
 	f.check(resumeTestMessages - 10)
 	if sent := f.proxy.sent.Load(); sent != resumeTestMessages {
@@ -239,7 +249,7 @@ func TestInterruptedFirstSyncGoesOnWhereItStopped(t *testing.T) {
 func TestIDLEFinishesAnInterruptedFirstSync(t *testing.T) {
 	f := newResumeTest(t)
 	f.interrupt()
-	f.deleteOldest(10)
+	f.deleteNewest(10)
 	f.sync.syncIncremental(context.Background(), f.account, f.folder, "INBOX")
 	f.check(resumeTestMessages - 10)
 }
@@ -265,5 +275,62 @@ func TestFolderWithoutAFinishedFirstSyncDropsDeletedMail(t *testing.T) {
 	}
 	if n := f.announced(); n != 1 {
 		t.Errorf("announced %d new messages, want 1", n)
+	}
+}
+
+// A first sync that stopped early has the newest mail, and once it finished
+// the conversations split between its batches are whole.
+func TestFirstSyncDownloadsTheNewestMailFirst(t *testing.T) {
+	f := newResumeTest(t)
+	f.interrupt()
+	saved := func(n int) (found bool) {
+		t.Helper()
+		if err := f.db.Read().QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE message_id_normalized = ?)`, fmt.Sprintf("bench-%d@example.test", n)).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if !saved(resumeTestMessages-1) || saved(0) {
+		t.Errorf("after an interrupted first sync: newest saved = %v, oldest saved = %v, want true and false", saved(resumeTestMessages-1), saved(0))
+	}
+	f.poll()
+	f.check(resumeTestMessages)
+	// Every three messages are a conversation, and one is left over.
+	var conversations, split int
+	if err := f.db.Read().QueryRow(`SELECT COUNT(DISTINCT thread_id) FROM messages`).Scan(&conversations); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Read().QueryRow(`SELECT COUNT(*) FROM (SELECT 1 FROM messages GROUP BY thread_id HAVING COUNT(DISTINCT REPLACE(subject, 'Re: ', '')) > 1)`).Scan(&split); err != nil {
+		t.Fatal(err)
+	}
+	if want := (resumeTestMessages + 2) / 3; conversations != want || split != 0 {
+		t.Errorf("%d conversations, %d of them mixed, want %d and 0", conversations, split, want)
+	}
+}
+
+// The Inbox doesn't wait for folders the server lists before it.
+func TestInboxSyncsBeforeTheOtherFolders(t *testing.T) {
+	f := newResumeTest(t)
+	other := mailboxClient(t, f.direct)
+	for _, name := range []string{"Archive", "Clients", "Travel"} {
+		if err := other.Create(name, nil).Wait(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete := f.sync.Events().SubscribeFor(SubscribeOptions{All: true, Types: []EventType{EventSyncComplete}})
+	t.Cleanup(complete.Close)
+	f.poll()
+	var order []string
+	for _, event := range complete.Take() {
+		var name string
+		if err := f.db.Read().QueryRow(`SELECT remote_id FROM folders WHERE id = ?`, event.FolderID).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(order, name) {
+			order = append(order, name)
+		}
+	}
+	if got, want := strings.Join(order, " "), "INBOX Archive Clients Travel"; got != want {
+		t.Errorf("folders synced in the order %s, want %s", got, want)
 	}
 }

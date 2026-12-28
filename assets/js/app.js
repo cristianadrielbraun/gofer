@@ -9453,6 +9453,7 @@ document.addEventListener("DOMContentLoaded", function () {
         syncStatesByFolder[data.folder_id] = mailFolderSyncStateFromEvent(data, true)
         withMailListForFolder(data.folder_id, data.folder_role, function (vml) {
           vml.setSyncState(true, data.current || 0, data.total || 0, data)
+          fillEmptyListDuringSync(vml, data.current || 0)
         }, false)
         return
       }
@@ -9461,6 +9462,7 @@ document.addEventListener("DOMContentLoaded", function () {
       withMailListForFolder(data.folder_id, data.folder_role, function (vml) {
         var current = data.current || 0
         vml.setSyncState(current > 0, current, data.total || 0, data)
+        fillEmptyListDuringSync(vml, current)
       }, false)
     })
 
@@ -10403,6 +10405,12 @@ document.addEventListener("DOMContentLoaded", function () {
         rebase: !!runOptions.rebase,
       }).catch(function () {})
     }, delay)
+  }
+
+  // A first sync can take long: an empty list shows the mail that is already
+  // there instead of waiting for the end.
+  function fillEmptyListDuringSync(vml, current) {
+    if (current > 0 && vml.totalCount === 0) scheduleSyncRefresh(vml, { noAnimation: true, rebase: true })
   }
 
   function mergeSyncRefreshOptions(base, next) {

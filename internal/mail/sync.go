@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2676,6 +2677,7 @@ func (o *SyncOrchestrator) syncAccount(ctx context.Context, accountID string, in
 			syncFolders = append(syncFolders, f)
 		}
 	}
+	inboxFirst(syncFolders)
 	idleExcluded := 0
 	if !includeIDLEFolders {
 		syncFolders, idleExcluded = pollingIMAPFoldersForAutomaticSync(syncFolders, idleRemoteNames)
@@ -3020,6 +3022,23 @@ func synthesizedIMAPParent(child imap.FolderInfo, parent string) imap.FolderInfo
 		folder.SharedRole = imap.SharedRoleNamespace
 	}
 	return folder
+}
+
+// inboxFirst moves the account's Inbox to the front of folders, which are
+// synced one after another, so that a new account's Inbox doesn't wait for a
+// large archive the server lists before it. The others keep their order.
+func inboxFirst(folders []imap.FolderInfo) {
+	slices.SortStableFunc(folders, func(a, b imap.FolderInfo) int {
+		switch {
+		case a.Role == b.Role:
+			return 0
+		case a.Role == "inbox":
+			return -1
+		case b.Role == "inbox":
+			return 1
+		}
+		return 0
+	})
 }
 
 func imapFoldersWithParents(folders []imap.FolderInfo) []imap.FolderInfo {
