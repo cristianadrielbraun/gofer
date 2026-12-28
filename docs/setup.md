@@ -82,7 +82,7 @@ If the setup token is lost or expired, rotate it while Gofer is running:
 docker compose exec gofer gofer auth setup-token rotate
 ```
 
-Your mail, settings, and encryption keys all live in the volume. Back it up with Gofer stopped. `latest` follows each new release; pin a version such as `ghcr.io/cristianadrielbraun/gofer:0.29` if you'd rather choose when to upgrade. If you update images automatically, read the upgrade notes above first, and consider `GOFER_PREVENT_STORAGE_CONVERSION=true` in managed mode.
+Your mail, settings, and encryption keys all live in the volume. Back it up with Gofer stopped. `latest` follows each new release; pin a version such as `ghcr.io/cristianadrielbraun/gofer:0.30` if you'd rather choose when to upgrade. If you update images automatically, read the upgrade notes above first, and consider `GOFER_PREVENT_STORAGE_CONVERSION=true` in managed mode.
 
 ## admin panel
 

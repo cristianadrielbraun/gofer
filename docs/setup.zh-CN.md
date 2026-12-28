@@ -73,7 +73,7 @@ docker compose logs gofer   # 显示首次运行的设置令牌
 docker compose exec gofer gofer auth setup-token rotate
 ```
 
-你的邮件、设置和加密密钥都保存在该卷中。请在 Gofer 停止时备份它。`latest` 会跟随每个新版本；如果你更想自己决定何时升级，请固定一个版本，例如 `ghcr.io/cristianadrielbraun/gofer:0.29`。如果你会自动更新镜像，请先阅读上面的升级说明，并考虑在 managed 模式下设置 `GOFER_PREVENT_STORAGE_CONVERSION=true`。
+你的邮件、设置和加密密钥都保存在该卷中。请在 Gofer 停止时备份它。`latest` 会跟随每个新版本；如果你更想自己决定何时升级，请固定一个版本，例如 `ghcr.io/cristianadrielbraun/gofer:0.30`。如果你会自动更新镜像，请先阅读上面的升级说明，并考虑在 managed 模式下设置 `GOFER_PREVENT_STORAGE_CONVERSION=true`。
 
 ## 管理面板
 
