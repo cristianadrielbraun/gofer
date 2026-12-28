@@ -72,6 +72,9 @@ func (m *Manager) authenticateMicrosoftIdentity(ctx context.Context, claims *Mic
 	if errors.Is(err, ErrSignInMethodNotAllowed) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
+	if errors.Is(err, ErrPasskeySignInRequired) {
+		return nil, nil, federatedLoginError(FederatedLoginFailurePasskeyRequired)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}

@@ -48,7 +48,7 @@ func (o *SyncOrchestrator) KeepMessage(ctx context.Context, owner string, msgID 
 	var info *storage.MessageFetchInfo
 	var validity uint32
 	if userIMAPProviderBody(cfg.Provider) {
-		identity, err := o.db.GetMessageMutationInfoForUser(ctx, msgID, owner)
+		identity, err := o.db.GetMessageContentInfoForUser(ctx, msgID, owner)
 		if err != nil {
 			return err
 		}

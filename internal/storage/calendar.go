@@ -576,11 +576,24 @@ func (db *DB) setCalendarSyncState(ctx context.Context, userID, sourceID, state,
 	return nil
 }
 
+// CalendarUnread are the events a provider has that couldn't be read.
+type CalendarUnread struct {
+	// RemoteIDs are the events' remote ids, or their dates' series ids.
+	RemoteIDs []string
+	// Names is how to name them to the calendar's owner.
+	Names string
+}
+
 // ReplaceCalendarEvents reconciles one source for a complete time window.
 // Events absent from the provider response inside that window are soft
 // deleted, which keeps moved and cancelled events out of the cache without
-// destroying their provider identity.
-func (db *DB) ReplaceCalendarEvents(ctx context.Context, userID, sourceID string, events []CalendarEvent, windowStart, windowEnd time.Time) error {
+// destroying their provider identity. The unread ones, if any, stay as they
+// were, and the calendar's last error is their names: it did sync.
+func (db *DB) ReplaceCalendarEvents(ctx context.Context, userID, sourceID string, events []CalendarEvent, windowStart, windowEnd time.Time, unread ...CalendarUnread) error {
+	var kept CalendarUnread
+	if len(unread) > 0 {
+		kept = unread[0]
+	}
 	userID = strings.TrimSpace(userID)
 	sourceID = strings.TrimSpace(sourceID)
 	if userID == "" || sourceID == "" {
@@ -596,7 +609,7 @@ func (db *DB) ReplaceCalendarEvents(ctx context.Context, userID, sourceID string
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := replaceCalendarEventsTx(ctx, tx, userID, sourceID, events, windowStart, windowEnd); err != nil {
+	if err := replaceCalendarEventsTx(ctx, tx, userID, sourceID, events, kept, windowStart, windowEnd); err != nil {
 		return err
 	}
 
@@ -606,7 +619,7 @@ func (db *DB) ReplaceCalendarEvents(ctx context.Context, userID, sourceID string
 	return nil
 }
 
-func replaceCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID, sourceID string, events []CalendarEvent, windowStart, windowEnd time.Time) error {
+func replaceCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID, sourceID string, events []CalendarEvent, unread CalendarUnread, windowStart, windowEnd time.Time) error {
 	var sourceExists int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT 1
@@ -750,6 +763,14 @@ func replaceCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID, sourceID s
 		missingPredicate += ` AND remote_id NOT IN (SELECT value FROM json_each(?))`
 		markMissingArgs = append(markMissingArgs, string(identities))
 	}
+	if len(unread.RemoteIDs) > 0 {
+		identities, err := json.Marshal(unread.RemoteIDs)
+		if err != nil {
+			return err
+		}
+		missingPredicate += ` AND remote_id NOT IN (SELECT value FROM json_each(?)) AND series_remote_id NOT IN (SELECT value FROM json_each(?))`
+		markMissingArgs = append(markMissingArgs, string(identities), string(identities))
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE calendar_events SET is_deleted=1,updated_at=CURRENT_TIMESTAMP `+missingPredicate, markMissingArgs...); err != nil {
 		return fmt.Errorf("mark missing calendar events: %w", err)
 	}
@@ -765,8 +786,8 @@ func replaceCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID, sourceID s
 		UPDATE calendar_sync_state
 		SET state = 'ok', window_start = ?, window_end = ?, full_sync_required = 0,
 			last_success_at = CURRENT_TIMESTAMP, next_attempt_at = CURRENT_TIMESTAMP,
-			last_error = '', updated_at = CURRENT_TIMESTAMP
-		WHERE source_id = ?`, formatDBTime(windowStart.UTC()), formatDBTime(windowEnd.UTC()), sourceID)
+			last_error = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE source_id = ?`, formatDBTime(windowStart.UTC()), formatDBTime(windowEnd.UTC()), unread.Names, sourceID)
 	if err := calendarSyncOneRow(result, err); err != nil {
 		return fmt.Errorf("update calendar sync state: %w", err)
 	}

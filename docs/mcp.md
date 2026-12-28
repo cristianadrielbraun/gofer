@@ -184,6 +184,9 @@ limited this way:
 - gets the same "not found" answer for the ID of something in another mailbox
   as for an ID that doesn't exist;
 - can move mail only between folders of those mailboxes;
+- sees and changes only its own mailboxes' copy of a message that is in others
+  too. A tag goes on every copy, so it can't tag such a message, and on JMAP it
+  can't mark it as spam;
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
   limited to shared mailboxes must name one;

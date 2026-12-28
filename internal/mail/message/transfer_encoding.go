@@ -3,6 +3,7 @@ package message
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -149,33 +150,58 @@ func nextEntity(mr *textproto.MultipartReader) (*message.Entity, error) {
 	return newEntity(p.Header, p)
 }
 
-// partReader returns the parts of a message the way mail.Reader does: the
+// maxPartDepth is how many parts inside parts are read. Every level is read
+// again by each one around it, so a small message with thousands of them would
+// take minutes. Real mail has a handful.
+const maxPartDepth = 50
+
+var errPartDepth = errors.New("the message has too many parts inside parts")
+
+// PartReader returns the parts of a message the way mail.Reader does: the
 // same parts in the same order, with the same header types and errors. It
-// differs only in reading a part whose Content-Transfer-Encoding has a typo,
-// where mail.Reader stops (see newEntity).
-type partReader struct {
+// differs in reading a part whose Content-Transfer-Encoding has a typo, where
+// mail.Reader stops (see newEntity), and in stopping with an error at parts
+// more than maxPartDepth deep.
+type PartReader struct {
 	Header  mail.Header
 	single  *message.Entity
 	readers []*textproto.MultipartReader
+	places  []partPlace
 }
 
-// createPartReader is mail.CreateReader for a partReader.
-func createPartReader(r io.Reader) (*partReader, error) {
+// partPlace is where a part is inside one multipart.
+type partPlace struct {
+	// alternative is whether the parts of the multipart are versions of the
+	// same content, of which a reader shows one.
+	alternative bool
+	index       int
+}
+
+// CreatePartReader is mail.CreateReader for a PartReader. With an unknown
+// charset it returns an error and a PartReader that can be used.
+func CreatePartReader(r io.Reader) (*PartReader, error) {
 	e, err := readEntity(r)
 	if err != nil && !message.IsUnknownCharset(err) {
 		return nil, err
 	}
-	pr := &partReader{Header: mail.Header{Header: e.Header}}
+	pr := &PartReader{Header: mail.Header{Header: e.Header}}
 	if mr := partsReader(e); mr != nil {
-		pr.readers = append(pr.readers, mr)
+		pr.enter(e, mr)
 	} else {
 		pr.single = e
 	}
 	return pr, err
 }
 
+// enter makes the parts of e, which mr reads, the next ones.
+func (r *PartReader) enter(e *message.Entity, mr *textproto.MultipartReader) {
+	mediaType, _, _ := e.Header.ContentType()
+	r.readers = append(r.readers, mr)
+	r.places = append(r.places, partPlace{alternative: mediaType == "multipart/alternative"})
+}
+
 // NextPart is mail.Reader.NextPart.
-func (r *partReader) NextPart() (*mail.Part, error) {
+func (r *PartReader) NextPart() (*mail.Part, error) {
 	if e := r.single; e != nil {
 		r.single = nil
 		return mailPart(e), nil
@@ -184,13 +210,18 @@ func (r *partReader) NextPart() (*mail.Part, error) {
 		e, err := nextEntity(r.readers[len(r.readers)-1])
 		if err == io.EOF {
 			r.readers = r.readers[:len(r.readers)-1]
+			r.places = r.places[:len(r.places)-1]
 			continue
 		}
 		if err != nil && !message.IsUnknownCharset(err) {
 			return nil, err
 		}
+		r.places[len(r.places)-1].index++
 		if mr := partsReader(e); mr != nil {
-			r.readers = append(r.readers, mr)
+			if len(r.readers) >= maxPartDepth {
+				return nil, errPartDepth
+			}
+			r.enter(e, mr)
 			continue
 		}
 		return mailPart(e), err

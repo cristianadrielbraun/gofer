@@ -20,8 +20,11 @@ import (
 // recordingSMTPServer accepts every message and records how each was sent.
 type recordingSMTPServer struct {
 	port int
-	mu   sync.Mutex
-	sent []recordedSMTPMessage
+	// connected and received, when set before anything is sent, run before the
+	// server greets a client and before it confirms a message it has read.
+	connected, received func()
+	mu                  sync.Mutex
+	sent                []recordedSMTPMessage
 }
 
 type recordedSMTPMessage struct {
@@ -55,6 +58,9 @@ func (s *recordingSMTPServer) serve(conn net.Conn) {
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	r := textproto.NewReader(bufio.NewReader(conn))
 	write := func(line string) { _, _ = io.WriteString(conn, line+"\r\n") }
+	if s.connected != nil {
+		s.connected()
+	}
 	write("220 fixture ready")
 	var current recordedSMTPMessage
 	for {
@@ -84,6 +90,9 @@ func (s *recordingSMTPServer) serve(conn net.Conn) {
 			s.sent = append(s.sent, current)
 			s.mu.Unlock()
 			current = recordedSMTPMessage{login: current.login}
+			if s.received != nil {
+				s.received()
+			}
 			write("250 queued")
 		case line == "QUIT":
 			write("221 bye")

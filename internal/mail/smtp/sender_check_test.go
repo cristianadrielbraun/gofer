@@ -45,6 +45,22 @@ func TestCheckSenderAcceptedSendsNoData(t *testing.T) {
 	waitForSMTPServer(t, serverErr)
 }
 
+func TestCheckSenderQuotesTheAddresses(t *testing.T) {
+	client, serverErr := startSMTPConversation(t, "250 test\r\n", func(r *bufio.Reader, c net.Conn) error {
+		for _, want := range []string{"MAIL FROM:<\"front desk\"@example.com>", "RCPT TO:<\"ana> x\"@example.com>\r\n", "RSET"} {
+			if err := expectSMTP(r, c, want, "250 ok\r\n"); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	result, err := client.checkSender(context.Background(), "front desk@example.com", "ana> x@example.com")
+	if err != nil || !result.Accepted {
+		t.Fatalf("checkSender = %+v, %v", result, err)
+	}
+	waitForSMTPServer(t, serverErr)
+}
+
 func TestCheckSenderReportsTheRefusal(t *testing.T) {
 	client, serverErr := startSMTPConversation(t, "250 test\r\n", func(r *bufio.Reader, c net.Conn) error {
 		return expectSMTP(r, c, "MAIL FROM:<boss@example.com>", "550 5.7.1 You are not allowed to send as boss@example.com\r\n")

@@ -332,7 +332,7 @@ func calendarExportFile(name string, files []string) ([]byte, error) {
 		}
 		decoder := ical.NewDecoder(strings.NewReader(data))
 		for {
-			cal, err := decoder.Decode()
+			cal, err := decodeNextCalendar(decoder)
 			if err != nil {
 				break
 			}

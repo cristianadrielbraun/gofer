@@ -20,6 +20,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const (
@@ -350,6 +352,9 @@ func (m *Manager) FinishPasskeyRegistration(ctx context.Context, challengeToken,
 			newAuthVersion, now, AuthenticationMethodPasskey, current.ID,
 		); err != nil {
 			return fmt.Errorf("strengthen session after passkey enrollment: %w", err)
+		}
+		if err := storage.KeepWebPushForSession(ctx, tx, current.ID, current.ID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO auth_events (

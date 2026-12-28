@@ -267,7 +267,7 @@ type outlookImportBody struct {
 // a delivered, read message dated when it was sent. Attachments that would
 // make the request too big are returned to add afterwards.
 func outlookMessageJSON(msg mailImportMessage) ([]byte, []outlookPendingAttachment, error) {
-	reader, err := gomail.CreateReader(bytes.NewReader(msg.Raw))
+	reader, err := mailmessage.CreatePartReader(bytes.NewReader(msg.Raw))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the message: %w", err)
 	}

@@ -14,7 +14,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.CalendarSource, username, password string, events []calendar.RemoteEvent) error {
+func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.CalendarSource, username, password string, events []calendar.RemoteEvent) (map[string]error, error) {
+	refused := make(map[string]error)
 	var pending []*calendar.RemoteEvent
 	for i := range events {
 		if events[i].SeriesRemoteID == "" && !events[i].Deleted {
@@ -29,7 +30,7 @@ func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.Calend
 		for _, event := range pending[:n] {
 			resource, err := url.Parse(event.RemoteID)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			batch[event.RemoteID] = event
 			body.WriteString("<d:href>")
@@ -39,7 +40,7 @@ func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.Calend
 		body.WriteString("</c:calendar-multiget>")
 		multi, err := calDAVRequest(ctx, "REPORT", source.RemoteID, username, password, "1", body.String(), 30*time.Second)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, response := range multi.Responses {
 			if calDAVHrefIsCollection(source.RemoteID, response.Href) {
@@ -47,16 +48,16 @@ func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.Calend
 			}
 			href, err := calendarSyncDAVResource(ctx, source.RemoteID, response.Href)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			event := batch[href]
 			if event == nil || (response.Status != "" && !strings.Contains(response.Status, " 200 ")) {
-				return fmt.Errorf("CalDAV returned inconsistent original event metadata")
+				return nil, fmt.Errorf("CalDAV returned inconsistent original event metadata")
 			}
 			var data, etag string
 			for _, stat := range response.PropStats {
 				if !strings.Contains(stat.Status, " 200 ") {
-					return fmt.Errorf("CalDAV original event metadata is incomplete")
+					return nil, fmt.Errorf("CalDAV original event metadata is incomplete")
 				}
 				if stat.Prop.CalendarData != "" {
 					data = stat.Prop.CalendarData
@@ -66,61 +67,70 @@ func identifyCalDAVInitialOccurrences(ctx context.Context, source storage.Calend
 				}
 			}
 			if etag != event.ETag {
-				return fmt.Errorf("CalDAV event changed while identifying its recurrence")
+				return nil, fmt.Errorf("CalDAV event changed while identifying its recurrence")
 			}
-			cal, err := calendarUpdateDecodeICS([]byte(data))
-			if err != nil {
-				return err
-			}
-			masters := 0
-			for _, component := range cal.Events() {
-				if component.Props.Get("RECURRENCE-ID") != nil {
-					continue
-				}
-				masters++
-				uid, err := component.Props.Text("UID")
-				if err != nil || uid != event.ICalUID {
-					return fmt.Errorf("CalDAV original event identity changed")
-				}
-				if component.Props.Get("RRULE") != nil || component.Props.Get("RDATE") != nil {
-					key := ""
-					if event.AllDay {
-						key = event.StartDate
-					} else if event.StartAt != nil {
-						key = event.StartAt.UTC().Format(time.RFC3339)
-					}
-					if key == "" {
-						return fmt.Errorf("CalDAV initial occurrence has no start")
-					}
-					location := time.UTC
-					zone := source.TimeZone
-					if zone == "" {
-						zone = event.StartTimeZone
-					}
-					if zone != "" {
-						location, err = time.LoadLocation(zone)
-						if err != nil {
-							return err
-						}
-					}
-					original, err := calendarRecurrenceKey(component.Props.Get("DTSTART"), location)
-					if err != nil || original != key {
-						return fmt.Errorf("CalDAV initial recurrence identity changed")
-					}
-					event.SeriesRemoteID = href
-					event.RemoteID = href + "#recurrence=" + url.QueryEscape(key)
-					event.Recurrence, _ = json.Marshal([]string{"RECURRENCE-ID:" + key})
-				}
-			}
-			if masters != 1 {
-				return fmt.Errorf("CalDAV initial event metadata is ambiguous")
+			if err := identifyCalDAVInitialOccurrence(source, event, href, data); err != nil {
+				refused[href] = err
 			}
 			delete(batch, href)
 		}
 		if len(batch) != 0 {
-			return fmt.Errorf("CalDAV omitted original event metadata")
+			return nil, fmt.Errorf("CalDAV omitted original event metadata")
 		}
 		pending = pending[n:]
+	}
+	return refused, nil
+}
+
+// identifyCalDAVInitialOccurrence marks event, read from href, as a date of its
+// series when data, the event as stored, is one.
+func identifyCalDAVInitialOccurrence(source storage.CalendarSource, event *calendar.RemoteEvent, href, data string) error {
+	cal, err := calDAVDecodeEvents(data)
+	if err != nil {
+		return err
+	}
+	masters := 0
+	for _, component := range cal.Events() {
+		if component.Props.Get("RECURRENCE-ID") != nil {
+			continue
+		}
+		masters++
+		uid, err := component.Props.Text("UID")
+		if err != nil || strings.TrimSpace(uid) != event.ICalUID {
+			return fmt.Errorf("CalDAV original event identity changed")
+		}
+		if component.Props.Get("RRULE") != nil || component.Props.Get("RDATE") != nil {
+			key := ""
+			if event.AllDay {
+				key = event.StartDate
+			} else if event.StartAt != nil {
+				key = event.StartAt.UTC().Format(time.RFC3339)
+			}
+			if key == "" {
+				return fmt.Errorf("CalDAV initial occurrence has no start")
+			}
+			location := time.UTC
+			zone := source.TimeZone
+			if zone == "" {
+				zone = event.StartTimeZone
+			}
+			if zone != "" {
+				location, err = time.LoadLocation(zone)
+				if err != nil {
+					return err
+				}
+			}
+			original, err := calendarRecurrenceKey(component.Props.Get("DTSTART"), location)
+			if err != nil || original != key {
+				return fmt.Errorf("CalDAV initial recurrence identity changed")
+			}
+			event.SeriesRemoteID = href
+			event.RemoteID = href + "#recurrence=" + url.QueryEscape(key)
+			event.Recurrence, _ = json.Marshal([]string{"RECURRENCE-ID:" + key})
+		}
+	}
+	if masters != 1 {
+		return fmt.Errorf("CalDAV initial event metadata is ambiguous")
 	}
 	return nil
 }

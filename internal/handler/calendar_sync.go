@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -119,7 +120,8 @@ func (h *Handler) syncCalendarScopedWindow(ctx context.Context, userID string, s
 	return total, nil
 }
 
-func (h *Handler) fetchCalendarSource(ctx context.Context, source storage.CalendarSource, query calendar.EventQuery, credentials map[string]calendarCredentials) (calendar.EventPage, error) {
+func (h *Handler) fetchCalendarSource(ctx context.Context, source storage.CalendarSource, query calendar.EventQuery, credentials map[string]calendarCredentials) (page calendar.EventPage, err error) {
+	defer recoverCalendarPanic("calendar sync "+source.ID, &err)
 	if h.calendarFetchEvents != nil {
 		return h.calendarFetchEvents(ctx, source, query)
 	}
@@ -268,6 +270,32 @@ func (h *Handler) calendarCredentialsForSource(ctx context.Context, userID strin
 		result.err = fmt.Errorf("this calendar provider is not supported")
 	}
 	return result
+}
+
+// calendarUnread is what storage keeps of the events of source that couldn't
+// be read. The log says why the first one couldn't.
+func calendarUnread(source storage.CalendarSource, events []calendar.UnreadEvent) storage.CalendarUnread {
+	var out storage.CalendarUnread
+	var names []string
+	for _, event := range events {
+		out.RemoteIDs = append(out.RemoteIDs, event.RemoteID)
+		if len(names) < 3 {
+			name := []rune(strings.Join(strings.Fields(event.Name), " "))
+			if len(name) > 60 {
+				name = append(name[:60], '…')
+			}
+			names = append(names, "“"+string(name)+"”")
+		}
+	}
+	if len(events) == 0 {
+		return out
+	}
+	out.Names = strings.Join(names, ", ")
+	if more := len(events) - len(names); more > 0 {
+		out.Names += fmt.Sprintf(" (+%d)", more)
+	}
+	log.Printf("calendar sync %s: %d events couldn't be read, first %s: %v", source.ID, len(events), events[0].RemoteID, events[0].Err)
+	return out
 }
 
 func calendarStorageEvent(userID, sourceID string, remote calendar.RemoteEvent) storage.CalendarEvent {

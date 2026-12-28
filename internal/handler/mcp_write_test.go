@@ -378,6 +378,36 @@ func TestMCPSyncContactsAndCalendarsReportsFailures(t *testing.T) {
 	}
 }
 
+// The part of an address before the "@" may hold a comma, in quotes. Mail to
+// such an address goes to that one address, also when it is sent later.
+func TestMCPSendLaterKeepsAQuotedAddressWhole(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailSend)
+	at := time.Now().Add(2 * time.Hour).UTC().Truncate(5 * time.Minute).Format(time.RFC3339)
+	const address = "sam@example.org, x@example.net"
+	for _, to := range []string{`"sam@example.org, x"@example.net`, `Sam <"sam@example.org, x"@example.net>`} {
+		out, isErr, text := call("send_message", map[string]any{"to": []string{to}, "subject": "Lunch on Friday?", "body": "Shall we?", "send_at": at})
+		if isErr || out["status"] != "scheduled" {
+			t.Fatalf("send later to %s: %+v %s", to, out, text)
+		}
+		sendID, _ := out["send_id"].(string)
+		send, err := db.GetOutgoingSend(t.Context(), sendID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(send.EnvelopeRecipients, []string{address}) {
+			t.Fatalf("%s is sent to %q", to, send.EnvelopeRecipients)
+		}
+		if !strings.Contains(string(send.MIMEData), `<"sam@example.org, x"@example.net>`) {
+			t.Fatalf("message to %s:\n%s", to, send.MIMEData)
+		}
+		// Opening the draft and saving it again keeps it one address too.
+		draft, err := h.outgoingMessageFromDraft(t.Context(), send.MessageID)
+		if err != nil || len(draft.To) != 1 || draft.To[0].Address != address {
+			t.Fatalf("draft to %s = %v, %v", to, draft, err)
+		}
+	}
+}
+
 // send_at is an instant: a user whose settings name a time zone gets the send
 // at that instant, not at the same wall-clock time in their zone.
 func TestMCPSendAtKeepsTheInstantInTheUsersZone(t *testing.T) {

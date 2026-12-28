@@ -428,6 +428,9 @@ func calendarSourceSyncTitle(ctx context.Context, source models.AccountCalendarS
 	case "failed":
 		return i18n.T(ctx, "calendar.status.failed", "error", i18n.ServerText(ctx, source.SyncError))
 	case "ok":
+		if source.LastSyncedAt != "" && source.SyncError != "" {
+			return i18n.T(ctx, "calendar.status.unread_events", "time", source.LastSyncedAt, "events", source.SyncError)
+		}
 		if source.LastSyncedAt != "" {
 			return i18n.T(ctx, "calendar.status.last_synced", "time", source.LastSyncedAt)
 		}

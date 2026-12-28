@@ -108,11 +108,16 @@ func mcpCheckReplyRecipients(declared, to, cc, callerCC []string, own map[string
 // declared is one address: one of required or allowed, in any case, or else a
 // single address as net/mail reads one, compared without its name and case.
 func mcpMatchRecipients(declared, required []string, allowed map[string]bool, what string) error {
-	mismatch := fmt.Errorf("recipients must be exactly the addresses %s: %s", what, strings.Join(required, ", "))
 	want := map[string]bool{}
-	for _, address := range required {
+	written := make([]string, len(required))
+	for i, address := range required {
 		want[address] = true
+		written[i] = address
+		if quoted, err := message.EnvelopeAddress(address); err == nil {
+			written[i] = quoted
+		}
 	}
+	mismatch := fmt.Errorf("recipients must be exactly the addresses %s: %s", what, strings.Join(written, ", "))
 	given := map[string]bool{}
 	for _, entry := range declared {
 		address := mcpBareAddress(entry)

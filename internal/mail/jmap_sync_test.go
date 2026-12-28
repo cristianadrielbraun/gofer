@@ -509,8 +509,21 @@ func useFakeJMAPAccount(t *testing.T, f *userGmailFixture, server *fakeJMAPServe
 	if err := f.system.AddPrivateTargetException(t.Context(), "http", endpoint.Host, endpoint.Port, "administrator"); err != nil {
 		t.Fatal(err)
 	}
+	f.makeJMAP(t, "alice")
 	if err := f.worker.accounts.UpdateAccount(t.Context(), "alice", f.ids["alice"], &models.CreateAccountRequest{
 		Provider: "jmap", JMAPSessionURL: sessionURL, Username: "robin@example.test", Password: "secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// makeJMAP makes owner's account a JMAP one, which an edit can't do, so the
+// test can give it a JMAP server.
+func (f *userGmailFixture) makeJMAP(t *testing.T, owner string) {
+	t.Helper()
+	if err := f.worker.accounts.WithAccountForUser(t.Context(), owner, f.ids[owner], func(_ *config.AccountStore, db *storage.DB) error {
+		_, err := db.Write().Exec(`UPDATE accounts SET provider = 'jmap' WHERE id = ?`, f.ids[owner])
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}

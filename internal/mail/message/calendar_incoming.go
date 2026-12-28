@@ -69,11 +69,10 @@ func ExtractCalendarIncomingReply(raw []byte) (reply *CalendarIncomingReply, err
 	if err != nil || len(from) != 1 {
 		return nil, fmt.Errorf("ambiguous reply sender")
 	}
-	reader, err := mail.CreateReader(bytes.NewReader(raw))
+	reader, err := CreatePartReader(bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
-	defer reader.Close()
 	var calendarBody []byte
 	var method string
 	for count := 0; ; count++ {

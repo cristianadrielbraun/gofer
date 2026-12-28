@@ -81,8 +81,10 @@ func imapCopyStoredTx(ctx context.Context, tx *sql.Tx, accountID, messageID, fol
 	var found bool
 	err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM messages m JOIN message_folder_state s ON s.message_id = m.id
-			WHERE m.account_id = ? AND m.internet_message_id = ? AND s.folder_id = ? AND s.remote_uid = ?)`,
-		accountID, messageID, folderID, uid).Scan(&found)
+			WHERE m.account_id = ? AND m.internet_message_id = ? AND s.folder_id = ?
+			  AND (s.remote_uid = ? OR EXISTS(SELECT 1 FROM imap_folder_copies c
+				WHERE c.message_id = m.id AND c.folder_id = s.folder_id AND c.remote_uid = ?)))`,
+		accountID, messageID, folderID, uid, uid).Scan(&found)
 	if err != nil {
 		return false, fmt.Errorf("query stored copy: %w", err)
 	}

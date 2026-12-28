@@ -721,7 +721,7 @@ func (o *SyncOrchestrator) syncJMAPMailboxes(ctx context.Context, accountID stri
 func (o *SyncOrchestrator) syncJMAPMailboxCounts(ctx context.Context, accountID string, client *jmap.Client, session *jmap.Session, target jmapTarget, since string) (jmapMailboxes, bool, error) {
 	mailAccount := target.account
 	updated := map[string]bool{}
-	for {
+	for rounds := 1; ; rounds++ {
 		changes, err := client.GetMailboxChanges(ctx, session, mailAccount, since, 0)
 		if err != nil {
 			return jmapMailboxes{}, false, err
@@ -731,6 +731,10 @@ func (o *SyncOrchestrator) syncJMAPMailboxCounts(ctx context.Context, accountID 
 		}
 		for _, id := range changes.Updated {
 			updated[id] = true
+		}
+		// A server can send changes without end.
+		if len(updated)+rounds > jmapPullMaxItems {
+			return jmapMailboxes{}, false, nil
 		}
 		more := changes.HasMoreChanges && changes.NewState != since
 		since = changes.NewState

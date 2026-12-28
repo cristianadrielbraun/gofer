@@ -434,7 +434,7 @@ func (d *jmapCalendarDAV) report(req *http.Request) (*http.Response, error) {
 			body.WriteString("<d:status>HTTP/1.1 404 Not Found</d:status></d:response>")
 			continue
 		}
-		expanded, err := jmapCalendarExpand(event, resource.String(), start, end, time.UTC)
+		expanded, err := jmapCalendarExpand(newCalendarReadBudget(req.Context()), event, resource.String(), start, end, time.UTC)
 		if err != nil {
 			return nil, err
 		}

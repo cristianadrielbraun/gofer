@@ -184,6 +184,7 @@ func PullJMAPCalendarEvents(ctx context.Context, cfg *models.AccountConfig, pass
 	if err != nil {
 		return nil, err
 	}
+	client.MaxRead = jmapPullMaxBytes
 	account, calendarID, err := jmapCapabilityAccountOf(session, jmap.CapabilityCalendars, calendarID)
 	if err != nil {
 		return nil, err
@@ -206,6 +207,9 @@ func PullJMAPCalendarEvents(ctx context.Context, cfg *models.AccountConfig, pass
 		query, err := client.QueryCalendarEvents(ctx, session, account, filter, position, limit)
 		if err != nil {
 			return nil, err
+		}
+		if position+len(query.IDs) > jmapPullMaxItems {
+			return nil, fmt.Errorf("the JMAP server lists more than %d events in one calendar", jmapPullMaxItems)
 		}
 		if len(query.IDs) > 0 {
 			events, err := client.GetCalendarEvents(ctx, session, account, query.IDs)

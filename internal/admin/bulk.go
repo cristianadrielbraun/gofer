@@ -639,7 +639,7 @@ func (s *Service) bulkChange(ctx context.Context, actor Actor, action BulkAction
 		var result *auth.SignOutAdministratorUserResult
 		if result, err = s.SignOut(ctx, actor, outcome.UserID); result != nil {
 			outcome.Sessions = result.RevokedSessions
-			changed = result.RevokedSessions > 0
+			changed = result.RevokedSessions > 0 || result.RevokedAIAccess > 0 || result.EndedPushDevices > 0
 		}
 	}
 	var hookErr *HookError

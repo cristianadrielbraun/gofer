@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	ical "github.com/emersion/go-ical"
 )
 
 func invitationTestMail(from, method, events string) []byte {
@@ -147,6 +150,144 @@ func TestCalDAVInvitationAddUpdateAndCancel(t *testing.T) {
 	// A cancellation can't add an event.
 	if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation("CANCEL", invitationTestEvent("4", "")), storage.CalendarEvent{}); !errors.As(err, &refusal) {
 		t.Fatalf("cancellation added an event: %v", err)
+	}
+}
+
+// invitationTestCalendar is a calendar server that keeps what is written to
+// it. With scheduling it answers the organizers of its people's invitations
+// and invites the guests of their events by itself, for the addresses given.
+func invitationTestCalendar(t *testing.T, addresses ...string) (source storage.CalendarSource, credentials calendarCredentials, body func(endpoint string) string) {
+	t.Helper()
+	var mu sync.Mutex
+	resources := map[string]string{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method {
+		case "OPTIONS":
+			if len(addresses) > 0 {
+				w.Header().Set("DAV", "1, calendar-access, calendar-auto-schedule")
+			}
+		case "PROPFIND":
+			prop := "<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>"
+			if r.URL.Path == "/principal/" {
+				prop = "<c:calendar-user-address-set><d:href>mailto:" + strings.Join(addresses, "</d:href><d:href>mailto:") + "</d:href></c:calendar-user-address-set>"
+			}
+			w.WriteHeader(207)
+			io.WriteString(w, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>`+r.URL.Path+`</d:href><d:propstat><d:prop>`+prop+`</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+		case "PUT":
+			data, _ := io.ReadAll(r.Body)
+			resources[r.URL.Path] = string(data)
+			w.WriteHeader(201)
+		case "GET":
+			w.Header().Set("ETag", `"v1"`)
+			io.WriteString(w, resources[r.URL.Path])
+		}
+	}))
+	t.Cleanup(server.Close)
+	prior := davHTTPTransport
+	davHTTPTransport = server.Client().Transport
+	t.Cleanup(func() { davHTTPTransport = prior })
+	source = storage.CalendarSource{ID: "source", AccountID: "account", Provider: "caldav", RemoteID: server.URL + "/cal/", AccessRole: "owner"}
+	return source, calendarCredentials{username: "user", password: "pass", baseURL: source.RemoteID}, func(endpoint string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		if endpoint == "" {
+			return strings.Join(slices.Collect(maps.Values(resources)), "\n")
+		}
+		// Long lines are folded.
+		return strings.ReplaceAll(resources[strings.TrimPrefix(endpoint, server.URL)], "\r\n ", "")
+	}
+}
+
+// Whoever sends an invitation doesn't answer it for the reader, or have the
+// calendar server email anyone.
+func TestInvitationIsAddedUnansweredAndWithoutEmailAlarms(t *testing.T) {
+	source, credentials, body := invitationTestCalendar(t, "guest@example.com", "guest.alias@example.com")
+	apply := func(events string, existing storage.CalendarEvent) (string, error) {
+		t.Helper()
+		invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", events), "invite-uid", "guest@example.com", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return applyCalDAVInvitation(davTestContext(t), source, credentials, invitation, existing)
+	}
+	event := func(sequence, answer string) string {
+		return strings.Replace(invitationTestEvent(sequence, "ATTENDEE;PARTSTAT="+answer+":mailto:guest.alias@example.com\r\n"+
+			"ATTENDEE;PARTSTAT=ACCEPTED:mailto:sam@example.org\r\n"+
+			"BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-PT5M\r\nSUMMARY:Hello\r\nDESCRIPTION:Hello\r\nATTENDEE:mailto:third@example.net\r\nEND:VALARM\r\n"+
+			"BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT6M\r\nATTACH:https://example.net/sound\r\nEND:VALARM\r\n"+
+			"BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Reminder\r\nATTENDEE:mailto:third@example.net\r\nEND:VALARM\r\n"),
+			"PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:guest@", "PARTSTAT="+answer+";RSVP=TRUE:mailto:guest@", 1)
+	}
+	answers := func(endpoint string) map[string]string {
+		t.Helper()
+		cal, err := ical.NewDecoder(strings.NewReader(body(endpoint))).Decode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, person := range cal.Events()[0].Props["ATTENDEE"] {
+			found[calendarReplyAddress(person.Value)] = person.Params.Get("PARTSTAT")
+		}
+		return found
+	}
+
+	endpoint, err := apply(event("0", "ACCEPTED"), storage.CalendarEvent{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"guest@example.com": "NEEDS-ACTION", "guest.alias@example.com": "NEEDS-ACTION", "sam@example.org": "ACCEPTED"}
+	if got := answers(endpoint); !maps.Equal(got, want) {
+		t.Fatalf("answers = %v, want %v", got, want)
+	}
+	saved := body(endpoint)
+	if strings.Contains(saved, "third@example.net") || strings.Contains(saved, "ACTION:EMAIL") || strings.Contains(saved, "ACTION:AUDIO") {
+		t.Fatalf("saved with the sender's alarms:\n%s", saved)
+	}
+	if strings.Count(saved, "BEGIN:VALARM") != 1 || !strings.Contains(saved, "TRIGGER:-PT15M") {
+		t.Fatalf("the reminder on the reader's devices is gone:\n%s", saved)
+	}
+
+	// A change keeps the answer the reader gave, whatever the sender says it
+	// was, unless the sender asks again.
+	reader := storage.CalendarEvent{ID: "cached", SourceID: "source", SourceProvider: "caldav", RemoteID: endpoint, ETag: `"v1"`}
+	for _, step := range []struct{ saved, sent, want string }{
+		{"DECLINED", "ACCEPTED", "DECLINED"},
+		{"ACCEPTED", "ACCEPTED", "ACCEPTED"},
+		{"NEEDS-ACTION", "TENTATIVE", "NEEDS-ACTION"},
+		{"ACCEPTED", "NEEDS-ACTION", "NEEDS-ACTION"},
+	} {
+		request, _ := http.NewRequest("PUT", endpoint, strings.NewReader("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n"+event("0", step.saved)+"END:VCALENDAR\r\n"))
+		if response, err := davHTTPTransport.RoundTrip(request); err != nil {
+			t.Fatal(err)
+		} else {
+			response.Body.Close()
+		}
+		if _, err := apply(event("1", step.sent), reader); err != nil {
+			t.Fatal(err)
+		}
+		if got := answers(endpoint)["guest@example.com"]; got != step.want {
+			t.Fatalf("answered %s, sender says %s: saved %s, want %s", step.saved, step.sent, got, step.want)
+		}
+	}
+}
+
+// An event organized by the reader would have the calendar server invite its
+// guests, whom the sender chose. Its organizer may be another address of the
+// reader's, which only the server knows.
+func TestInvitationOrganizedByTheReadersOtherAddressIsRefused(t *testing.T) {
+	source, credentials, body := invitationTestCalendar(t, "guest@example.com", "Guest.Alias@example.com")
+	event := strings.Replace(invitationTestEvent("0", "ATTENDEE:mailto:third@example.net\r\n"), "mailto:host@example.com", "mailto:guest.alias@example.com", 1)
+	for _, from := range []string{"guest.alias@example.com", "someone@example.net"} {
+		invitation, err := readMailInvitation(invitationTestMail(from, "REQUEST", event), "invite-uid", "guest@example.com", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var refusal calendarInvitationRefusal
+		if _, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation, storage.CalendarEvent{}); !errors.As(err, &refusal) || body("") != "" {
+			t.Fatalf("from %s: %v, saved %q", from, err, body(""))
+		}
 	}
 }
 

@@ -39,6 +39,11 @@ func TestShowsRemoteContentFollowsTheSettingAndItsExceptions(t *testing.T) {
 		INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('owned-spam', 'owned-account', 'Junk', 'Junk', 'spam');
 		INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (701, 'owned-spam', 9);
 		DELETE FROM message_folder_state WHERE message_id = 701 AND folder_id = 'owned-inbox'`
+	// A shared mailbox's folders keep the role "custom".
+	const moveToSharedJunk = moveToSpam + `;
+		UPDATE folders SET role = 'custom', shared_mailbox = 'team@example.com', shared_role = 'junk' WHERE id = 'owned-spam'`
+	const moveToSharedInbox = moveToSpam + `;
+		UPDATE folders SET role = 'custom', shared_mailbox = 'team@example.com', shared_role = 'inbox' WHERE id = 'owned-spam'`
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, db *DB)
@@ -50,6 +55,8 @@ func TestShowsRemoteContentFollowsTheSettingAndItsExceptions(t *testing.T) {
 		{"blocked sender", func(t *testing.T, db *DB) { always(t, db, "default"); block(t, db) }, false},
 		{"message allowed after blocking its sender", func(t *testing.T, db *DB) { block(t, db); allow(t, db) }, true},
 		{"spam", func(t *testing.T, db *DB) { always(t, db, "default"); exec(t, db, moveToSpam) }, false},
+		{"a shared mailbox's junk", func(t *testing.T, db *DB) { always(t, db, "default"); exec(t, db, moveToSharedJunk) }, false},
+		{"a shared mailbox's inbox", func(t *testing.T, db *DB) { always(t, db, "default"); exec(t, db, moveToSharedInbox) }, true},
 		{"message allowed in spam", func(t *testing.T, db *DB) { exec(t, db, moveToSpam); allow(t, db) }, true},
 		{"no sender", func(t *testing.T, db *DB) {
 			always(t, db, "default")

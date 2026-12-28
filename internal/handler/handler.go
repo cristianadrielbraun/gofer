@@ -2337,14 +2337,14 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 	if strings.Contains(s, ">"+i18n.CalendarOnlyBody+"<") {
 		s = strings.Replace(s, ">"+i18n.CalendarOnlyBody+"<", ">"+template.HTMLEscapeString(i18n.T(ctx, "mail.calendar_only_body"))+"<", 1)
 	}
-	lower := strings.ToLower(s)
+	lower := lowerASCII(s)
 	if strings.Contains(lower, "<html") && !hasLeadingHTMLDoctype(s) {
 		// Full email documents often omit a doctype. Without one, browsers use
 		// quirks mode, where percentage heights on nested elements can resolve
 		// against the viewport and make the iframe resize itself repeatedly.
 		// Fragments already receive a standards doctype in the wrapper below.
 		s = emailBodyAlmostStandardsDoctype + s
-		lower = strings.ToLower(s)
+		lower = lowerASCII(s)
 	}
 	isDark := theme == "dark"
 	// Mobile uses a bounded iframe. Desktop measures its content height.
@@ -2411,7 +2411,7 @@ func buildBodyDocument(ctx context.Context, body []byte, resizeScript []byte, th
 		} else {
 			s = baseStyles + s
 		}
-		lowerAfter := strings.ToLower(s)
+		lowerAfter := lowerASCII(s)
 		if idx := strings.LastIndex(lowerAfter, "</body>"); idx != -1 {
 			if isDark {
 				injection = nonced(buildDarkModeScript(bgColor, fgColor)) + injection
@@ -4432,6 +4432,14 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 			break
 		}
 	}
+	if current := auth.GetCurrentSession(ctx); current != nil && !data.CanRevokeOtherSessions {
+		// A device keeps its notifications when its session runs out of time.
+		if data.CanRevokeOtherSessions, err = h.db.OtherWebPushDevices(ctx, user.ID, current.ID); err != nil {
+			log.Printf("load notification devices for security settings: %v", err)
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
+		}
+	}
 	data.SignOutEndsAIAccess = h.mcpEnabled()
 	for _, path := range []string{
 		passwordChangePath, securityStepUpPath, securityTOTPStartPath, securityTOTPConfirmPath,
@@ -5061,9 +5069,15 @@ func (h *Handler) handleSavePushSubscription(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// The device gets notifications for as long as this sign-in stands.
+	sessionID := ""
+	if session := auth.GetCurrentSession(r.Context()); session != nil {
+		sessionID = session.ID
+	}
 	if err := h.db.SaveWebPushSubscription(r.Context(), storage.WebPushSubscription{
 		Endpoint:  req.Endpoint,
 		UserID:    h.userID(r.Context()),
+		SessionID: sessionID,
 		P256DH:    req.Keys.P256DH,
 		Auth:      req.Keys.Auth,
 		UserAgent: r.UserAgent(),
@@ -6776,12 +6790,17 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 
 // composeSourceCIDReferences turns the quoted message's inline parts back
 // from their Gofer addresses to cid: references, which compose attaches
-// again. A Gofer address would reach the recipient as a broken link.
+// again. A Gofer address would reach the recipient as a broken link. The
+// sender chooses the Content-IDs, so each is cleaned, in inlineImages too, as
+// it is when the reply is sent, and written as text: one with quotes or tags
+// in it could otherwise add to the HTML, which was already sanitized.
 func composeSourceCIDReferences(body string, messageID int64, inlineImages []composeSourceAttachment) string {
-	for _, att := range inlineImages {
-		local := inlineContentURL(messageID, att.ContentID)
-		body = strings.ReplaceAll(body, local, "cid:"+att.ContentID)
-		body = strings.ReplaceAll(body, html.EscapeString(local), "cid:"+html.EscapeString(att.ContentID))
+	for i := range inlineImages {
+		local := inlineContentURL(messageID, inlineImages[i].ContentID)
+		inlineImages[i].ContentID = cleanContentID(inlineImages[i].ContentID)
+		reference := "cid:" + html.EscapeString(inlineImages[i].ContentID)
+		body = strings.ReplaceAll(body, local, reference)
+		body = strings.ReplaceAll(body, html.EscapeString(local), reference)
 	}
 	return body
 }
@@ -6981,6 +7000,27 @@ func contactsToAddressList(contacts []models.Contact) string {
 		parts = append(parts, message.FormatAddress(c.Name, c.Email))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// contactAddresses reads each contact as one address to send to. Those
+// without an address are left out, as contactsToAddressList leaves them out,
+// and one whose address isn't a single address is an error.
+func contactAddresses(contacts []models.Contact) ([]*netmail.Address, error) {
+	var addresses []*netmail.Address
+	for _, c := range contacts {
+		if c.Email == "" {
+			continue
+		}
+		parsed, err := message.ParseAddressList(message.FormatAddress(c.Name, c.Email))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed) != 1 {
+			return nil, fmt.Errorf("%q is not one address", c.Email)
+		}
+		addresses = append(addresses, parsed[0])
+	}
+	return addresses, nil
 }
 
 // composeRecipients reads who the message in the compose form goes to. One

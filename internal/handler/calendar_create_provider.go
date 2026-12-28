@@ -446,7 +446,7 @@ func createCalDAVCalendarEvent(ctx context.Context, source storage.CalendarSourc
 		if err != nil || len(raw) > calDAVResponseLimit {
 			return calendar.RemoteEvent{}, fmt.Errorf("could not confirm previous CalDAV creation")
 		}
-		decoded, err := ical.NewDecoder(bytes.NewReader(raw)).Decode()
+		decoded, err := decodeNextCalendar(ical.NewDecoder(bytes.NewReader(raw)))
 		if err != nil || len(decoded.Events()) != 1 {
 			return calendar.RemoteEvent{}, fmt.Errorf("could not confirm previous CalDAV creation")
 		}
@@ -486,7 +486,7 @@ func createCalDAVCalendarEvent(ctx context.Context, source storage.CalendarSourc
 	// normal REPORT read path remains strict about requiring server expansion.
 	var recurrence []byte
 	if draft.Recurrence != nil {
-		decoded, decodeErr := ical.NewDecoder(strings.NewReader(body)).Decode()
+		decoded, decodeErr := decodeNextCalendar(ical.NewDecoder(strings.NewReader(body)))
 		if decodeErr != nil || len(decoded.Events()) != 1 {
 			return calendar.RemoteEvent{}, fmt.Errorf("could not confirm the CalDAV series")
 		}

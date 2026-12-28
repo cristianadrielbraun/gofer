@@ -141,6 +141,31 @@ func TestAccountChangesTestUsesTheSavedPasswordAndSavesNothing(t *testing.T) {
 	}
 }
 
+// An edit can't make an account another type, which would let its saved
+// password go to servers it wasn't saved for. Nothing changes.
+func TestAccountEditKeepsTheAccountsType(t *testing.T) {
+	h, _ := newAccountOwnershipTestHandler(t)
+	form := url.Values{
+		"provider": {"dav"}, "email_address": {"owner@example.com"}, "display_name": {"Owner"}, "username": {"owner@example.com"},
+		"imap_host": {"imap.other.example"}, "smtp_host": {"smtp.other.example"}, "auth_method": {"plain"},
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/accounts/victim-account", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetPathValue("id", "victim-account")
+	rec := httptest.NewRecorder()
+	h.handleUpdateAccount(rec, ownerRequest(r))
+	if !strings.Contains(rec.Body.String(), "connection method is not available") {
+		t.Fatalf("edit as another type = %d %s, want it refused", rec.Code, rec.Body.String())
+	}
+	data, err := h.accountStore.GetEditData(t.Context(), "victim-account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Provider != "imap" || data.IMAPHost != "127.0.0.1" || data.SMTPHost != "127.0.0.1" {
+		t.Fatalf("account after a refused edit = %q, %q, %q", data.Provider, data.IMAPHost, data.SMTPHost)
+	}
+}
+
 // A blank password keeps the saved one only for the servers it was saved for,
 // so testing other servers with it is refused before anything connects,
 // and typing the password again tests them.

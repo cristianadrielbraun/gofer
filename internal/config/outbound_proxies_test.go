@@ -101,11 +101,26 @@ func TestSaveOutboundProxyKeepsOrReplacesThePassword(t *testing.T) {
 	}
 
 	// Editing other fields without a password keeps the saved one.
-	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{ID: id, Name: "Office", Type: "http", Host: "proxy2.example.test", Port: 8080, Username: "ana"}, "admin"); err != nil {
+	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{ID: id, Name: "Head office", Type: "HTTP", Host: "Proxy.Example.test", Port: 3128, Username: "ana"}, "admin"); err != nil {
 		t.Fatal(err)
 	}
 	if got := password(); got != "first" {
 		t.Fatalf("password after an edit = %q, want it kept", got)
+	}
+	// Another server never gets it: the password has to be entered again.
+	for _, input := range []OutboundProxyInput{
+		{Type: "http", Host: "proxy2.example.test", Port: 3128},
+		{Type: "http", Host: "proxy.example.test", Port: 8080},
+		{Type: "socks5", Host: "proxy.example.test", Port: 3128},
+	} {
+		input.ID, input.Name, input.Username = id, "Office", "ana"
+		if _, err := store.SaveOutboundProxy(ctx, input, "admin"); !errors.Is(err, ErrOutboundProxyPasswordNeeded) {
+			t.Fatalf("move to %s %s:%d without the password = %v", input.Type, input.Host, input.Port, err)
+		}
+		p, err := store.ResolveProxyChoice(ctx, "", id)
+		if err != nil || p.Type != "http" || !strings.EqualFold(p.Host, "proxy.example.test") || p.Port != 3128 || p.Password != "first" {
+			t.Fatalf("proxy after a refused move = %+v, %v", p, err)
+		}
 	}
 	if _, err := store.SaveOutboundProxy(ctx, OutboundProxyInput{ID: id, Name: "Office", Type: "http", Host: "proxy2.example.test", Port: 8080, Username: "ana", Password: stringPointer("second")}, "admin"); err != nil {
 		t.Fatal(err)

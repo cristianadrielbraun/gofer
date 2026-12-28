@@ -34,15 +34,23 @@ type SyncResult struct {
 	// SELECT and the FETCH looks the same, which is rare and only costs
 	// the account a few more checks.
 	StaleUIDNext bool
+	// Gone are the UIDs FolderSyncOptions.Saved returned that the server no
+	// longer has.
+	Gone []uint32
 }
 
 // FolderSyncOptions controls a full mailbox sync. OnTotal is called after
 // the server's UID SEARCH has produced the real mailbox size and before the
 // first fetch starts. It is intentionally separate from the message-batch
 // callback so callers do not have to infer totals from an empty batch.
+//
+// Saved, when set, is called with the folder's UIDVALIDITY before anything is
+// listed. It returns the UIDs that are saved already, which are not fetched
+// again. An error ends the sync.
 type FolderSyncOptions struct {
 	ChunkSize int
 	OnTotal   func(total int)
+	Saved     func(uidValidity uint32) ([]uint32, error)
 }
 
 type messageDateCandidates struct {
@@ -141,19 +149,26 @@ func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, op
 	}
 	defer c.unselect()
 
+	result := &SyncResult{
+		UIDValidity: uint32(selectData.UIDValidity),
+	}
+	// Read before the server's list, so a message saved in the folder
+	// meanwhile can't look like one the server removed.
+	var saved []uint32
+	if options.Saved != nil {
+		if saved, err = options.Saved(result.UIDValidity); err != nil {
+			return result, fmt.Errorf("saved messages of %s: %w", remoteName, err)
+		}
+	}
+
 	if selectData.NumMessages == 0 {
 		if options.OnTotal != nil {
 			options.OnTotal(0)
 		}
-		return &SyncResult{
-			UIDValidity: uint32(selectData.UIDValidity),
-			NumMessages: 0,
-		}, nil
+		result.Gone = saved
+		return result, nil
 	}
 
-	result := &SyncResult{
-		UIDValidity: uint32(selectData.UIDValidity),
-	}
 	uids, err := c.listAllUIDs(remoteName)
 	if err != nil {
 		return result, err
@@ -162,6 +177,7 @@ func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, op
 	if options.OnTotal != nil {
 		options.OnTotal(len(uids))
 	}
+	uids, result.Gone, result.HighestUID = compareSaved(uids, saved)
 	if len(uids) == 0 {
 		return result, nil
 	}
@@ -257,6 +273,34 @@ func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, op
 		return result, fmt.Errorf("callback: %w", err)
 	}
 	return result, nil
+}
+
+// compareSaved splits what the server lists from what is saved: the UIDs still
+// missing, the saved ones that are gone from the server, and the highest saved
+// one that isn't.
+func compareSaved(listed []imap.UID, saved []uint32) (missing []imap.UID, gone []uint32, highest uint32) {
+	if len(saved) == 0 {
+		return listed, nil, 0
+	}
+	onServer := make(map[uint32]bool, len(listed))
+	for _, uid := range listed {
+		onServer[uint32(uid)] = true
+	}
+	have := make(map[uint32]bool, len(saved))
+	for _, uid := range saved {
+		have[uid] = true
+		if onServer[uid] {
+			highest = max(highest, uid)
+		} else {
+			gone = append(gone, uid)
+		}
+	}
+	for _, uid := range listed {
+		if !have[uint32(uid)] {
+			missing = append(missing, uid)
+		}
+	}
+	return missing, gone, highest
 }
 
 func (c *Client) SyncFolderIncremental(ctx context.Context, folderID, remoteName string, highestUID, expectedUIDValidity uint32, fn func([]storage.SyncMessage) error) (*SyncResult, error) {

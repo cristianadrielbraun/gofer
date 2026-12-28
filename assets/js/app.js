@@ -18660,10 +18660,14 @@ function updateCalendarSyncPresentation() {
     node.dataset.calendarSourceError = state.error || ""
     node.dataset.calendarLastSynced = state.last_synced_at || ""
     node.dataset.calendarNextAttempt = state.next_attempt_at || ""
-    var iconState = state.state === "ok" && !state.last_synced_at ? "pending" : state.state
+    // A calendar that synced has the names of the events it couldn't read as
+    // its error.
+    var unread = state.state === "ok" && state.last_synced_at ? state.error : ""
+    var iconState = unread ? "unread" : state.state === "ok" && !state.last_synced_at ? "pending" : state.state
     node.querySelectorAll("[data-calendar-source-sync-icon]").forEach(function (icon) { icon.hidden = icon.dataset.calendarSourceSyncIcon !== iconState })
     var title = state.state === "syncing" ? goferT("js.calendar.sync.refreshing_one") : state.state === "failed" ?
-      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : state.last_synced_at ?
+      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : unread ?
+      goferT("js.calendar.sync.unread_events", { time: formatCalendarSyncTime(state.last_synced_at, true), events: unread }) : state.last_synced_at ?
       goferT("js.calendar.sync.last", { time: formatCalendarSyncTime(state.last_synced_at, true) }) : goferT("js.calendar.sync.waiting")
     if (state.state === "failed" && state.next_attempt_at) title += " " + goferT("js.calendar.sync.retrying_at", { time: formatCalendarSyncTime(state.next_attempt_at, false) })
     node.title = title
@@ -21347,6 +21351,49 @@ function _sanitizeComposeImageStyle(style) {
   return out.join("; ")
 }
 
+// _splitComposeStyle splits a style into its declarations the way a browser
+// does: a ";" inside quoted text, brackets or a comment doesn't end one, so
+// text can't turn into a declaration of its own. One the style leaves open,
+// or whose quoted text breaks off, is left out: it would take in whatever is
+// written after it.
+function _splitComposeStyle(style) {
+  var text = String(style || "")
+  var parts = []
+  var part = ""
+  var quote = ""
+  var depth = 0
+  var broken = false
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charAt(i)
+    if (c === "\\") {
+      if (i + 1 >= text.length) broken = true
+      part += c + text.charAt(++i)
+    } else if (quote) {
+      part += c
+      if (c === quote) quote = ""
+      else if (/[\n\r\f]/.test(c)) {
+        quote = ""
+        broken = true
+      }
+    } else if (!depth && c === "/" && text.charAt(i + 1) === "*") {
+      var end = text.indexOf("*/", i + 2)
+      i = end < 0 ? text.length : end + 1
+      part += " "
+    } else if (c === ";" && !depth) {
+      if (!broken) parts.push(part)
+      part = ""
+      broken = false
+    } else {
+      if (c === '"' || c === "'") quote = c
+      else if (c === "(") depth++
+      else if (c === ")" && depth) depth--
+      part += c
+    }
+  }
+  if (!quote && !depth && !broken) parts.push(part)
+  return parts
+}
+
 function _sanitizeComposeStyle(style) {
   var safe = []
   var allowed = {
@@ -21360,7 +21407,7 @@ function _sanitizeComposeStyle(style) {
     "text-align": true, "text-decoration": true, "text-transform": true, "vertical-align": true, "white-space": true,
     "width": true, "word-break": true, "word-wrap": true
   }
-  String(style || "").split(";").forEach(function (part) {
+  _splitComposeStyle(style).forEach(function (part) {
     var idx = part.indexOf(":")
     if (idx <= 0) return
     var prop = part.slice(0, idx).trim().toLowerCase()
@@ -21376,7 +21423,7 @@ function _sanitizeComposeStyle(style) {
 function _mergeComposeStyle(el, styleText) {
   var safeStyle = _sanitizeComposeStyle(styleText)
   if (!safeStyle) return
-  var existing = el.getAttribute("style") || ""
+  var existing = _splitComposeStyle(el.getAttribute("style")).join(";").trim()
   el.setAttribute("style", existing ? existing + "; " + safeStyle : safeStyle)
 }
 
@@ -26274,13 +26321,21 @@ function composeAddress(name, email) {
 // composeRecipientAddress is an address for a recipient field: like
 // composeAddress, but a name with a comma, an "@" or another character an
 // address list gives a meaning to is quoted, and a name that is just the
-// address is left out, so the list reads back as the same people. Mirrors
+// address is left out, so the list reads back as the same people. The part of
+// the address before the "@" gets back the quotes it needs, as in
+// "ana, sam"@example.com, or the list would read it as two addresses. Mirrors
 // message.FormatAddress on the server.
 function composeRecipientAddress(name, email) {
   email = String(email || "").trim()
   name = String(name || "").trim()
   if (!email) return ""
-  if (!name || name.toLowerCase() === email.toLowerCase()) return email
+  if (name.toLowerCase() === email.toLowerCase()) name = ""
+  var at = email.lastIndexOf("@")
+  var local = email.slice(0, Math.max(at, 0))
+  if (local && !/^[^\s()<>\[\]:;@\\,."]+(?:\.[^\s()<>\[\]:;@\\,."]+)*$/.test(local) && !/^"(?:[^"\\]|\\.)*"$/.test(local)) {
+    email = '"' + local.replace(/[\\"]/g, "\\$&") + '"' + email.slice(at)
+  }
+  if (!name) return email
   if (/[()<>\[\]:;@\\,."]/.test(name) && !/^"(?:[^"\\]|\\.)*"$/.test(name)) {
     name = '"' + name.replace(/[\\"]/g, "\\$&") + '"'
   }
@@ -26411,9 +26466,12 @@ function composeSourceRemoteAllowed(source) {
   return !!(frame && frame.dataset.remoteLoaded === "true")
 }
 
-// _composeHoldRemoteImages keeps a quoted message's remote images out of the
-// editor, so nothing loads from the sender, until the user includes them.
-function _composeHoldRemoteImages(html) {
+// _composeHoldRemoteContent keeps what a quoted message would load from the
+// sender out of the editor. Remote images wait until the user includes them;
+// styles that load something are removed. It reads the styles as the browser
+// does, and runs on the quote as the editor gets it, so nothing done to the
+// quote before can bring an address back.
+function _composeHoldRemoteContent(html) {
   var template = document.createElement("template")
   template.innerHTML = html || ""
   var imgs = template.content.querySelectorAll("img")
@@ -26425,6 +26483,14 @@ function _composeHoldRemoteImages(html) {
     imgs[i].setAttribute("data-compose-remote-src", remote)
     imgs[i].removeAttribute("data-remote-src")
     imgs[i].removeAttribute("src")
+  }
+  var styled = template.content.querySelectorAll("[style]")
+  for (var s = 0; s < styled.length; s++) {
+    var style = styled[s].style
+    for (var p = style.length - 1; p >= 0; p--) {
+      if (/(?:url|src|image|image-set|cross-fade)\s*\(/i.test(style.getPropertyValue(style[p]))) style.removeProperty(style[p])
+    }
+    if (!styled[s].getAttribute("style")) styled[s].removeAttribute("style")
   }
   return template.innerHTML
 }
@@ -26458,8 +26524,8 @@ function _composeDropImageRefs(html) {
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
   if (raw) raw = _composeDropImageRefs(raw)
-  if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
+  if (html && !composeSourceRemoteAllowed(source)) html = _composeHoldRemoteContent(html)
   if (html && html.trim()) return html
   return _composePlainToHTML(source.body || "")
 }

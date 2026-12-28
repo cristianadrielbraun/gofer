@@ -111,6 +111,7 @@ func TestJMAPSentCopyIDLeavesTheReceivedCopyAlone(t *testing.T) {
 		if err := db.AddPrivateTargetException(t.Context(), "http", endpoint.Host, endpoint.Port, "fixture"); err != nil {
 			t.Fatal(err)
 		}
+		setTestAccountType(t, h, "owner", "victim-account", "jmap")
 		if err := h.accountStore.UpdateAccount(t.Context(), "victim-account", &models.CreateAccountRequest{
 			Provider: "jmap", JMAPSessionURL: server.URL + "/.well-known/jmap", Username: "owner@example.com", Password: "secret",
 		}); err != nil {

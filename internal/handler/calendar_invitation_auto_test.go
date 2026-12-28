@@ -141,7 +141,7 @@ func TestMailInvitationWithWindowsZone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := encodeCalendarReply(calendarInvitationResource(invitation))
+	body, err := encodeCalendarReply(calendarInvitationResource(invitation, nil, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

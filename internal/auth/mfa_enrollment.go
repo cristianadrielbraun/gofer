@@ -92,6 +92,11 @@ func sameMFAEnrollmentDraft(left, right *mfaEnrollmentDraft) bool {
 	return true
 }
 
+// preparePrimaryMFAContinuation prepares the second step after
+// primaryMethod: the authenticator app's code, or, for someone without the
+// app, setting it up. Someone who has a passkey and no app can only set the
+// app up after signing in with the passkey; any other way is
+// ErrPasskeySignInRequired.
 func (m *Manager) preparePrimaryMFAContinuation(
 	ctx context.Context,
 	queryer authenticationPolicyQueryer,
@@ -115,6 +120,11 @@ func (m *Manager) preparePrimaryMFAContinuation(
 	}
 	if ready {
 		return challenge, draft, nil
+	}
+	if needsPasskey, err := m.needsPasskeySignIn(ctx, queryer, userID, primaryMethod); err != nil {
+		return nil, nil, err
+	} else if needsPasskey {
+		return nil, nil, ErrPasskeySignInRequired
 	}
 	var accountName string
 	if err := queryer.QueryRowContext(ctx, `
@@ -154,6 +164,13 @@ func (m *Manager) requireMFAContinuationAuthenticatorState(
 	}
 	if (draft.Enrollment == nil) != ready {
 		return ErrMFAEnrollmentStateChanged
+	}
+	if draft.Enrollment != nil {
+		if needsPasskey, err := m.needsPasskeySignIn(ctx, queryer, userID, draft.PrimaryMethod); err != nil {
+			return err
+		} else if needsPasskey {
+			return ErrMFAEnrollmentStateChanged
+		}
 	}
 	return nil
 }

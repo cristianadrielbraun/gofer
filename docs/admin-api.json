@@ -507,7 +507,7 @@
       "post": {
         "operationId": "signOutUser",
         "summary": "Sign someone out everywhere",
-        "description": "Ends every session they have. They can sign in again straight away.",
+        "description": "Ends every session they have, and the AI apps and access tokens they connected stop working. They can sign in again straight away.",
         "parameters": [
           {
             "$ref": "#/components/parameters/id"
@@ -515,7 +515,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The person now; changed is false when they had no sessions.",
+            "description": "The person now; changed is false when they had no sessions and no AI apps or access tokens.",
             "content": {
               "application/json": {
                 "schema": {

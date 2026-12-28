@@ -122,6 +122,12 @@ func TestDAVSetupSendsASavedPasswordOnlyToTheAccountsServers(t *testing.T) {
 			t.Errorf("%s with the mailbox password on another server: %d %s, want it refused", name, rec.Code, rec.Body.String())
 		}
 	}
+	// Nor can a save name it as the server while the address books are still
+	// on the account's own.
+	ownBook := url.Values{"use_account_credentials": {"1"}, "base_url": {other}, "addressbook_url": {f.server.URL + "/books/alice/"}}
+	if rec := post("/contacts/sync", ownBook, f.h.handleUserSaveAccountContactSync); !strings.Contains(rec.Body.String(), "Enter the password again") {
+		t.Errorf("contacts save with only the server moved: %d %s, want it refused", rec.Code, rec.Body.String())
+	}
 	if hits.Load() != 0 {
 		t.Fatalf("the other server got %d requests with the saved password", hits.Load())
 	}
@@ -198,12 +204,61 @@ func TestSharedDAVSetupSendsASavedPasswordOnlyToTheAccountsServers(t *testing.T)
 	}
 }
 
+// Saving contacts settings only connects to the address books, but the server's
+// own address needs the password typed again as well when it is a new one: it
+// would count as one of the account's servers from then on.
+func TestSavingContactsWithANewServerNeedsThePassword(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+		_, _ = w.Write([]byte(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>`))
+	}))
+	t.Cleanup(server.Close)
+	h, _ := newAccountOwnershipTestHandler(t)
+	allowLocalDAVServers(t)
+	account, err := h.accountStore.CreateAccount(t.Context(), "owner", &models.CreateAccountRequest{
+		Provider: "imap", AuthMethod: "plain", EmailAddress: "alex@example.com", DisplayName: "Alex",
+		IMAPHost: "127.0.0.1", IMAPPort: 993, IMAPTLSMode: "tls", SMTPHost: "smtp.example.com", SMTPPort: 465, SMTPTLSMode: "tls",
+		Username: "alex@example.com", Password: "saved-secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(form url.Values) (string, string) {
+		t.Helper()
+		form.Set("addressbook_url", server.URL+"/books/alex/")
+		r := httptest.NewRequest(http.MethodPost, "/api/accounts/"+account.ID+"/contacts/sync", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.SetPathValue("id", account.ID)
+		rec := httptest.NewRecorder()
+		h.handleSaveAccountContactSync(rec, ownerRequest(r))
+		data, err := h.accountStore.GetEditData(t.Context(), account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.Body.String(), data.ContactSync.BaseURL
+	}
+	other := strings.Replace(server.URL, "127.0.0.1", "localhost", 1) + "/dav/"
+
+	if body, saved := save(url.Values{"use_account_credentials": {"1"}, "base_url": {other}}); !strings.Contains(body, "Enter the password again") || saved != "" {
+		t.Fatalf("new server without the password: saved %q, %s", saved, body)
+	}
+	if body, saved := save(url.Values{"use_account_credentials": {"1"}, "base_url": {server.URL}}); saved != server.URL {
+		t.Fatalf("the account's own server: saved %q, %s", saved, body)
+	}
+	if body, saved := save(url.Values{"username": {"alex"}, "password": {"typed"}, "base_url": {other}}); saved != other {
+		t.Fatalf("new server with the password typed: saved %q, %s", saved, body)
+	}
+}
+
 // A saved password goes to the listed hosts by name, and an iCloud account's
 // to Apple's servers under icloud.com, where each person's are.
 func TestSavedPasswordHostMatching(t *testing.T) {
 	icloud := withSavedPasswordHosts(t.Context(), accountServerHosts(models.EditAccountData{Provider: "imap", AuthMethod: "plain", IMAPHost: "imap.mail.me.com", SMTPHost: "smtp.mail.me.com"}))
 	other := withSavedPasswordHosts(t.Context(), accountServerHosts(models.EditAccountData{Provider: "imap", AuthMethod: "plain", IMAPHost: "imap.example.com", SMTPHost: "smtp.example.com",
 		ContactSync: models.ContactSyncConfig{BaseURL: "https://dav.example.com/carddav/"}}))
+	jmap := withSavedPasswordHosts(t.Context(), accountServerHosts(models.EditAccountData{Provider: "jmap", AuthMethod: "plain", JMAPSessionURL: "https://jmap.example.com/session",
+		ContactSync:  models.ContactSyncConfig{Provider: "jmap", AddressBooks: []models.ContactAddressBook{{URL: "book.example"}}},
+		CalendarSync: models.CalendarSyncConfig{Protocol: "jmap", Sources: []models.CalendarSource{{RemoteID: "https://calendar.example/1"}}}}))
 	for _, tt := range []struct {
 		ctx     context.Context
 		host    string
@@ -217,6 +272,10 @@ func TestSavedPasswordHostMatching(t *testing.T) {
 		{other, "dav.example.com", true},
 		{other, "carddav.example.com", false},
 		{other, "p63-caldav.icloud.com", false},
+		{jmap, "jmap.example.com", true},
+		// JMAP address books and calendars have IDs, whatever they look like.
+		{jmap, "book.example", false},
+		{jmap, "calendar.example", false},
 		{t.Context(), "anywhere.example", true},
 	} {
 		if err := checkSavedPasswordHost(tt.ctx, tt.host); (err == nil) != tt.allowed {

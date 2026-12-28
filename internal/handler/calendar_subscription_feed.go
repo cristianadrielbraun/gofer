@@ -218,7 +218,7 @@ func calendarFeedColor(color string) string {
 // calendarFeedEvents reads a feed's events that overlap the window, with
 // recurring ones expanded into their dates. An event Gofer can't read is
 // left out rather than failing the whole calendar, unless none can be read.
-func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
+func calendarFeedEvents(ctx context.Context, feed calendarFeed, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, error) {
 	if feed.timezone != "" {
 		if zone, err := time.LoadLocation(calendarFeedZoneName(feed.timezone)); err == nil && zone.String() != "Local" {
 			location = zone // For times written without a zone.
@@ -269,10 +269,11 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 			events = append(events, occurrence.remote)
 		}
 	}
+	budget := newCalendarReadBudget(ctx)
 	for _, uid := range order {
 		entry := byUID[uid]
 		if entry.master != nil {
-			occurrences, err := expandCalendarSeries(append([]ical.Event{*entry.master}, entry.changed...), uid, "", start, end, location)
+			occurrences, err := expandCalendarSeries(budget, append([]ical.Event{*entry.master}, entry.changed...), uid, "", start, end, location)
 			if err != nil {
 				failed++
 				continue
@@ -283,7 +284,7 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 		}
 		// Only some dates of a series, such as an invitation to them.
 		for _, component := range entry.changed {
-			occurrences, err := expandCalendarSeries([]ical.Event{component}, uid, "", start, end, location)
+			occurrences, err := expandCalendarSeries(budget, []ical.Event{component}, uid, "", start, end, location)
 			if err != nil {
 				failed++
 				continue
@@ -292,42 +293,51 @@ func calendarFeedEvents(feed calendarFeed, start, end time.Time, location *time.
 			add(occurrences)
 		}
 	}
+	if err := budget.spent(); err != nil {
+		return nil, err
+	}
 	if read == 0 && (failed > 0 || total > 0) {
 		return nil, errCalendarFeedEvents
-	}
-	if len(events) > calendarSyncMaxEvents {
-		return nil, fmt.Errorf("the calendar has more than %d events in the dates Gofer keeps", calendarSyncMaxEvents)
 	}
 	sort.SliceStable(events, func(i, j int) bool { return events[i].RemoteID < events[j].RemoteID })
 	return events, nil
 }
 
-// calendarFeedFixZones rewrites time zone names Go doesn't know into ones it
-// does: Outlook publishes Windows names such as "W. Europe Standard Time",
-// and some apps prefix the IANA name, as in "/mozilla.org/20050126_1/Europe/Berlin".
-// A name that still can't be read is dropped, so the time is read in the
-// calendar's own zone instead of failing.
+// calendarFeedFixZones is calendarFixZones, except that a name that still
+// can't be read is dropped, so the time is read in the calendar's own zone
+// instead of failing.
 func calendarFeedFixZones(component *ical.Component) {
-	for name, props := range component.Props {
-		switch name {
-		case ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceID, ical.PropExceptionDates, ical.PropRecurrenceDates, ical.PropDue:
-		default:
-			continue
-		}
-		for i := range props {
-			zone := props[i].Params.Get(ical.ParamTimezoneID)
-			if zone == "" {
-				continue
+	calendarFixZones(component)
+	for name := range component.Props {
+		for _, prop := range calendarZonedProps(component, name) {
+			if calendarFeedZoneName(prop.Params.Get(ical.ParamTimezoneID)) == "" {
+				prop.Params.Del(ical.ParamTimezoneID)
 			}
-			if fixed := calendarFeedZoneName(zone); fixed != "" {
-				if location, err := time.LoadLocation(fixed); err == nil && location.String() != "Local" {
-					props[i].Params.Set(ical.ParamTimezoneID, fixed)
-					continue
-				}
-			}
-			props[i].Params.Del(ical.ParamTimezoneID)
 		}
-		component.Props[name] = props
+	}
+}
+
+// calendarZonedProps are the component's properties of that name when it is
+// one whose time can name a time zone.
+func calendarZonedProps(component *ical.Component, name string) []ical.Prop {
+	switch name {
+	case ical.PropDateTimeStart, ical.PropDateTimeEnd, ical.PropRecurrenceID, ical.PropExceptionDates, ical.PropRecurrenceDates, ical.PropDue:
+		return component.Props[name]
+	}
+	return nil
+}
+
+// calendarFixZones rewrites time zone names Go doesn't know into ones it
+// does: Outlook writes Windows names such as "W. Europe Standard Time", and
+// some apps prefix the IANA name, as in "/mozilla.org/20050126_1/Europe/Berlin".
+// Any other name is left as it is.
+func calendarFixZones(component *ical.Component) {
+	for name := range component.Props {
+		for _, prop := range calendarZonedProps(component, name) {
+			if fixed := calendarFeedZoneName(prop.Params.Get(ical.ParamTimezoneID)); fixed != "" {
+				prop.Params.Set(ical.ParamTimezoneID, fixed)
+			}
+		}
 	}
 }
 
@@ -381,7 +391,7 @@ func listCalendarFeedEvents(ctx context.Context, source storage.CalendarSource, 
 		return calendar.EventPage{}, err
 	}
 	location := query.WindowStart.Location()
-	events, err := calendarFeedEvents(feed, query.WindowStart, query.WindowEnd, location)
+	events, err := calendarFeedEvents(ctx, feed, query.WindowStart, query.WindowEnd, location)
 	if err != nil {
 		return calendar.EventPage{}, err
 	}

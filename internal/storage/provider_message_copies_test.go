@@ -305,16 +305,16 @@ func TestProviderContentIsFetchedThroughALiveCopy(t *testing.T) {
 	db := newContactsTestDB(t)
 	msgID := seedSelfSentCopies(t, db)
 	snapshot, err := db.GetMessageContentSnapshotForUser(ctx, "default", msgID)
-	if err != nil || snapshot.RemoteMessageID != "email-inbox" {
-		t.Fatalf("content snapshot = %+v, %v; want the Inbox copy", snapshot, err)
+	if err != nil || snapshot.RemoteMessageID != "email-sent" {
+		t.Fatalf("content snapshot = %+v, %v; want the Sent copy, stored first", snapshot, err)
 	}
-	// Once the Inbox copy leaves, content comes through the Sent copy.
-	if _, err := db.MarkProviderMessagesMissingFromFolder(ctx, "acc", "acc_inbox", map[string]bool{}); err != nil {
+	// Once the Sent copy leaves, content comes through the Inbox copy.
+	if _, err := db.MarkProviderMessagesMissingFromFolder(ctx, "acc", "acc_sent", map[string]bool{}); err != nil {
 		t.Fatalf("MarkProviderMessagesMissingFromFolder() error = %v", err)
 	}
 	snapshot, err = db.GetMessageContentSnapshotForUser(ctx, "default", msgID)
-	if err != nil || snapshot.RemoteMessageID != "email-sent" {
-		t.Fatalf("content snapshot = %+v, %v; want the Sent copy", snapshot, err)
+	if err != nil || snapshot.RemoteMessageID != "email-inbox" {
+		t.Fatalf("content snapshot = %+v, %v; want the Inbox copy", snapshot, err)
 	}
 }
 

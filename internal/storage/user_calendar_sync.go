@@ -187,7 +187,7 @@ func (db *DB) ValidateUserCalendarSync(ctx context.Context, c *UserCalendarSyncC
 	return tx.Commit()
 }
 
-func (db *DB) PublishUserCalendarSync(ctx context.Context, c *UserCalendarSyncClaim, events []CalendarEvent, next time.Time, guard func(*sql.Tx, string) error) error {
+func (db *DB) PublishUserCalendarSync(ctx context.Context, c *UserCalendarSyncClaim, events []CalendarEvent, unread CalendarUnread, next time.Time, guard func(*sql.Tx, string) error) error {
 	if c == nil || guard == nil || next.IsZero() {
 		return ErrCalendarSyncChanged
 	}
@@ -213,7 +213,7 @@ func (db *DB) PublishUserCalendarSync(ctx context.Context, c *UserCalendarSyncCl
 	if err := validateUserCalendarSyncTx(ctx, tx, c, guard, true); err != nil {
 		return err
 	}
-	if err := replaceCalendarEventsTx(ctx, tx, c.source.UserID, c.source.ID, inputs, c.start, c.end); err != nil {
+	if err := replaceCalendarEventsTx(ctx, tx, c.source.UserID, c.source.ID, inputs, unread, c.start, c.end); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE calendar_sync_state SET next_attempt_at=? WHERE source_id=? AND state='ok' AND attempt_count=?`, formatDBTime(next), c.source.ID, c.attempt)
