@@ -819,6 +819,7 @@ var GoferSettings;
       scroll.toggleAttribute("data-mail-account-no-marker", _cache.mail_card_account_marker === "false");
       // The card's buttons show on hover only unless this is turned off.
       scroll.toggleAttribute("data-mail-card-actions-always", _cache.mail_card_actions_on_hover === "false");
+      scroll.toggleAttribute("data-mail-highlight-unread", _cache.mail_highlight_unread === "true");
     }
     MAIL_CARD.applyToScopes(scope, layout);
     // The card buttons whose label follows the folder (app.js).
@@ -1070,7 +1071,7 @@ var GoferSettings;
       _cache.mail_card_layout = MAIL_CARD.serialize(MAIL_CARD.normalize(_cache.mail_card_layout, _cache.mail_card_fields));
       applyMailCardSettings();
     }
-    if (key === "mail_card_date_time" || key === "mail_card_account_marker" || key === "mail_card_actions_on_hover") {
+    if (key === "mail_card_date_time" || key === "mail_card_account_marker" || key === "mail_card_actions_on_hover" || key === "mail_highlight_unread") {
       applyMailCardSettings();
     }
     if (key === "mail_card_layout") {

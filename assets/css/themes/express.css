@@ -3946,7 +3946,7 @@ html:root[data-theme="express"] :is([data-calendar-month-event], [data-calendar-
    list; the accent colour stays for the open message. */
 [data-theme="express"] [data-view-mode="table"] .mail-list-table-row:not([data-mail-selected]) > a:not(.envelope-active, [data-mail-selected]) :is([data-mail-table-cell="from"], [data-mail-table-cell="to"], [data-mail-table-cell="subject"], [data-mail-table-cell="date"]) span,
 [data-theme="express"] [data-view-mode="table"] .mail-list-table-row:not([data-mail-selected]) > a:not(.envelope-active, [data-mail-selected]) [data-thread-toggle],
-[data-theme="express"] .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card:not(.envelope-active, [data-mail-selected]) .text-primary {
+[data-theme="express"] .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card:not(.envelope-active, [data-mail-selected]) .text-unread {
   color: var(--foreground);
 }
 

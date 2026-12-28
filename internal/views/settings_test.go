@@ -1477,6 +1477,41 @@ func TestSettingsAppearanceAttachmentPosition(t *testing.T) {
 	}
 }
 
+// Highlighting unread messages is off until it is turned on.
+func TestSettingsMailOffersHighlightingUnread(t *testing.T) {
+	for _, tt := range []struct {
+		saved string
+		on    bool
+	}{{"", false}, {"false", false}, {"true", true}} {
+		var out bytes.Buffer
+		if err := SettingsComposeDisplayTab(map[string]string{"mail_highlight_unread": tt.saved}, nil).Render(context.Background(), &out); err != nil {
+			t.Fatalf("SettingsComposeDisplayTab.Render() error = %v", err)
+		}
+		markup := out.String()
+		if !strings.Contains(markup, "Highlight unread messages") {
+			t.Fatal("the list settings lack Highlight unread messages")
+		}
+		input := regexp.MustCompile(`<input[^>]*data-ui-setting-switch="mail_highlight_unread"[^>]*>`).FindString(markup)
+		if input == "" {
+			t.Fatal("the switch doesn't save mail_highlight_unread")
+		}
+		if got := regexp.MustCompile(`\schecked(\s|=|>)`).MatchString(input); got != tt.on {
+			t.Errorf("saved %q: on = %v, want %v\n%s", tt.saved, got, tt.on, input)
+		}
+	}
+}
+
+// The Unread color follows Primary in the color editor until it is changed.
+func TestThemeColorsDialogUnreadFollowsPrimary(t *testing.T) {
+	var out bytes.Buffer
+	if err := ThemeColorsDialog().Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `data-theme-colors-row="unread" data-theme-colors-follows="primary"`) {
+		t.Error("the Unread color doesn't say that it follows Primary")
+	}
+}
+
 // Mail settings offer grouping mail by conversation, on until turned off,
 // and the thread order only matters while it is on.
 func TestSettingsMailOffersConversationGrouping(t *testing.T) {

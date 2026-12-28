@@ -288,6 +288,22 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
+					<span id="mail-highlight-unread-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.highlight_unread.title") }</span>
+					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.highlight_unread.description") }</p>
+				</div>
+				<div class="w-full sm:w-44 shrink-0">
+					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
+						@switchcomp.Switch(switchcomp.Props{
+							ID:             "mail-highlight-unread",
+							Name:           "mail_highlight_unread",
+							DefaultChecked: uiSettingGet(uiSettings, "mail_highlight_unread", "false") == "true",
+							Attributes:     templ.Attributes{"aria-labelledby": "mail-highlight-unread-label", "data-ui-setting-switch": "mail_highlight_unread"},
+						})
+					}
+				</div>
+			</div>
+			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.mark_read.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.mark_read.description") }</p>
 				</div>
@@ -2997,7 +3013,7 @@ templ ThemeColorsDialog() {
 						<h4 class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ themeColorGroupName(ctx, group.Label) }</h4>
 						<div class="grid gap-x-4 gap-y-1 sm:grid-cols-2">
 							for _, v := range group.Variables {
-								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name }>
+								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name } data-theme-colors-follows={ themecolors.Follows[v.Name] }>
 									<input id={ "theme-color-" + v.Name } type="color" class="h-8 w-10 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" data-theme-colors-input={ v.Name }/>
 									<div class="min-w-0 flex-1">
 										<label for={ "theme-color-" + v.Name } class="block truncate text-sm text-foreground">{ i18n.T(ctx, "settings.theme.color."+v.Name) }</label>

@@ -9560,6 +9560,7 @@ func defaultUISettings() map[string]string {
 		"mail_card_date_time":               "false",
 		"mail_card_account_marker":          "true",
 		"mail_card_actions_on_hover":        "true",
+		"mail_highlight_unread":             "false",
 		"mail_table_columns":                "accountMarker,starred,flagColor,attachment,thread,from,to,subject,date",
 		"mail_table_column_widths":          "0.8,2,0.8,0.8,0.8,1,3,3,5,2",
 		"sidebar_account_collapsed":         "{}",

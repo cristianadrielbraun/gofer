@@ -57,6 +57,21 @@ func TestCSSKeepsModesApart(t *testing.T) {
 	}
 }
 
+// A changed Unread color applies to the whole page, and Primary leaves it be.
+func TestCSSWritesTheUnreadColor(t *testing.T) {
+	o, ok := Parse(`{"light":{"unread":"#C02040"},"dark":{"primary":"#1d4ed8"}}`)
+	if !ok {
+		t.Fatal("Parse refused the unread color")
+	}
+	css := o.CSS("minimal")
+	if !strings.Contains(css, `:not(.dark){--unread:#c02040;}`) {
+		t.Errorf("CSS lacks the unread color\n%s", css)
+	}
+	if strings.Count(css, "--unread:") != 1 {
+		t.Errorf("a changed Primary shouldn't set the unread color\n%s", css)
+	}
+}
+
 // The editor lists every color the editable styles define, and only those.
 func TestGroupsCoverThemeColors(t *testing.T) {
 	defined := regexp.MustCompile(`--([a-z-]+):\s*#[0-9a-fA-F]{6}\s*;`)
@@ -88,6 +103,13 @@ func TestGroupsCoverThemeColors(t *testing.T) {
 			}
 		}
 		for name := range known {
+			// A color that follows another works only while no style defines it.
+			if Follows[name] != "" {
+				if strings.Contains(css, "--"+name+":") {
+					t.Errorf("%s defines --%s, which should follow --%s", style, name, Follows[name])
+				}
+				continue
+			}
 			if !seen[name] {
 				t.Errorf("the editor lists --%s, which %s does not define", name, style)
 			}
