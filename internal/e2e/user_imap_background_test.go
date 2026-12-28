@@ -290,6 +290,8 @@ func TestUserIMAPBackgroundBurstDuringBlockedSyncPreservesFollowUp(t *testing.T)
 	s.idleSupported = true
 	startBackgroundIMAP(t, f, s, mail.UserIMAPBackgroundOptions{PollInterval: time.Hour, MaxIdleWatchers: 2})
 	waitUserIMAP(t, func() bool { return len(s.idlePeers("alice")) == 1 })
+	// Bob's first sync runs on its own, and his mail is counted at the end.
+	waitUserIMAP(t, func() bool { return f.messageCount(t, "bob") == 2 })
 	s.mu.Lock()
 	s.ownerUIDs["alice"] = []uint32{2, 1000000, 1000001}
 	s.mu.Unlock()
