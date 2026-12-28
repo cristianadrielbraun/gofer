@@ -1138,9 +1138,9 @@ func (h *Handler) outgoingMessageFromDraft(ctx context.Context, localMessageID i
 	if email == nil || !email.IsDraft {
 		return nil, fmt.Errorf("scheduled draft no longer exists")
 	}
-	to, toErr := message.ParseAddressList(contactsToAddressList(email.To))
-	cc, ccErr := message.ParseAddressList(contactsToAddressList(email.CC))
-	bcc, bccErr := message.ParseAddressList(contactsToAddressList(email.BCC))
+	to, toErr := contactAddresses(email.To)
+	cc, ccErr := contactAddresses(email.CC)
+	bcc, bccErr := contactAddresses(email.BCC)
 	if errors.Join(toErr, ccErr, bccErr) != nil || len(to)+len(cc)+len(bcc) == 0 {
 		return nil, fmt.Errorf("scheduled draft has no valid recipients")
 	}

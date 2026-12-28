@@ -7002,6 +7002,27 @@ func contactsToAddressList(contacts []models.Contact) string {
 	return strings.Join(parts, ", ")
 }
 
+// contactAddresses reads each contact as one address to send to. Those
+// without an address are left out, as contactsToAddressList leaves them out,
+// and one whose address isn't a single address is an error.
+func contactAddresses(contacts []models.Contact) ([]*netmail.Address, error) {
+	var addresses []*netmail.Address
+	for _, c := range contacts {
+		if c.Email == "" {
+			continue
+		}
+		parsed, err := message.ParseAddressList(message.FormatAddress(c.Name, c.Email))
+		if err != nil {
+			return nil, err
+		}
+		if len(parsed) != 1 {
+			return nil, fmt.Errorf("%q is not one address", c.Email)
+		}
+		addresses = append(addresses, parsed[0])
+	}
+	return addresses, nil
+}
+
 // composeRecipients reads who the message in the compose form goes to. One
 // recipient is enough, in To, Cc or Bcc. A list with an entry that isn't an
 // address is refused, rather than sending the message without that list. The

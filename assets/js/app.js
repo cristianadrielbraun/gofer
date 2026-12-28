@@ -26321,13 +26321,21 @@ function composeAddress(name, email) {
 // composeRecipientAddress is an address for a recipient field: like
 // composeAddress, but a name with a comma, an "@" or another character an
 // address list gives a meaning to is quoted, and a name that is just the
-// address is left out, so the list reads back as the same people. Mirrors
+// address is left out, so the list reads back as the same people. The part of
+// the address before the "@" gets back the quotes it needs, as in
+// "ana, sam"@example.com, or the list would read it as two addresses. Mirrors
 // message.FormatAddress on the server.
 function composeRecipientAddress(name, email) {
   email = String(email || "").trim()
   name = String(name || "").trim()
   if (!email) return ""
-  if (!name || name.toLowerCase() === email.toLowerCase()) return email
+  if (name.toLowerCase() === email.toLowerCase()) name = ""
+  var at = email.lastIndexOf("@")
+  var local = email.slice(0, Math.max(at, 0))
+  if (local && !/^[^\s()<>\[\]:;@\\,."]+(?:\.[^\s()<>\[\]:;@\\,."]+)*$/.test(local) && !/^"(?:[^"\\]|\\.)*"$/.test(local)) {
+    email = '"' + local.replace(/[\\"]/g, "\\$&") + '"' + email.slice(at)
+  }
+  if (!name) return email
   if (/[()<>\[\]:;@\\,."]/.test(name) && !/^"(?:[^"\\]|\\.)*"$/.test(name)) {
     name = '"' + name.replace(/[\\"]/g, "\\$&") + '"'
   }

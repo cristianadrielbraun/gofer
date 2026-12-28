@@ -554,7 +554,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 
 func mcpFormatAddress(c models.Contact) string {
 	if strings.TrimSpace(c.Name) == "" || strings.EqualFold(c.Name, c.Email) {
-		return c.Email
+		return message.QuoteAddress(c.Email)
 	}
 	return (&mail.Address{Name: c.Name, Address: c.Email}).String()
 }

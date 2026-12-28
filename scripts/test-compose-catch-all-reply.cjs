@@ -45,4 +45,17 @@ assert.equal(plain.one_time_from, '')
 assert.equal(plain.from_email, '')
 assert.equal(plain.identity_id, 'sales')
 
+// A sender's address may hold a comma before its "@", in quotes. The reply
+// goes to that one address, not to the two it looks like without them.
+for (const [name, email, to] of [
+  ['', 'sam@example.org, x@example.net', '"sam@example.org, x"@example.net'],
+  ['Sam', 'sam@example.org, x@example.net', 'Sam <"sam@example.org, x"@example.net>'],
+  ['', '"a b"@example.net', '"a b"@example.net'],
+  ['', 'say "hi"@example.net', '"say \\"hi\\""@example.net'],
+  ['Alex, Field', 'alex.field+shop@example.net', '"Alex, Field" <alex.field+shop@example.net>'],
+  ['', 'josé@example.net', 'josé@example.net'],
+]) {
+  assert.equal(context.composeValuesFromSource({...message, one_time_from: null, from_name: name, from_email: email}, 'reply').to, to)
+}
+
 console.log('compose catch-all reply: ok')
