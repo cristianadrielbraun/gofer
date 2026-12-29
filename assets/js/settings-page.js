@@ -182,7 +182,8 @@
 // Appearance tab
 (function() {
   document.addEventListener('click', function(e) {
-    var mode = e.target.closest('[data-mode]');
+    // Calendars carry data-mode too, so only the theme picker's buttons count.
+    var mode = e.target.closest('[data-mode-picker] [data-mode]');
     if (mode) {
       if (typeof GoferSettings !== 'undefined') {
         GoferSettings.set('theme', mode.dataset.mode);
