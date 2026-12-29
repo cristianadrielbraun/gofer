@@ -392,10 +392,29 @@ func conversationCountSQL(accountID, threadID string) string {
 	) END`
 }
 
+// visibleConversationCountSQL is conversationCountSQL without the messages
+// that are only in a shared mailbox the user turned off, as the reading pane
+// leaves them out. stored is that whole count, used as it is for accounts
+// with no mailbox turned off. folderID is the folder the listed message is
+// in: one of a turned-off mailbox stands alone. Counting when it's read means
+// turning a mailbox off or on needs no counts stored again.
+func visibleConversationCountSQL(accountID, threadID, folderID, stored string) string {
+	return `CASE WHEN ` + accountID + ` NOT IN (SELECT account_id FROM shared_mailboxes WHERE enabled = 0) THEN ` + stored + `
+		WHEN EXISTS (SELECT 1 FROM folders listed_folder WHERE listed_folder.id = ` + folderID + ` AND NOT ` + sharedMailboxOnSQL("listed_folder") + `) THEN 1
+		ELSE MAX(1, (
+			SELECT COUNT(DISTINCT visible_message.id) FROM messages visible_message
+			JOIN message_folder_state visible_state ON visible_state.message_id = visible_message.id AND visible_state.is_deleted = 0
+			JOIN folders visible_folder ON visible_folder.id = visible_state.folder_id
+			WHERE visible_message.account_id = ` + accountID + ` AND visible_message.thread_id = ` + threadID + `
+			  AND ` + sharedMailboxOnSQL("visible_folder") + `
+		)) END`
+}
+
 // ConversationInMailboxes counts a conversation's messages in some of an
 // account's mailboxes only, and says whether all of those are read. "" is the
 // account's own mailbox, and any other a shared mailbox's address, compared
-// without case. No mailboxes, or no message in them, is a count of 0.
+// without case. One the user turned off isn't counted. No mailboxes, or no
+// message in them, is a count of 0.
 func (db *DB) ConversationInMailboxes(ctx context.Context, accountID, threadID string, mailboxes []string) (count int, read bool, err error) {
 	if len(mailboxes) == 0 || threadID == "" {
 		return 0, true, nil
@@ -410,7 +429,8 @@ func (db *DB) ConversationInMailboxes(ctx context.Context, accountID, threadID s
 		JOIN message_folder_state mfs ON mfs.message_id = m.id AND mfs.is_deleted = 0
 		JOIN folders f ON f.id = mfs.folder_id
 		WHERE m.account_id = ? AND m.thread_id = ?
-		  AND LOWER(f.shared_mailbox) IN (?`+strings.Repeat(", ?", len(mailboxes)-1)+`)`, args...).Scan(&count, &read)
+		  AND LOWER(f.shared_mailbox) IN (?`+strings.Repeat(", ?", len(mailboxes)-1)+`)
+		  AND `+sharedMailboxOnSQL("f"), args...).Scan(&count, &read)
 	if err != nil {
 		return 0, false, fmt.Errorf("count a conversation in some mailboxes: %w", err)
 	}

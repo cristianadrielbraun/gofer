@@ -93,6 +93,31 @@ func TestSplitConversationShowsACopyOnce(t *testing.T) {
 	}
 }
 
+// Mail that is only in a shared mailbox the user turned off isn't brought in
+// from the other part. A copy elsewhere still is.
+func TestSplitConversationLeavesOutTurnedOffMailbox(t *testing.T) {
+	db := newSplitConversationDB(t)
+	for _, insert := range []string{
+		`INSERT INTO shared_mailboxes(account_id, email) VALUES ('acct', 'support@example.com')`,
+		`INSERT INTO folders(id, account_id, remote_id, name, role, shared_mailbox, shared_role) VALUES ('support-inbox', 'acct', 'support/INBOX', 'Inbox', 'custom', 'support@example.com', 'inbox')`,
+	} {
+		if _, err := db.Write().Exec(insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	syncNotices(t, db, splitMail("local", "local-inbox", 1, "Garden plans"), splitMail("acct", "box-inbox", 2, "Re: Garden plans"),
+		splitMail("acct", "support-inbox", 2, "Re: Garden plans"), splitMail("acct", "support-inbox", 3, "Re: Garden plans"))
+	if got, want := splitConversation(t, db, "local", 1), "local:1 acct:2* acct:3*"; got != want {
+		t.Errorf("with the shared mailbox on: %s, want %s", got, want)
+	}
+	if err := db.SetSharedMailboxEnabled(t.Context(), "acct", "support@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := splitConversation(t, db, "local", 1), "local:1 acct:2*"; got != want {
+		t.Errorf("with the shared mailbox off: %s, want %s", got, want)
+	}
+}
+
 // Both parts can refer to a message neither has any more.
 func TestSplitConversationMeetsAtAMissingMessage(t *testing.T) {
 	db := newSplitConversationDB(t)

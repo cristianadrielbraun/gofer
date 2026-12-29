@@ -974,6 +974,11 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
+			// A message the conversation leaves out, as it is only in a shared
+			// mailbox that is turned off, opens on its own.
+			if email.ThreadCount <= 1 && !slices.ContainsFunc(thread, func(item models.ThreadItem) bool { return item.ID == email.ID }) {
+				thread = nil
+			}
 			repaired := false
 			for _, item := range thread {
 				if h.repairCachedCalendarBody(ctx, item.ID, item.AccountID, item.TextBody) {

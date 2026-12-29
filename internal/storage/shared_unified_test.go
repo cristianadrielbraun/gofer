@@ -2,7 +2,10 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	mailmessage "github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -210,6 +213,101 @@ func TestTurnedOffSharedMailboxStaysOutOfSight(t *testing.T) {
 	if search, _, _, drafts := seen(); search != 4 || drafts != "support_drafts" {
 		t.Fatalf("turned on again: search %d, drafts %q", search, drafts)
 	}
+}
+
+// A conversation leaves out the messages that are only in a shared mailbox
+// the user turned off, wherever it is counted, shown or acted on as a whole.
+// They are back once the mailbox is on again.
+func TestConversationLeavesOutTurnedOffMailbox(t *testing.T) {
+	db := newFolderThreadTestDB(t)
+	ctx := t.Context()
+	for _, statement := range []string{
+		`UPDATE folders SET shared_mailbox = 'desk@example.org' WHERE id = 'box-archive'`,
+		`INSERT INTO shared_mailboxes(account_id, email) VALUES ('acct', 'desk@example.org')`,
+		// Message 3 is in both mailboxes, and 5 has a conversation with the
+		// shared mailbox only.
+		`INSERT INTO messages(id, account_id, thread_id, subject, date_received) VALUES
+			(1, 'acct', 'lunch', 'Lunch', '2026-03-01'), (2, 'acct', 'lunch', 'Re: Lunch', '2026-03-02'), (3, 'acct', 'lunch', 'Re: Lunch', '2026-03-03'),
+			(4, 'acct', 'keys', 'Keys', '2026-03-04'), (5, 'acct', 'keys', 'Re: Keys', '2026-03-05')`,
+		`INSERT INTO message_folder_state(message_id, folder_id, is_read) VALUES
+			(1, 'box-inbox', 1), (2, 'box-archive', 0), (3, 'box-archive', 1), (3, 'box-inbox', 1), (4, 'box-archive', 1), (5, 'box-inbox', 1)`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(lunch, keys int, thread, whole string) {
+		t.Helper()
+		for name, filters := range map[string]models.EmailFilters{"summary": {}, "filtered": {SortBy: "size"}} {
+			for _, folder := range []string{"box-inbox", "inbox"} {
+				page, err := db.GetEmailsRangeFilteredForUser(ctx, "reader", folder, 0, 10, filters)
+				if err != nil {
+					t.Fatal(err)
+				}
+				counts := map[string]int{}
+				for _, email := range page.Emails {
+					// A message on its own has no count.
+					counts[email.ThreadID] = max(email.ThreadCount, 1)
+				}
+				if counts["lunch"] != lunch || counts["keys"] != keys {
+					t.Errorf("%s list of %s counts %v, want %d and %d", name, folder, counts, lunch, keys)
+				}
+				filters := filters
+				filters.ThreadsOnly = true
+				if page, err = db.GetEmailsRangeFilteredForUser(ctx, "reader", folder, 0, 10, filters); err != nil {
+					t.Fatal(err)
+				}
+				want := 1
+				if keys > 1 {
+					want = 2
+				}
+				if len(page.Emails) != want || page.TotalCount != want {
+					t.Errorf("%s list of %s has %d of %d conversations, want %d", name, folder, len(page.Emails), page.TotalCount, want)
+				}
+			}
+		}
+		email, err := db.GetEmailByIDForUser(ctx, "1", "reader")
+		if err != nil || email.ThreadCount != lunch || email.IsRead != (lunch == 2) {
+			t.Errorf("message 1 has %d in its conversation, read %t, %v; want %d", email.ThreadCount, email.IsRead, err, lunch)
+		}
+		items, err := db.GetThreadMessagesForUser(ctx, "acct", "lunch", "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		if got := strings.Join(ids, " "); got != thread {
+			t.Errorf("the conversation shows %q, want %q", got, thread)
+		}
+		infos, err := db.GetThreadMutationInfosForUser(ctx, "acct", "lunch", "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = nil
+		for _, info := range infos {
+			ids = append(ids, fmt.Sprint(info.MessageID, "/", info.FolderID))
+		}
+		slices.Sort(ids)
+		if got := strings.Join(ids, " "); got != whole {
+			t.Errorf("an action on the whole conversation takes %q, want %q", got, whole)
+		}
+	}
+	on := func() { check(3, 2, "1 2 3", "1/box-inbox 2/box-archive 3/box-archive 3/box-inbox") }
+	on()
+	if err := db.SetSharedMailboxEnabled(ctx, "acct", "desk@example.org", false); err != nil {
+		t.Fatal(err)
+	}
+	check(2, 1, "1 3", "1/box-inbox 3/box-inbox")
+	// Opened from a link, the message left out stands alone.
+	if email, err := db.GetEmailByIDForUser(ctx, "2", "reader"); err != nil || email.ThreadCount != 1 || email.IsRead {
+		t.Errorf("message 2 = %d in its conversation, read %t, %v", email.ThreadCount, email.IsRead, err)
+	}
+	if err := db.SetSharedMailboxEnabled(ctx, "acct", "desk@example.org", true); err != nil {
+		t.Fatal(err)
+	}
+	on()
 }
 
 // Leaving Spam and Trash out of a search leaves out a shared mailbox's too,
