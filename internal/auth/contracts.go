@@ -154,6 +154,8 @@ const (
 	AuthEventSecurityPolicyChanged        AuthEventType = "security_policy_changed"
 	AuthEventIdentityLinked               AuthEventType = "identity_linked"
 	AuthEventIdentityUnlinked             AuthEventType = "identity_unlinked"
+	AuthEventMailLoginOn                  AuthEventType = "mail_login_on"
+	AuthEventMailLoginOff                 AuthEventType = "mail_login_off"
 )
 
 type AuthEventReason string

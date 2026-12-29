@@ -192,6 +192,10 @@ func securityEventTitle(ctx context.Context, eventType auth.AuthEventType, succe
 			return i18n.T(ctx, "security.event.title.identity_unlinked")
 		}
 		return i18n.T(ctx, "security.event.title.identity_unlink_failed")
+	case auth.AuthEventMailLoginOn:
+		return i18n.T(ctx, "security.event.title.mail_sign_in_on")
+	case auth.AuthEventMailLoginOff:
+		return i18n.T(ctx, "security.event.title.mail_sign_in_off")
 	case auth.AuthEventAITokenCreated:
 		return i18n.T(ctx, "security.event.title.ai_token_created")
 	case auth.AuthEventAITokenRevoked:

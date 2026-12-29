@@ -67,6 +67,10 @@ type AdminUserPageData struct {
 	RecoveryCodesLeft          int
 	Identities                 []AdminUserIdentityData
 	WorkingSessions            int
+	// MailSignInOffered: people here can sign in with a mail account.
+	// MailSignIn is theirs, nil when they have none.
+	MailSignInOffered bool
+	MailSignIn        *AdminUserMailSignInData
 
 	// Sessions are the places they're signed in, on the Sessions tab.
 	Sessions []AdminUserSessionData
@@ -97,10 +101,13 @@ type AdminUserPageData struct {
 	// PolicyImpactConfirm asks before a policy change that takes something
 	// else from people who use it now.
 	PolicyImpactConfirm *AdminPolicyImpactConfirm
+	// MailSignInDialog turns signing in with a mail account on or off.
+	MailSignInDialog *AdminMailSignInDialogData
 }
 
 // AdminUserMailboxData is one mail account the person added.
 type AdminUserMailboxData struct {
+	ID          string
 	Provider    string
 	Email       string
 	DisplayName string
@@ -117,6 +124,10 @@ type AdminUserMailboxData struct {
 	// they allow it. Unlimited says the lists don't limit this person.
 	Refusal   string
 	Unlimited bool
+	// CanSignIn: its owner could sign in with it. SignIn is how it is as
+	// their login account, empty when it isn't.
+	CanSignIn bool
+	SignIn    AdminUserMailSignInState
 }
 
 // AdminUserMailboxServer is one service a mailbox connects to.
@@ -193,6 +204,8 @@ templ AdminUserPage(data AdminUserPageData, verification ...AdminSecurityVerific
 				<div id={ adminUserDialogSlotID }>
 					if data.Dialog != nil {
 						@AdminUserActionDialog(*data.Dialog)
+					} else if data.MailSignInDialog != nil {
+						@AdminMailSignInDialog(*data.MailSignInDialog)
 					}
 				</div>
 				if data.Invitation != nil {
@@ -381,6 +394,9 @@ templ adminUserSignInTab(data AdminUserPageData) {
 				} else {
 					<span class="text-muted-foreground">{ i18n.T(ctx, "admin.user.none") }</span>
 				}
+			}
+			if data.MailSignInOffered && !data.User.administrator() {
+				@adminUserMailSignInFact(data)
 			}
 			@adminFact(i18n.T(ctx, "admin.user.passkeys")) {
 				if data.Passkeys == 0 {
@@ -590,6 +606,16 @@ templ adminUserMailboxesTab(data AdminUserPageData) {
 								</p>
 							</div>
 							<div class="flex flex-wrap items-center gap-2">
+								switch mailbox.SignIn {
+									case AdminUserMailSignInWorks:
+										@adminBadge(adminToneInfo) {
+											{ i18n.T(ctx, "admin.user.mail_sign_in.badge") }
+										}
+									case AdminUserMailSignInChanged:
+										@adminBadge(adminToneWarning) {
+											{ i18n.T(ctx, "admin.user.mail_sign_in.badge_changed") }
+										}
+								}
 								if mailbox.Hidden {
 									@adminBadge(adminToneNeutral) {
 										{ i18n.T(ctx, "admin.user.mailbox_hidden") }
@@ -644,6 +670,9 @@ templ adminUserMailboxesTab(data AdminUserPageData) {
 										{ i18n.T(ctx, "admin.user.mailbox_allowed") }
 								}
 							</dd>
+							if data.MailSignInOffered && (mailbox.CanSignIn || mailbox.SignIn != "") {
+								@adminUserMailboxSignIn(data, mailbox)
+							}
 						</dl>
 					</li>
 				}

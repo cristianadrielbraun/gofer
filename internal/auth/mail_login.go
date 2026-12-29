@@ -52,6 +52,16 @@ type MailLogin struct {
 // MailLoginAccounts reaches the login accounts and their mail servers for
 // the Manager, which knows neither.
 type MailLoginAccounts interface {
+	// ReadMailLogin is the account as it is now. One that is gone is
+	// ErrMailLoginAccountChanged, and one that can't sign anyone in is
+	// ErrMailLoginAccountUnsuitable.
+	ReadMailLogin(ctx context.Context, userID, accountID string) (MailLogin, error)
+	// SameMailLogin is ErrMailLoginAccountChanged unless the account is
+	// still as login says. It asks no server.
+	SameMailLogin(ctx context.Context, login MailLogin) error
+	// CheckSavedMailLogin is CheckMailLogin with the password saved for the
+	// account.
+	CheckSavedMailLogin(ctx context.Context, login MailLogin) error
 	// CheckMailLogin asks login's mail server whether password is right. A
 	// refused password is ErrMailLoginRejected, and an account that isn't as
 	// login says is ErrMailLoginAccountChanged. Any other error means the

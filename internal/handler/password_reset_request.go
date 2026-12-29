@@ -47,6 +47,7 @@ func (h *Handler) handlePasswordResetRequestSubmit(w http.ResponseWriter, r *htt
 
 func (h *Handler) renderPasswordResetRequestPage(w http.ResponseWriter, r *http.Request, status int, data views.PasswordResetRequestData) {
 	var page bytes.Buffer
+	data.MailAccounts = h.anyMailLogin(r.Context())
 	if err := views.PasswordResetRequestPage(data).Render(r.Context(), &page); err != nil {
 		log.Printf("render password reset request: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_render_password_reset_request"), http.StatusInternalServerError)

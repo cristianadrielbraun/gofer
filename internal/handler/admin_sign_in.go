@@ -36,6 +36,9 @@ func (h *Handler) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
 	} else {
 		builtIn.Facts = append(builtIn.Facts, views.AdminSignInFact{Label: "admin.sign_in.passkeys", ValueKey: "admin.sign_in.passkeys_unavailable"})
 	}
+	if h.auth.HasMailLogin() {
+		builtIn.Facts = append(builtIn.Facts, views.AdminSignInFact{Label: "admin.sign_in.mail_accounts", ValueKey: "admin.sign_in.mail_accounts_per_person"})
+	}
 	data.SignIn = append(data.SignIn, builtIn)
 
 	for _, provider := range cfg.SignInProviders {

@@ -269,3 +269,74 @@ func TestUserMailLoginWithJMAPAccount(t *testing.T) {
 		t.Fatalf("reason for a server without mail = %s", reason)
 	}
 }
+
+// An administrator turns a login account on only when the server takes the
+// password Gofer has for it, and is shown the server it goes to.
+func TestUserMailLoginIsTurnedOnWithTheSavedPassword(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	server := newRoutedIMAPServer(t)
+	f.useIMAPServer(t, server)
+	id := f.accounts["alice"].ID
+	for _, statement := range []string{
+		`INSERT INTO users(id, username, username_normalized, user_type, is_admin) VALUES('administrator', 'administrator', 'administrator', 'management', 1)`,
+		`INSERT INTO admin_role_assignments(user_id, role, scope, updated_at) VALUES('administrator', 'super_admin', 'everyone', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := f.system.Write().ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session, err := f.auth.CreateAuthenticatedSession(t.Context(), "administrator", "console", auth.AuthenticationMethodPassword, auth.AssuranceLevelMultiFactor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified, err := f.auth.RecordSessionStepUp(t.Context(), "administrator", session.ID, auth.AuthenticationMethodTOTP); err != nil || !verified {
+		t.Fatalf("verify = %t, %v", verified, err)
+	}
+	login, err := f.auth.MailLoginAccount(t.Context(), "alice", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host, port, _ := net.SplitHostPort(server.listener.Addr().String()); login.IMAPHost != host || strconv.Itoa(login.IMAPPort) != port || login.Address != "alice@example.com" {
+		t.Fatalf("login = %+v", login)
+	}
+	options := auth.AdministratorMailLoginOptions{ActorUserID: "administrator", ActorSessionID: session.ID, TargetUserID: "alice", AccountID: id, Reference: login.Reference()}
+
+	server.setLogin("changed-elsewhere", "")
+	if _, err := f.auth.SetAdministratorUserMailLogin(t.Context(), options); !errors.Is(err, auth.ErrMailLoginRejected) {
+		t.Fatalf("turn on with an old password = %v", err)
+	}
+	if err := f.accountStore.UpdateAccount(t.Context(), "alice", id, &models.CreateAccountRequest{Provider: "imap", Password: "changed-elsewhere"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.auth.SetAdministratorUserMailLogin(t.Context(), options); err != nil {
+		t.Fatalf("turn on = %v", err)
+	}
+	if !f.auth.MailLoginWorks(t.Context(), "alice") {
+		t.Fatal("the login account doesn't work")
+	}
+	if response := f.postLogin(t, "alice@example.com", "changed-elsewhere"); response.Code != http.StatusSeeOther {
+		t.Fatalf("sign-in = %d", response.Code)
+	}
+	if err := f.accountStore.UpdateAccount(t.Context(), "alice", id, &models.CreateAccountRequest{Provider: "imap", Username: "someone"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.auth.MailLoginWorks(t.Context(), "alice") {
+		t.Fatal("an account with another username still works")
+	}
+
+	// Accounts without a username and password of their own sign nobody in.
+	for _, statement := range []string{`UPDATE accounts SET auth_method = 'oauth2'`, `UPDATE accounts SET auth_method = 'plain', encrypted_password = NULL`, `UPDATE accounts SET provider = 'dav'`} {
+		if err := f.accountStore.WithAccountForUser(t.Context(), "alice", id, func(_ *config.AccountStore, db *storage.DB) error {
+			_, err := db.Write().ExecContext(t.Context(), statement)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.auth.MailLoginAccount(t.Context(), "alice", id); !errors.Is(err, auth.ErrMailLoginAccountUnsuitable) {
+			t.Fatalf("after %s = %v", statement, err)
+		}
+	}
+	if _, err := f.auth.MailLoginAccount(t.Context(), "bob", id); !errors.Is(err, auth.ErrMailLoginAccountChanged) {
+		t.Fatalf("alice's account for bob = %v", err)
+	}
+}

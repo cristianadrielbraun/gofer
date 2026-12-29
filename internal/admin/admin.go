@@ -101,7 +101,7 @@ func CodeOf(err error) Code {
 		return CodeInvalid
 	case errors.Is(err, directory.ErrNameTaken), errors.Is(err, policy.ErrNameTaken):
 		return CodeNameTaken
-	case errors.Is(err, directory.ErrStale), errors.Is(err, policy.ErrStale):
+	case errors.Is(err, directory.ErrStale), errors.Is(err, policy.ErrStale), errors.Is(err, auth.ErrMailLoginStale):
 		return CodeStale
 	case errors.Is(err, errBulkTooMany):
 		return CodeTooMany
@@ -125,6 +125,10 @@ func CodeOf(err error) Code {
 		errors.Is(err, auth.ErrAdministratorUserSignOutTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorRoleTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserSessionGone),
+		errors.Is(err, auth.ErrMailLoginTargetInvalid), errors.Is(err, auth.ErrMailLoginOff),
+		errors.Is(err, auth.ErrMailLoginAccountUnsuitable), errors.Is(err, auth.ErrMailLoginAccountChanged),
+		errors.Is(err, auth.ErrMailLoginAddressTaken), errors.Is(err, auth.ErrMailLoginRejected),
+		errors.Is(err, auth.ErrMailLoginServerUnavailable), errors.Is(err, auth.ErrSignInMethodNotAllowed),
 		errors.Is(err, errCredentialResetTarget),
 		errors.Is(err, directory.ErrNotFound), errors.Is(err, directory.ErrPersonNotFound),
 		errors.Is(err, policy.ErrNotFound), errors.Is(err, policy.ErrTargetNotFound),

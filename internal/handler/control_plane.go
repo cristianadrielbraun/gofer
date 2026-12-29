@@ -129,6 +129,7 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	adminRoute("GET /admin/users/{userID}/"+views.AdminUserTabActivity, authz.UsersRead, h.handleAdminUserPage(views.AdminUserTabActivity))
 	adminRoute("POST /admin/users/{userID}/sessions/{reference}/sign-out", authz.UsersAccess, h.handleSignOutAdminUserSession)
 	h.registerAdminUserPolicyRoutes(adminRoute)
+	h.registerAdminMailSignInRoutes(adminRoute)
 	adminRoute("GET /admin/activity", authz.ActivityRead, h.handleAdminSecurityActivity)
 	adminRoute("GET "+views.AdminAuditActivityPath, authz.ActivityRead, h.handleAdminAuditActivity)
 	adminRoute("GET "+views.AdminAuditActivityPath+"/export", authz.ActivityExport, h.handleExportAdminAudit)

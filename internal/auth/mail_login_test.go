@@ -23,6 +23,10 @@ type fakeMailLoginAccounts struct {
 	// during runs while the server is being asked.
 	during  func()
 	saveErr error
+	// accounts are people's mail accounts, by "user account", and
+	// savedPassword the one Gofer has for all of them.
+	accounts      map[string]MailLogin
+	savedPassword string
 }
 
 func (f *fakeMailLoginAccounts) CheckMailLogin(_ context.Context, login MailLogin, password string) error {
@@ -39,6 +43,25 @@ func (f *fakeMailLoginAccounts) CheckMailLogin(_ context.Context, login MailLogi
 		return ErrMailLoginRejected
 	}
 	return nil
+}
+
+func (f *fakeMailLoginAccounts) ReadMailLogin(_ context.Context, userID, accountID string) (MailLogin, error) {
+	login, ok := f.accounts[userID+" "+accountID]
+	if !ok {
+		return MailLogin{}, ErrMailLoginAccountChanged
+	}
+	return login, nil
+}
+
+func (f *fakeMailLoginAccounts) SameMailLogin(_ context.Context, login MailLogin) error {
+	if f.accounts[login.UserID+" "+login.AccountID] != login {
+		return ErrMailLoginAccountChanged
+	}
+	return nil
+}
+
+func (f *fakeMailLoginAccounts) CheckSavedMailLogin(ctx context.Context, login MailLogin) error {
+	return f.CheckMailLogin(ctx, login, f.savedPassword)
 }
 
 func (f *fakeMailLoginAccounts) SaveMailLoginPassword(_ context.Context, login MailLogin, password string) error {

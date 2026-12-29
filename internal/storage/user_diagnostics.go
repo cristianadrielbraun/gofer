@@ -65,7 +65,10 @@ type UserDiagnostics struct {
 type AdminMailbox struct {
 	DiagnosticTransportAccount
 	DisplayName string
-	SyncEnabled bool
+	AuthMethod  string
+	// SavedPassword: Gofer has a password for its mail server.
+	SavedPassword bool
+	SyncEnabled   bool
 	// SyncPaused is set while the owner has the account's sync paused.
 	SyncPaused  bool
 	SyncError   string
@@ -225,7 +228,7 @@ func (db *DB) ListAdminMailboxes(ctx context.Context, owner string) ([]AdminMail
 	}
 	rows, err := db.Read().QueryContext(ctx, `SELECT id, COALESCE(display_name,''), COALESCE(email_sync_enabled,1),
  COALESCE(sync_paused,0), COALESCE(email_sync_error,''), email_sync_error_at, COALESCE(proxy_id,''), COALESCE(hidden,0), created_at,
- COALESCE(keep_content,'')
+ COALESCE(keep_content,''), COALESCE(auth_method,''), length(COALESCE(encrypted_password,''))>0
  FROM accounts WHERE user_id=? AND COALESCE(is_deleting,0)=0 AND provider != 'local'
  ORDER BY sort_order, id`, owner)
 	if err != nil {
@@ -238,7 +241,7 @@ func (db *DB) ListAdminMailboxes(ctx context.Context, owner string) ([]AdminMail
 		var id string
 		var errorAt sql.NullTime
 		if err := rows.Scan(&id, &mailbox.DisplayName, &mailbox.SyncEnabled, &mailbox.SyncPaused, &mailbox.SyncError, &errorAt,
-			&mailbox.ProxyID, &mailbox.Hidden, &mailbox.CreatedAt, &mailbox.KeepContent); err != nil {
+			&mailbox.ProxyID, &mailbox.Hidden, &mailbox.CreatedAt, &mailbox.KeepContent, &mailbox.AuthMethod, &mailbox.SavedPassword); err != nil {
 			return nil, err
 		}
 		transport, ok := byID[id]

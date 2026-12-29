@@ -292,7 +292,7 @@ func (h *Handler) renderLoginPage(w http.ResponseWriter, r *http.Request, status
 	data := views.LoginPageData{
 		ShowGoogle: h.auth.HasGoogleLogin(), ShowMicrosoft: h.auth.HasMicrosoftLogin(), OIDCName: h.auth.OIDCLoginName(),
 		ErrorMessage: message, Identifier: identifier, Personal: h.auth.IsPersonal(),
-		MethodsShown: identifier != "",
+		MethodsShown: identifier != "", MailAccounts: h.anyMailLogin(r.Context()),
 	}
 	if data.MethodsShown {
 		hasPasskey, err := h.auth.HasPasskeyLogin(r.Context(), identifier, h.auth.Config().BaseURL, loginSource(r))

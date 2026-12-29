@@ -133,6 +133,23 @@ func (s *Service) RequirePasswordChange(ctx context.Context, actor Actor, userID
 	})
 }
 
+// TurnMailSignInOn lets someone sign in with one of their mail accounts.
+// reference is the account as the actor was shown it
+// (auth.MailLogin.Reference).
+func (s *Service) TurnMailSignInOn(ctx context.Context, actor Actor, userID, accountID, reference string) (*auth.MailLoginChange, error) {
+	return s.auth.SetAdministratorUserMailLogin(ctx, auth.AdministratorMailLoginOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, TargetUserID: userID, AccountID: accountID, Reference: reference,
+	})
+}
+
+// TurnMailSignInOff stops someone signing in with their mail account, even
+// when they have no other way in.
+func (s *Service) TurnMailSignInOff(ctx context.Context, actor Actor, userID string) (*auth.MailLoginChange, error) {
+	return s.auth.ClearAdministratorUserMailLogin(ctx, auth.AdministratorMailLoginOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, TargetUserID: userID,
+	})
+}
+
 // SignOut ends every session someone else has, and their AI apps and access
 // tokens. They can sign in again
 // straight away: nothing else about them changes.
