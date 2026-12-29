@@ -96,6 +96,7 @@ var userStorageMigrationTables = map[string]migrationTableRule{
 	"mail_allowlist_entries":          {migrationCentral, ``, "id,kind,value,created_by,created_at"},
 	"mail_allowlist_exempt_users":     {migrationCentral, ``, "user_id,created_by,created_at"},
 	"mail_logins":                     {migrationCentral, ``, "user_id,account_id,address,address_normalized,provider,username,imap_host,imap_port,imap_tls_mode,jmap_session_url,created_at,last_used_at"},
+	"mail_login_servers":              {migrationCentral, ``, "domain,provider,imap_host,imap_port,imap_tls_mode,smtp_host,smtp_port,smtp_tls_mode,jmap_session_url,username_format,created_at,updated_at"},
 	"mail_rule_pending":               {migrationLocal, `(SELECT a.user_id FROM @accounts a WHERE a.id=r.account_id)`, "message_id,account_id,folder_id,created_at"},
 	"mail_rule_age_checks":            {migrationLocal, `(SELECT a.user_id FROM @accounts a WHERE a.id=r.account_id)`, "account_id,checked_at"},
 	"mail_rule_runs":                  {migrationLocal, `r.user_id`, "id,user_id,rule_id,rule_name,account_id,message_id,subject,from_email,source,status,detail,created_at"},

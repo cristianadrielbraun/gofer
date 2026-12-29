@@ -124,9 +124,11 @@ type AdminUserMailboxData struct {
 	// they allow it. Unlimited says the lists don't limit this person.
 	Refusal   string
 	Unlimited bool
-	// CanSignIn: its owner could sign in with it. SignIn is how it is as
-	// their login account, empty when it isn't.
-	CanSignIn bool
+	// CanSignIn: its owner could sign in with it. SignInApproved: it's on
+	// the server approved for its address. SignIn is how it is as their login
+	// account, empty when it isn't.
+	CanSignIn      bool
+	SignInApproved bool
 	SignIn    AdminUserMailSignInState
 }
 

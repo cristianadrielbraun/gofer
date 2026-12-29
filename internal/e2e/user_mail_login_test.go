@@ -429,3 +429,69 @@ func TestUserMailLoginInHerOwnSettings(t *testing.T) {
 		t.Fatalf("login account left = %+v, %v", login, err)
 	}
 }
+
+// A login account that moves to the server approved for its address goes on
+// signing alice in, though it's her only way in, and any other move doesn't.
+func TestUserMailLoginMovesToTheApprovedServer(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	f.useIMAPServer(t, newRoutedIMAPServer(t))
+	f.makeLoginAccount(t, "alice@example.com")
+	next := newRoutedIMAPServer(t)
+	host, portText, _ := net.SplitHostPort(next.listener.Addr().String())
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, add := range []func(context.Context, string, string, int, string) error{f.system.AddPlaintextTransportException, f.system.AddPrivateTargetException} {
+		if err := add(t.Context(), "imap", host, port, "alice"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/accounts/" + f.accounts["alice"].ID + "/edit"
+	form := func(change ...string) string {
+		values := url.Values{"provider": {"imap"}, "email_address": {"alice@example.com"}, "display_name": {"alice"}, "auth_method": {"plain"},
+			"imap_host": {host}, "imap_port": {portText}, "imap_tls_mode": {"plaintext"}, "username": {"alice"}, "password": {"synthetic-only"},
+			"smtp_host": {"smtp.example.com"}, "smtp_port": {"465"}, "smtp_tls_mode": {"tls"}}
+		for i := 0; i < len(change); i += 2 {
+			values.Set(change[i], change[i+1])
+		}
+		return values.Encode()
+	}
+	if response := f.request("alice", http.MethodPost, path, form()); response.Code != http.StatusConflict {
+		t.Fatalf("move to a server that isn't approved = %d %s", response.Code, response.Body)
+	}
+	if body := f.request("alice", http.MethodGet, path, "").Body.String(); strings.Contains(body, "data-account-mail-sign-in-approved") {
+		t.Fatal("a server is offered before one is approved")
+	}
+	if _, err := f.system.Write().ExecContext(t.Context(), `INSERT INTO mail_login_servers (domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, username_format)
+		VALUES ('example.com', 'imap', ?, ?, 'plaintext', 'smtp.example.com', 465, 'tls', 'local')`, host, port); err != nil {
+		t.Fatal(err)
+	}
+	if body := f.request("alice", http.MethodGet, path, "").Body.String(); !strings.Contains(body, "data-account-mail-sign-in-approved") || !strings.Contains(body, "Your administrator approved "+host+":"+portText) {
+		t.Fatal("alice isn't told where her account can move")
+	}
+	if response := f.request("alice", http.MethodPost, path, form("username", "someone")); response.Code != http.StatusConflict {
+		t.Fatalf("move to someone else's mailbox = %d %s", response.Code, response.Body)
+	}
+	if response := f.request("alice", http.MethodPost, path, form()); response.Code != http.StatusOK {
+		t.Fatalf("move to the approved server = %d %s", response.Code, response.Body)
+	}
+	if !f.auth.MailLoginWorks(t.Context(), "alice") {
+		t.Fatal("the move ended signing in")
+	}
+	if body := f.request("alice", http.MethodGet, path, "").Body.String(); strings.Contains(body, "data-account-mail-sign-in-approved") {
+		t.Fatal("she's told to move to the server she's on")
+	}
+	next.setLogin("synthetic-only", "")
+	asked := next.logins()
+	if response := f.postLogin(t, "alice@example.com", "synthetic-only"); response.Code != http.StatusSeeOther || next.logins() <= asked {
+		t.Fatalf("sign-in = %d, %d sign-ins at the approved server", response.Code, next.logins()-asked)
+	}
+	// From here on that's the server it was turned on for.
+	if _, err := f.system.Write().ExecContext(t.Context(), `DELETE FROM mail_login_servers`); err != nil {
+		t.Fatal(err)
+	}
+	if !f.auth.MailLoginWorks(t.Context(), "alice") {
+		t.Fatal("removing the approved server ended signing in")
+	}
+}

@@ -55,14 +55,18 @@ func (f *fakeMailLoginAccounts) ReadMailLogin(_ context.Context, userID, account
 	return login, nil
 }
 
-func (f *fakeMailLoginAccounts) SameMailLogin(_ context.Context, login MailLogin) error {
+func (f *fakeMailLoginAccounts) CurrentMailLogin(_ context.Context, login MailLogin) (MailLogin, error) {
 	if f.readErr != nil {
-		return f.readErr
+		return MailLogin{}, f.readErr
 	}
-	if f.accounts[login.UserID+" "+login.AccountID] != login {
-		return ErrMailLoginAccountChanged
+	if f.accounts == nil {
+		return login, nil
 	}
-	return nil
+	current, ok := f.accounts[login.UserID+" "+login.AccountID]
+	if !ok {
+		return MailLogin{}, ErrMailLoginAccountChanged
+	}
+	return current, nil
 }
 
 func (f *fakeMailLoginAccounts) CheckSavedMailLogin(ctx context.Context, login MailLogin) error {

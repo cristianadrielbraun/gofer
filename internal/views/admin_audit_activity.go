@@ -85,6 +85,8 @@ func adminAuditSentence(ctx context.Context, record audit.Record) string {
 		args = append(args, "client", ClientLabel(ctx, agent))
 	case "user.mail_login_on", "user.mail_login_off":
 		args = append(args, "address", fmt.Sprint(record.Metadata["address"]), "server", fmt.Sprint(record.Metadata["server"]))
+	case "security.mail_login_server_added", "security.mail_login_server_changed", "security.mail_login_server_removed":
+		args = append(args, "server", fmt.Sprint(record.Metadata["server"]))
 	case "job.stopped":
 		// A job for one person names them; one for everyone doesn't.
 		job, _ := record.Metadata["job"].(string)

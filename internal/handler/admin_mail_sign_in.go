@@ -23,11 +23,11 @@ import (
 // password will go, and is where the change is sent.
 
 func (h *Handler) registerAdminMailSignInRoutes(adminRoute adminRouteFunc) {
-	// Turning it on needs the permission to reset how they sign in too,
-	// which auth checks.
+	// Turning it on takes the permission to change mail security too, unless
+	// the account is on the server approved for its address: auth checks it.
 	on := "/admin/users/{userID}/" + views.AdminUserMailSignIn("{accountID}")
-	adminRoute("GET "+on, authz.SecurityChange, h.handleAdminMailSignInDialog(false))
-	adminRoute("POST "+on, authz.SecurityChange, h.handleTurnMailSignInOn)
+	adminRoute("GET "+on, authz.UsersCredentials, h.handleAdminMailSignInDialog(false))
+	adminRoute("POST "+on, authz.UsersCredentials, h.handleTurnMailSignInOn)
 	off := "/admin/users/{userID}/" + views.AdminUserMailSignInOff
 	adminRoute("GET "+off, authz.UsersCredentials, h.handleAdminMailSignInDialog(true))
 	adminRoute("POST "+off, authz.UsersCredentials, h.handleTurnMailSignInOff)
@@ -53,40 +53,73 @@ func adminMailSignInServer(ctx context.Context, login auth.MailLogin) (server st
 }
 
 // adminMailSignInState compares someone's login account with the mail
-// accounts they have. Unlike auth.MailLoginWorks, it can for someone
-// disabled too.
-func adminMailSignInState(login auth.MailLogin, stored []storage.AdminMailbox) views.AdminUserMailSignInState {
+// accounts they have, and returns the login as it is there. Unlike
+// auth.MailLoginWorks, it can for someone disabled too.
+func (h *Handler) adminMailSignInState(ctx context.Context, login auth.MailLogin, stored []storage.AdminMailbox) (views.AdminUserMailSignInState, auth.MailLogin, error) {
 	for _, mailbox := range stored {
 		if mailbox.ID != login.AccountID {
 			continue
 		}
-		cfg := &models.AccountConfig{Provider: mailbox.Provider, Username: mailbox.Username, AuthMethod: mailbox.AuthMethod,
-			IMAPHost: mailbox.IMAPHost, IMAPPort: mailbox.IMAPPort, IMAPTLSMode: mailbox.IMAPTLSMode, JMAPSessionURL: mailbox.JMAPSessionURL}
-		if mode, err := mailtransport.RequireTLSModeWithPlaintext("IMAP", mailbox.IMAPTLSMode, true); err == nil {
-			cfg.IMAPTLSMode = mode
+		current, err := adminMailboxLogin(login, mailbox)
+		if err == nil {
+			err = h.auth.CheckMailLoginKept(ctx, login, current)
 		}
-		if sameMailLogin(login, cfg) != nil {
-			return views.AdminUserMailSignInChanged
+		if errors.Is(err, auth.ErrMailLoginAccountChanged) {
+			return views.AdminUserMailSignInChanged, login, nil
 		}
-		return views.AdminUserMailSignInWorks
+		return views.AdminUserMailSignInWorks, current, err
 	}
-	return views.AdminUserMailSignInGone
+	return views.AdminUserMailSignInGone, login, nil
+}
+
+// adminMailboxLogin is login with the server and username mailbox has
+// (currentMailLogin).
+func adminMailboxLogin(login auth.MailLogin, mailbox storage.AdminMailbox) (auth.MailLogin, error) {
+	cfg := &models.AccountConfig{Provider: mailbox.Provider, Username: mailbox.Username, AuthMethod: mailbox.AuthMethod,
+		IMAPHost: mailbox.IMAPHost, IMAPPort: mailbox.IMAPPort, IMAPTLSMode: mailbox.IMAPTLSMode, JMAPSessionURL: mailbox.JMAPSessionURL}
+	if mode, err := mailtransport.RequireTLSModeWithPlaintext("IMAP", mailbox.IMAPTLSMode, true); err == nil {
+		cfg.IMAPTLSMode = mode
+	}
+	return currentMailLogin(login, cfg)
 }
 
 // loadAdminUserMailSignIn puts someone's login account in data, and marks
-// it among their mailboxes.
+// it among their mailboxes, with those on the server approved for their
+// address.
 func (h *Handler) loadAdminUserMailSignIn(ctx context.Context, actor *auth.User, detail *auth.AdministratorUserDetail, data *views.AdminUserPageData) error {
 	data.MailSignInOffered = h.auth.HasMailLogin()
-	if !data.MailSignInOffered || detail.MailLogin == nil || detail.DeletionPending {
+	if !data.MailSignInOffered || detail.DeletionPending || detail.MailLogin == nil && len(data.Mailboxes) == 0 {
 		return nil
 	}
 	stored, err := h.adminPersonMailboxes(ctx, actor, detail.ID)
 	if err != nil {
 		return err
 	}
+	for i := range data.Mailboxes {
+		for _, mailbox := range stored {
+			if mailbox.ID != data.Mailboxes[i].ID {
+				continue
+			}
+			login, err := adminMailboxLogin(auth.MailLogin{UserID: detail.ID, AccountID: mailbox.ID, Address: strings.TrimSpace(mailbox.Email)}, mailbox)
+			if err != nil {
+				// It can't sign anyone in.
+				continue
+			}
+			if data.Mailboxes[i].SignInApproved, err = h.auth.MailLoginApproved(ctx, login); err != nil {
+				return err
+			}
+		}
+	}
 	login := detail.MailLogin
-	server, _ := adminMailSignInServer(ctx, login.MailLogin)
-	data.MailSignIn = &views.AdminUserMailSignInData{Address: login.Address, Server: server, State: adminMailSignInState(login.MailLogin, stored), LastUsedAt: login.LastUsedAt}
+	if login == nil {
+		return nil
+	}
+	state, current, err := h.adminMailSignInState(ctx, login.MailLogin, stored)
+	if err != nil {
+		return err
+	}
+	server, _ := adminMailSignInServer(ctx, current)
+	data.MailSignIn = &views.AdminUserMailSignInData{Address: login.Address, Server: server, State: state, LastUsedAt: login.LastUsedAt}
 	for i := range data.Mailboxes {
 		if data.Mailboxes[i].ID == login.AccountID {
 			data.Mailboxes[i].SignIn = data.MailSignIn.State
@@ -190,7 +223,21 @@ func (h *Handler) adminMailSignInDialog(w http.ResponseWriter, r *http.Request, 
 		h.adminMailSignInUnreadable(w, r, userID, err)
 		return nil, false
 	}
+	approved, err := h.auth.MailLoginServerFor(ctx, login.Address)
+	if err != nil {
+		h.adminMailSignInUnreadable(w, r, userID, err)
+		return nil, false
+	}
 	switch {
+	case approved == nil:
+	case approved.Has(login):
+		dialog.Approved = approved.Domain
+	default:
+		dialog.ApprovedServer = approved.Server()
+	}
+	switch {
+	case dialog.Approved == "" && !views.AdminCan(ctx, authz.SecurityChange):
+		dialog.Refusal = i18n.T(ctx, "admin.user.mail_sign_in.needs_security")
 	case !allowed:
 		dialog.Refusal, dialog.PolicyRefusal = adminMailSignInRefusal(ctx, auth.ErrSignInMethodNotAllowed), true
 	case taken:

@@ -19,8 +19,8 @@ const (
 )
 
 // AdminSignInSetupData is the Sign-in page: how the server is set up for each
-// way to sign in, then for connecting Gmail and Outlook mailboxes. It only
-// shows; the settings are the server's environment.
+// way to sign in, then for connecting Gmail and Outlook mailboxes. Those only
+// show; the settings are the server's environment.
 type AdminSignInSetupData struct {
 	BaseURL   string
 	SignIn    []AdminSignInCard
@@ -28,6 +28,11 @@ type AdminSignInSetupData struct {
 	// PoliciesHref is where the policies choose who may use each way to
 	// sign in.
 	PoliciesHref string
+	// MailServers are the mail servers people sign in with, nil where nobody
+	// signs in with a mail account. MailServerDialog adds, changes or removes
+	// one.
+	MailServers      *AdminMailServersData
+	MailServerDialog *AdminMailServerDialogData
 }
 
 // AdminSignInCard is one way to sign in, or to connect mailboxes. Title is
@@ -78,8 +83,14 @@ func adminSignInTone(state string) adminTone {
 	return adminToneNeutral
 }
 
-templ AdminSignInSetupPage(data AdminSignInSetupData) {
-	<div class="flex-1 flex flex-col min-w-0 overflow-hidden" data-admin-sign-in>
+templ AdminSignInSetupPage(data AdminSignInSetupData, verification ...AdminSecurityVerificationData) {
+	<div
+		class="flex-1 flex flex-col min-w-0 overflow-hidden"
+		data-admin-sign-in
+		if adminSecurityVerificationValue(verification).Required {
+			hx-headers={ adminVerificationOnPageHeaders }
+		}
+	>
 		<div class="flex-1 overflow-y-auto">
 			<div class="max-w-6xl px-6 py-8 lg:px-8 lg:py-10">
 				@adminPageHeader(adminPageHeaderProps{Title: i18n.T(ctx, "admin.nav.sign_in"), Description: i18n.T(ctx, "admin.sign_in.description")})
@@ -92,6 +103,14 @@ templ AdminSignInSetupPage(data AdminSignInSetupData) {
 						@adminSignInCard(card, data.PoliciesHref)
 					}
 				</div>
+				if data.MailServers != nil {
+					@adminMailServers(*data.MailServers)
+					<div id={ adminUserDialogSlotID }>
+						if data.MailServerDialog != nil {
+							@AdminMailServerDialog(*data.MailServerDialog)
+						}
+					</div>
+				}
 				if len(data.Mailboxes) > 0 {
 					<h2 class="mt-10 text-base font-semibold text-foreground">{ i18n.T(ctx, "admin.sign_in.mailboxes") }</h2>
 					<p class="mt-1 text-sm text-muted-foreground">{ i18n.T(ctx, "admin.sign_in.mailboxes_description") }</p>
@@ -104,6 +123,7 @@ templ AdminSignInSetupPage(data AdminSignInSetupData) {
 			</div>
 		</div>
 	</div>
+	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
 }
 
 templ adminSignInCard(card AdminSignInCard, policiesHref string) {

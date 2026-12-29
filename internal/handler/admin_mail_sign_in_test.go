@@ -145,8 +145,15 @@ func TestAdminMailSignInFollowsTheRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantInPage(t, "Mailboxes tab", f.request("/admin/users/alice/mailboxes").Body.String(), []string{"Not used to sign in"}, []string{"Use to sign in"})
-	if response := f.request(on); response.Code != http.StatusForbidden {
-		t.Fatalf("help desk opens the dialog = %d", response.Code)
+	wantInPage(t, "dialog", f.request(on).Body.String(), []string{"only an administrator who can change mail security can turn this on", "data-admin-mail-sign-in-refusal"}, []string{"data-admin-mail-sign-in-approved"})
+
+	// On the approved server of its address, they may turn it on.
+	approveAliceServer(t, f)
+	wantInPage(t, "Mailboxes tab with an approved server", f.request("/admin/users/alice/mailboxes").Body.String(), []string{"Use to sign in"}, nil)
+	wantInPage(t, "dialog with an approved server", f.request(on).Body.String(),
+		[]string{`name="reference"`, "data-admin-mail-sign-in-approved", "The approved server for example.com"}, []string{"data-admin-mail-sign-in-refusal", "data-admin-mail-sign-in-other-server"})
+	if _, err := f.system.Write().Exec(`DELETE FROM mail_login_servers`); err != nil {
+		t.Fatal(err)
 	}
 	turnMailSignInOnForTest(t, f, "alice")
 	wantInPage(t, "Mailboxes tab", f.request("/admin/users/alice/mailboxes").Body.String(), []string{"Stop using to sign in"}, []string{"Turn on again"})

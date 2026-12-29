@@ -1026,6 +1026,29 @@ BEGIN
     SELECT RAISE(ABORT, 'management user cannot own a login account');
 END;
 
+-- The mail server people sign in with for each address domain, and how its
+-- usernames are made from the address (internal/storage/mail_login_servers.go).
+CREATE TABLE IF NOT EXISTS mail_login_servers (
+    domain TEXT PRIMARY KEY CHECK (domain <> '' AND domain = lower(trim(domain)) AND instr(domain, '@') = 0),
+    provider TEXT NOT NULL CHECK (provider IN ('imap', 'jmap')),
+    imap_host TEXT NOT NULL DEFAULT '',
+    imap_port INTEGER NOT NULL DEFAULT 0,
+    imap_tls_mode TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT '',
+    smtp_port INTEGER NOT NULL DEFAULT 0,
+    smtp_tls_mode TEXT NOT NULL DEFAULT '',
+    jmap_session_url TEXT NOT NULL DEFAULT '',
+    username_format TEXT NOT NULL CHECK (username_format IN ('address', 'local')),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK (
+        (provider = 'imap' AND imap_host <> '' AND imap_port > 0 AND imap_tls_mode <> ''
+            AND smtp_host <> '' AND smtp_port > 0 AND smtp_tls_mode <> '' AND jmap_session_url = '')
+        OR (provider = 'jmap' AND jmap_session_url <> '' AND imap_host = '' AND imap_port = 0 AND imap_tls_mode = ''
+            AND smtp_host = '' AND smtp_port = 0 AND smtp_tls_mode = '')
+    )
+);
+
 CREATE TABLE IF NOT EXISTS password_credentials (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     password_hash TEXT NOT NULL CHECK (password_hash <> ''),
@@ -2451,4 +2474,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (176);
+INSERT OR REPLACE INTO schema_version (version) VALUES (177);

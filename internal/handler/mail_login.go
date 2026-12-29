@@ -55,13 +55,8 @@ func (a mailLoginAccounts) ReadMailLogin(ctx context.Context, userID, accountID 
 		} else if password == "" {
 			return fmt.Errorf("%w: it has no saved password", auth.ErrMailLoginAccountUnsuitable)
 		}
-		login = auth.MailLogin{UserID: userID, AccountID: accountID, Address: strings.TrimSpace(account.EmailAddress), Provider: cfg.Provider, Username: cfg.Username}
-		if cfg.Provider == providers.ProviderJMAP {
-			login.JMAPSessionURL = cfg.JMAPSessionURL
-		} else {
-			login.IMAPHost, login.IMAPPort, login.IMAPTLSMode = cfg.IMAPHost, cfg.IMAPPort, cfg.IMAPTLSMode
-		}
-		return nil
+		login, err = currentMailLogin(auth.MailLogin{UserID: userID, AccountID: accountID, Address: strings.TrimSpace(account.EmailAddress)}, cfg)
+		return err
 	})
 	if err != nil {
 		return auth.MailLogin{}, err
@@ -77,16 +72,35 @@ func mailLoginSuits(provider, authMethod, username, address string) bool {
 		strings.TrimSpace(username) != "" && strings.Contains(address, "@")
 }
 
-// SameMailLogin reads the account whether or not the mail lists let it
+// CurrentMailLogin reads the account whether or not the mail lists let it
 // connect: a list can be changed back, so it's still the same login.
-func (a mailLoginAccounts) SameMailLogin(ctx context.Context, login auth.MailLogin) error {
-	return a.withAccount(ctx, login.UserID, login.AccountID, func(local *config.AccountStore) error {
+func (a mailLoginAccounts) CurrentMailLogin(ctx context.Context, login auth.MailLogin) (auth.MailLogin, error) {
+	var current auth.MailLogin
+	err := a.withAccount(ctx, login.UserID, login.AccountID, func(local *config.AccountStore) error {
 		cfg, err := local.GetSettingsConfig(ctx, login.AccountID)
 		if err != nil {
 			return err
 		}
-		return sameMailLogin(login, cfg)
+		current, err = currentMailLogin(login, cfg)
+		return err
 	})
+	return current, err
+}
+
+// currentMailLogin is login with the server and username cfg has, or
+// auth.ErrMailLoginAccountChanged when cfg doesn't sign in with a username and
+// a password.
+func currentMailLogin(login auth.MailLogin, cfg *models.AccountConfig) (auth.MailLogin, error) {
+	if !mailLoginSuits(cfg.Provider, cfg.AuthMethod, cfg.Username, login.Address) {
+		return auth.MailLogin{}, fmt.Errorf("%w: it doesn't sign in with a username and a password now", auth.ErrMailLoginAccountChanged)
+	}
+	current := auth.MailLogin{UserID: login.UserID, AccountID: login.AccountID, Address: login.Address, Provider: cfg.Provider, Username: cfg.Username}
+	if cfg.Provider == providers.ProviderJMAP {
+		current.JMAPSessionURL = cfg.JMAPSessionURL
+	} else {
+		current.IMAPHost, current.IMAPPort, current.IMAPTLSMode = cfg.IMAPHost, cfg.IMAPPort, cfg.IMAPTLSMode
+	}
+	return current, nil
 }
 
 // CheckSavedMailLogin tries the account's saved password.
@@ -162,20 +176,15 @@ func (h *Handler) anyMailLogin(ctx context.Context) bool {
 	return found
 }
 
-// sameMailLogin is ErrMailLoginAccountChanged unless the account still signs
-// in to the server login was turned on for, with the same username and
-// encryption. Its password must not go anywhere else.
+// sameMailLogin is ErrMailLoginAccountChanged unless the account signs in to
+// login's server, with the same username and encryption. Its password must
+// not go anywhere else.
 func sameMailLogin(login auth.MailLogin, cfg *models.AccountConfig) error {
-	same := cfg.Provider == login.Provider && cfg.Username == login.Username && strings.EqualFold(cfg.AuthMethod, "plain")
-	if login.Provider == providers.ProviderJMAP {
-		same = same && cfg.JMAPSessionURL == login.JMAPSessionURL
-	} else {
-		same = same && config.SameServerHost(cfg.IMAPHost, login.IMAPHost) && cfg.IMAPPort == login.IMAPPort && cfg.IMAPTLSMode == login.IMAPTLSMode
+	current, err := currentMailLogin(login, cfg)
+	if err == nil && !current.SameServer(login) {
+		err = fmt.Errorf("%w: its server or username is another one now", auth.ErrMailLoginAccountChanged)
 	}
-	if !same {
-		return fmt.Errorf("%w: its server or username is another one now", auth.ErrMailLoginAccountChanged)
-	}
-	return nil
+	return err
 }
 
 // ownMailLogin is the account a person signs in to Gofer with, for their own
@@ -209,6 +218,18 @@ func (h *Handler) readOwnMailLogin(ctx context.Context, owner string) (ownMailLo
 		return ownMailLogin{}, err
 	}
 	found := ownMailLogin{accountID: login.AccountID, AccountMailLogin: models.AccountMailLogin{Address: login.Address}}
+	accounts := mailLoginAccounts{h}
+	if current, err := accounts.CurrentMailLogin(ctx, login.MailLogin); err == nil {
+		approved, err := h.auth.MailLoginServerFor(ctx, login.Address)
+		if err != nil {
+			return ownMailLogin{}, err
+		}
+		if approved != nil && !approved.Has(current) {
+			found.ApprovedServer = approved.Server()
+		}
+	} else if !errors.Is(err, auth.ErrMailLoginAccountChanged) {
+		return ownMailLogin{}, err
+	}
 	err = h.auth.CheckMailLoginUnchanged(ctx, login.MailLogin)
 	if errors.Is(err, auth.ErrMailLoginAccountChanged) {
 		found.Changed = true
@@ -218,8 +239,11 @@ func (h *Handler) readOwnMailLogin(ctx context.Context, owner string) (ownMailLo
 		return ownMailLogin{}, err
 	}
 	spare, err := h.auth.CanSpareMailLogin(ctx, owner)
+	if err != nil {
+		return ownMailLogin{}, err
+	}
 	found.OnlyWay = !spare
-	return found, err
+	return found, nil
 }
 
 // mark says on the login account, if it's among accounts, that it is one.
@@ -253,9 +277,11 @@ func (h *Handler) checkOwnMailLoginChange(ctx context.Context, owner, accountID 
 	} else if err != nil {
 		return err
 	}
-	if sameMailLogin(login.MailLogin, cfg) != nil {
+	if err := h.checkMailLoginKept(ctx, login.MailLogin, cfg); errors.Is(err, auth.ErrMailLoginAccountChanged) {
 		// It doesn't sign them in as it is.
 		return nil
+	} else if err != nil {
+		return err
 	}
 	changed := *cfg
 	if req.Username != "" {
@@ -273,8 +299,8 @@ func (h *Handler) checkOwnMailLoginChange(ctx context.Context, owner, accountID 
 	if req.IMAPTLSMode != "" {
 		changed.IMAPTLSMode = strings.ToLower(strings.TrimSpace(req.IMAPTLSMode))
 	}
-	if sameMailLogin(login.MailLogin, &changed) == nil {
-		return nil
+	if err := h.checkMailLoginKept(ctx, login.MailLogin, &changed); !errors.Is(err, auth.ErrMailLoginAccountChanged) {
+		return err
 	}
 	if spare, err := h.auth.CanSpareMailLogin(ctx, owner); err != nil {
 		return err
@@ -282,6 +308,16 @@ func (h *Handler) checkOwnMailLoginChange(ctx context.Context, owner, accountID 
 		return auth.ErrLastAuthenticator
 	}
 	return nil
+}
+
+// checkMailLoginKept is auth.ErrMailLoginAccountChanged when the account, set
+// up as cfg says, doesn't sign login's owner in.
+func (h *Handler) checkMailLoginKept(ctx context.Context, login auth.MailLogin, cfg *models.AccountConfig) error {
+	current, err := currentMailLogin(login, cfg)
+	if err != nil {
+		return err
+	}
+	return h.auth.CheckMailLoginKept(ctx, login, current)
 }
 
 // removeOwnMailLogin ends signing in with an account its owner is deleting.

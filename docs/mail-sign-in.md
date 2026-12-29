@@ -14,10 +14,11 @@ until then, and people keep all the accounts they have.
 Gofer first tries the password it has saved for the account. If the mail
 server refuses it, nothing changes.
 
-It needs an administrator who may both reset how people sign in and change
-the security settings. Whoever turns it on decides which server gets the
-password of anyone who types that address, so it takes more than the right to
-hand out reset tokens.
+Which administrators can do this depends on the account's mail server. When
+it's the one approved for the address (see below), anyone who may reset how
+people sign in can, such as help desk. For any other server they also have to
+be allowed to change the security settings: whoever turns it on decides which
+server gets the password of anyone who types that address.
 
 The account has to be an IMAP or JMAP account with a username and a password.
 Gmail and Outlook accounts, and JMAP accounts with an API token, can't be used.
@@ -31,13 +32,45 @@ sign in, give them a reset token.
 The policy setting for sign-in methods has **Mail account** as one of the
 ways, so you can also leave it out for a group.
 
+## Approve a mail server
+
+**Security > Sign-in** has a card with the mail servers people sign in with,
+one for each address domain. An administrator who can change the security
+settings adds them there: the domain, the IMAP and SMTP servers or the JMAP
+server, and whether the username is the whole address or the part before the @.
+**Find settings** looks up what the domain publishes for mail programs. Check
+what it finds before you save it.
+
+A domain covers only itself, so `team.example.com` needs a server of its own
+besides `example.com`.
+
+Approving a server signs nobody in, and doesn't let anyone use a server their
+policy refuses. Gofer doesn't save a server that no policy lets anyone use, and
+says which setting is in the way.
+
+An account counts as being on the approved server when the server, port and
+encryption are the same, and its username is the one that belongs to the
+address. Someone else's mailbox on the same server doesn't count.
+
+### Move to another mail server
+
+1. Change the approved server of the domain. Nobody is signed out, and people
+   keep signing in at the server their account is on.
+2. Each person changes the server in their account's settings. They can go on
+   signing in with it, also when it's their only way to sign in.
+
+If you remove an approved server, people who already sign in with an account
+on it still can. Anyone who moved their account to it but hasn't signed in
+since needs it turned on again.
+
 ## What happens at sign-in
 
 The person types the address and the mail password on the usual sign-in page.
 Gofer asks the account's own mail server whether the password is right. It
-uses only the server the account was turned on for: when the account's server,
-port, encryption or username changes, it no longer signs anyone in until an
-administrator turns it on again.
+uses only the server the account was turned on for, or the one approved for
+the address. When the account's server, port, encryption or username changes
+to anything else, it no longer signs anyone in until an administrator turns it
+on again.
 
 - **A changed mail password** works right away. Gofer saves the new one for
   the account, so its mail keeps syncing. If sending uses a password of its

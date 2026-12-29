@@ -168,18 +168,18 @@ func (m *Manager) MailLoginWorks(ctx context.Context, userID string) bool {
 // saved for it first: one the server refuses is ErrMailLoginRejected, no
 // answer is ErrMailLoginServerUnavailable, and nothing changes.
 //
-// It takes the permission to change mail security besides the one to reset
-// how the person signs in. A password typed with the address goes to the
-// account's server, so whoever turns it on decides where the password of
-// anyone who types that address goes, not only this person's.
+// An account that isn't on the server approved for its address
+// (MailLoginServer) takes the permission to change mail security besides the
+// one to reset how the person signs in. A password typed with the address
+// goes to the account's server, so whoever turns it on decides where the
+// password of anyone who types that address goes, not only this person's.
 func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options AdministratorMailLoginOptions) (*MailLoginChange, error) {
 	accounts := m.mailLogin.accounts.Load()
 	if accounts == nil {
 		return nil, ErrMailLoginAccountUnsuitable
 	}
-	// Whoever may not turn it on doesn't get to try passwords either.
 	now := m.clock.Now().UTC()
-	if err := m.requireMailLoginChange(ctx, options, now, true); err != nil {
+	if err := m.requireMailLoginChange(ctx, options, now, true, nil); err != nil {
 		return nil, err
 	}
 	login, err := (*accounts).ReadMailLogin(ctx, options.TargetUserID, options.AccountID)
@@ -188,6 +188,10 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 	}
 	if login.Reference() != options.Reference {
 		return nil, ErrMailLoginStale
+	}
+	// Whoever may not turn it on doesn't get to try passwords either.
+	if err := m.requireMailLoginChange(ctx, options, now, true, &login); err != nil {
+		return nil, err
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, mailLoginTimeout)
 	defer cancel()
@@ -201,7 +205,7 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 
 	change := &MailLoginChange{Address: login.Address}
 	err = m.runSecurityTransition(ctx, SecurityTransitionIdentityChange, func(tx *sql.Tx) error {
-		if err := requireMailLoginChange(ctx, tx, options, now, true); err != nil {
+		if err := requireMailLoginChange(ctx, tx, options, now, true, &login); err != nil {
 			return err
 		}
 		if err := m.requireSignInMethod(ctx, tx, login.UserID, 0, AuthenticationMethodMailPassword); err != nil {
@@ -249,7 +253,7 @@ func (m *Manager) ClearAdministratorUserMailLogin(ctx context.Context, options A
 	now := m.clock.Now().UTC()
 	change := &MailLoginChange{}
 	err := m.runSecurityTransition(ctx, SecurityTransitionIdentityChange, func(tx *sql.Tx) error {
-		if err := requireMailLoginChange(ctx, tx, options, now, false); err != nil {
+		if err := requireMailLoginChange(ctx, tx, options, now, false, nil); err != nil {
 			return err
 		}
 		login, err := queryMailLoginOf(ctx, tx, options.TargetUserID)
@@ -274,25 +278,33 @@ func (m *Manager) ClearAdministratorUserMailLogin(ctx context.Context, options A
 	return change, nil
 }
 
-func (m *Manager) requireMailLoginChange(ctx context.Context, options AdministratorMailLoginOptions, now time.Time, on bool) error {
+func (m *Manager) requireMailLoginChange(ctx context.Context, options AdministratorMailLoginOptions, now time.Time, on bool, login *MailLogin) error {
 	tx, err := m.db.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("begin login account permission check: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	return requireMailLoginChange(ctx, tx, options, now, on)
+	return requireMailLoginChange(ctx, tx, options, now, on, login)
 }
 
 // requireMailLoginChange checks that the administrator may turn the target's
 // login account on or off, and that the target can have one: a mail user who
-// isn't being deleted, and is active when it's turned on.
-func requireMailLoginChange(ctx context.Context, tx *sql.Tx, options AdministratorMailLoginOptions, now time.Time, on bool) error {
+// isn't being deleted, and is active when it's turned on. login is the
+// account to turn on, nil while it hasn't been read: it decides whether the
+// permission to change mail security is needed.
+func requireMailLoginChange(ctx context.Context, tx *sql.Tx, options AdministratorMailLoginOptions, now time.Time, on bool, login *MailLogin) error {
 	if strings.TrimSpace(options.ActorUserID) == "" {
 		return ErrAdministratorRequired
 	}
 	permissions := []authz.Permission{authz.UsersCredentials}
-	if on {
-		permissions = append(permissions, authz.SecurityChange)
+	if login != nil {
+		approved, err := mailLoginApproved(ctx, tx, *login)
+		if err != nil {
+			return err
+		}
+		if !approved {
+			permissions = append(permissions, authz.SecurityChange)
+		}
 	}
 	for _, permission := range permissions {
 		if err := requireAdministratorPermission(ctx, tx, options.ActorUserID, options.ActorSessionID, permission, now); err != nil {
@@ -351,14 +363,47 @@ func endMailLoginSessions(ctx context.Context, tx *sql.Tx, userID, keepSessionID
 }
 
 // CheckMailLoginUnchanged is ErrMailLoginAccountChanged when login's account
-// is no longer as it was turned on, or this server has no mail sign-in. Any
-// other error says nothing about the account.
+// doesn't sign its owner in as it is now (CheckMailLoginKept), or this server
+// has no mail sign-in. Any other error says nothing about the account.
 func (m *Manager) CheckMailLoginUnchanged(ctx context.Context, login MailLogin) error {
 	accounts := m.mailLogin.accounts.Load()
 	if accounts == nil {
 		return ErrMailLoginAccountChanged
 	}
-	return (*accounts).SameMailLogin(ctx, login)
+	current, err := (*accounts).CurrentMailLogin(ctx, login)
+	if err != nil {
+		return err
+	}
+	return m.CheckMailLoginKept(ctx, login, current)
+}
+
+// CheckMailLoginKept is ErrMailLoginAccountChanged unless login goes on
+// signing its owner in with its account as current says. It does on the
+// server and under the username it was turned on for, and as the address's
+// own mailbox on the server approved for its domain: a company that moves its
+// mail changes that one server, and people's sign-in moves with their account.
+func (m *Manager) CheckMailLoginKept(ctx context.Context, login, current MailLogin) error {
+	return mailLoginKept(ctx, m.db.Read(), login, current)
+}
+
+func mailLoginKept(ctx context.Context, queryer authenticationPolicyQueryer, login, current MailLogin) error {
+	if current.SameServer(login) {
+		return nil
+	}
+	// It's about the address people sign in with, whatever the account's
+	// own is now.
+	current.Address = login.Address
+	approved, err := mailLoginApproved(ctx, queryer, current)
+	if err == nil && !approved {
+		err = fmt.Errorf("%w: its server or username is another one now", ErrMailLoginAccountChanged)
+	}
+	return err
+}
+
+// MailLoginApproved reports whether login is on the mail server approved for
+// its address, so turning it on takes no permission to change mail security.
+func (m *Manager) MailLoginApproved(ctx context.Context, login MailLogin) (bool, error) {
+	return mailLoginApproved(ctx, m.db.Read(), login)
 }
 
 // CanSpareMailLogin reports whether userID can still sign in without their

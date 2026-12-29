@@ -27,8 +27,8 @@ var (
 	// ErrMailLoginRejected means the mail server didn't take the password.
 	ErrMailLoginRejected = errors.New("the mail server refused the password")
 	// ErrMailLoginAccountChanged means the login account is gone, or isn't
-	// on the server or under the username it was turned on for. The password
-	// was sent nowhere.
+	// on the server or under the username it was turned on for, nor on the
+	// server approved for its address. The password was sent nowhere.
 	ErrMailLoginAccountChanged = errors.New("the login account is gone or was changed")
 )
 
@@ -56,9 +56,11 @@ type MailLoginAccounts interface {
 	// ErrMailLoginAccountChanged, and one that can't sign anyone in is
 	// ErrMailLoginAccountUnsuitable.
 	ReadMailLogin(ctx context.Context, userID, accountID string) (MailLogin, error)
-	// SameMailLogin is ErrMailLoginAccountChanged unless the account is
-	// still as login says. It asks no server.
-	SameMailLogin(ctx context.Context, login MailLogin) error
+	// CurrentMailLogin is login with the server and username its account
+	// has now. An account that is gone, or doesn't sign in with a username
+	// and a password any more, is ErrMailLoginAccountChanged. It asks no
+	// server.
+	CurrentMailLogin(ctx context.Context, login MailLogin) (MailLogin, error)
 	// CheckSavedMailLogin is CheckMailLogin with the password saved for the
 	// account.
 	CheckSavedMailLogin(ctx context.Context, login MailLogin) error
@@ -178,7 +180,16 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	if err := m.requireMailLoginAttempt(ctx, buckets); err != nil {
 		return nil, err
 	}
-	switch err := accounts.CheckMailLogin(checkCtx, *login, options.Password); {
+	// The account may have moved to the mail server approved for the
+	// address, and then its password goes there.
+	current, err := accounts.CurrentMailLogin(checkCtx, *login)
+	if err == nil {
+		err = mailLoginKept(checkCtx, m.db.Read(), *login, current)
+	}
+	if err == nil {
+		err = accounts.CheckMailLogin(checkCtx, current, options.Password)
+	}
+	switch {
 	case err == nil:
 	case errors.Is(err, ErrMailLoginRejected):
 		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonInvalidCredentials)
@@ -192,7 +203,7 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	result, err := m.completeFederatedPrimaryAuthenticationWithTransition(
 		ctx, login.UserID, options.UserAgent, AuthenticationMethodMailPassword,
 		func(tx *sql.Tx, now time.Time) error {
-			return m.useMailLogin(ctx, tx, *login, address, now)
+			return m.useMailLogin(ctx, tx, *login, current, address, now)
 		},
 	)
 	switch {
@@ -205,7 +216,7 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	}
 	// They're signed in either way; the account then says itself that its
 	// saved password doesn't work.
-	if err := accounts.SaveMailLoginPassword(ctx, *login, options.Password); err != nil {
+	if err := accounts.SaveMailLoginPassword(ctx, current, options.Password); err != nil {
 		log.Printf("auth: save the password user %s signed in with for account %s: %v", login.UserID, login.AccountID, err)
 	}
 	return result, nil
@@ -245,14 +256,22 @@ func (m *Manager) findMailLogin(ctx context.Context, address string) (*MailLogin
 }
 
 // useMailLogin records that login's right password was given and forgets
-// the wrong ones tried for its address. A login account changed or turned off
-// while the mail server was asked is ErrMailLoginAccountChanged.
-func (m *Manager) useMailLogin(ctx context.Context, tx *sql.Tx, login MailLogin, address string, now time.Time) error {
+// the wrong ones tried for its address. current is the account as the
+// password was checked with it, which login is from now on when it has moved
+// to the server approved for its address. A login account changed or turned
+// off while the mail server was asked is ErrMailLoginAccountChanged, and so
+// is one whose approval ended meanwhile.
+func (m *Manager) useMailLogin(ctx context.Context, tx *sql.Tx, login, current MailLogin, address string, now time.Time) error {
+	if err := mailLoginKept(ctx, tx, login, current); err != nil {
+		return err
+	}
 	used, err := tx.ExecContext(ctx, `
-		UPDATE mail_logins SET last_used_at = ?
+		UPDATE mail_logins SET last_used_at = ?, provider = ?, username = ?,
+			imap_host = ?, imap_port = ?, imap_tls_mode = ?, jmap_session_url = ?
 		WHERE user_id = ? AND account_id = ? AND address_normalized = ? AND provider = ? AND username = ?
 		  AND imap_host = ? AND imap_port = ? AND imap_tls_mode = ? AND jmap_session_url = ?`,
-		now, login.UserID, login.AccountID, address, login.Provider, login.Username,
+		now, current.Provider, current.Username, current.IMAPHost, current.IMAPPort, current.IMAPTLSMode, current.JMAPSessionURL,
+		login.UserID, login.AccountID, address, login.Provider, login.Username,
 		login.IMAPHost, login.IMAPPort, login.IMAPTLSMode, login.JMAPSessionURL)
 	if err != nil {
 		return fmt.Errorf("record the login account's use: %w", err)
@@ -261,6 +280,9 @@ func (m *Manager) useMailLogin(ctx context.Context, tx *sql.Tx, login MailLogin,
 		return fmt.Errorf("record the login account's use: %w", err)
 	} else if rows != 1 {
 		return ErrMailLoginAccountChanged
+	}
+	if !current.SameServer(login) {
+		log.Printf("auth: the login account of user %s moved from %s to %s, approved for its address", login.UserID, login.Server(), current.Server())
 	}
 	hash, err := m.authenticationThrottleBucketHash(mailLoginThrottleAction, loginThrottleBucketIdentifier, address)
 	if err != nil {

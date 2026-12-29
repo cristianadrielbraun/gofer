@@ -2345,7 +2345,12 @@ templ accountMailLoginNote(login models.AccountMailLogin) {
 	if login.Changed {
 		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-account-mail-login="changed">
 			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
-			<span>{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }</span>
+			<span class="min-w-0 break-words">
+				{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }
+				if login.ApprovedServer != "" {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.approved_server", "server", login.ApprovedServer) }
+				}
+			</span>
 		</p>
 	} else {
 		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-muted-foreground" data-account-mail-login="works">
@@ -5283,6 +5288,9 @@ templ EditAccountDialog(data models.EditAccountData) {
 										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit_only_way") }</span>
 									} else {
 										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit") }</span>
+									}
+									if data.MailLogin.ApprovedServer != "" {
+										<span class="mt-1 block break-words" data-account-mail-sign-in-approved>{ i18n.T(ctx, "settings.account.mail_sign_in.approved_server", "server", data.MailLogin.ApprovedServer) }</span>
 									}
 								</p>
 							}

@@ -63,6 +63,9 @@ type AccountMailLogin struct {
 	// OnlyWay is set when they have no other way to sign in, so the account
 	// can't be deleted.
 	OnlyWay bool
+	// ApprovedServer is where the account can move and go on signing them
+	// in, when it isn't there: the server approved for its address.
+	ApprovedServer string
 }
 
 type EditAccountData struct {

@@ -12,9 +12,24 @@ import (
 // handleAdminSignIn shows how the server is set up for each way to sign in
 // and to connect Gmail and Outlook mailboxes: what's set up, the redirect
 // addresses to register with each provider, and the settings that set up
-// the rest. It changes nothing; those are environment settings, and
-// secrets only show as set.
+// the rest. Those are environment settings it doesn't change, and secrets
+// only show as set. The mail servers people sign in with are changed here
+// (admin_mail_servers.go).
 func (h *Handler) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
+	h.renderAdminSignIn(w, r, adminSignInExtras{})
+}
+
+// adminSignInExtras are what the Sign-in setup page shows over it: the dialog
+// of a mail server, and a change that was refused.
+type adminSignInExtras struct {
+	status     int
+	mailServer *views.AdminMailServerDialogData
+	pageError  string
+	// verify asks the administrator to verify again.
+	verify bool
+}
+
+func (h *Handler) renderAdminSignIn(w http.ResponseWriter, r *http.Request, extras adminSignInExtras) {
 	ctx := r.Context()
 	if h.auth == nil || !h.auth.IsEnabled() {
 		http.NotFound(w, r)
@@ -65,9 +80,41 @@ func (h *Handler) handleAdminSignIn(w http.ResponseWriter, r *http.Request) {
 	if mailboxes := h.mailCredentials().Config(); mailboxes != nil {
 		data.Mailboxes = adminMailboxSetupCards(mailboxes)
 	}
-	h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
-		Section: views.AdminSectionSignIn,
-		Content: views.AdminSignInSetupPage(data),
+	if !h.auth.HasMailLogin() {
+		h.renderAdminPage(w, r, http.StatusOK, views.AdminShellPage{
+			Section: views.AdminSectionSignIn,
+			Content: views.AdminSignInSetupPage(data),
+		})
+		return
+	}
+
+	actor, ok := h.adminActor(w, r)
+	if !ok {
+		return
+	}
+	servers, err := h.adminService().MailLoginServers(ctx, actor)
+	if err != nil {
+		h.adminMailServersUnreadable(w, r, err)
+		return
+	}
+	data.MailServers, data.MailServerDialog = adminMailServerRows(ctx, servers), extras.mailServer
+	returnTo := views.AdminSignInPath
+	if extras.mailServer != nil {
+		returnTo = extras.mailServer.Path()
+	}
+	verification, stepUp, ok := h.adminStepUpVerification(w, r, returnTo, extras.verify)
+	if !ok {
+		return
+	}
+	if stepUp && verification.Open {
+		// The dialog opens again after verifying.
+		data.MailServerDialog = nil
+	}
+	h.renderAdminPage(w, r, adminStatus(extras.status), views.AdminShellPage{
+		Section:      views.AdminSectionSignIn,
+		Content:      views.AdminSignInSetupPage(data, verification),
+		Toasts:       adminErrorToasts(extras.pageError),
+		DialogReturn: views.AdminSignInPath,
 	})
 }
 
