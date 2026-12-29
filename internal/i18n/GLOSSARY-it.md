@@ -69,7 +69,7 @@ The Italian text addresses the reader informally using **tu** ("Scegli", "il tuo
 ## Style notes
 
 - Use informal address (tu, tuo, tua) consistently when addressing the user, and the imperative for buttons and actions ("Salva", "Elimina", "Riprova").
-- Gofer chooses only between a singular (`_one`) and a plural (`_other`) message; Italian needs no more forms. Keep `{count}` where the English has it.
+- Counted messages have a singular (`.one`, for 1) and a plural (`.other`) form; Italian needs no more. Keep `{count}` where the English has it.
 - Use typographic apostrophes consistently with the existing catalogs only where they already appear; otherwise the plain apostrophe (').
 - Keep established technical terms such as *IMAP*, *SMTP*, *JMAP*, *CalDAV*, *CardDAV*, *IDLE*, *OAuth*, *HTML*, *Markdown* and *TLS* unchanged, as well as product names (Gofer, Gmail, Outlook, iCloud).
 - Dates use day–month–year order and a 24-hour clock.
