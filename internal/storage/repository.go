@@ -7559,6 +7559,9 @@ func (db *DB) getEmailBody(ctx context.Context, id, userID string, textOnly bool
 	if hasHTML {
 		rich, err = store.ReadMessageFile(bodyHTMLPath.String)
 		if err != nil {
+			if textOnly && mailmessage.HasUsefulTextPart(string(plain)) {
+				return mailmessage.TextForReading(string(plain), nil), nil
+			}
 			return nil, fmt.Errorf("read html body: %w", err)
 		}
 		if !textOnly {

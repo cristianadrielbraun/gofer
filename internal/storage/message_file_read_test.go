@@ -60,7 +60,7 @@ func TestEmailTextViewChoosesCachedTextAlternative(t *testing.T) {
 	defer db.Close()
 	if _, err := db.Write().Exec(`INSERT INTO users(id, username, username_normalized) VALUES ('ana', 'ana', 'ana');
 		INSERT INTO accounts(id, user_id, provider, email_address, display_name, color, initials) VALUES ('acc', 'ana', 'imap', 'ana@example.test', 'Ana', '#336699', 'A');
-		INSERT INTO messages(id, account_id, from_email) VALUES (1, 'acc', 'ben@example.test'), (2, 'acc', 'ben@example.test'), (3, 'acc', 'ben@example.test')`); err != nil {
+		INSERT INTO messages(id, account_id, from_email) VALUES (1, 'acc', 'ben@example.test'), (2, 'acc', 'ben@example.test'), (3, 'acc', 'ben@example.test'), (4, 'acc', 'ben@example.test')`); err != nil {
 		t.Fatal(err)
 	}
 	blobs := store.NewBlobStore(t.TempDir())
@@ -72,6 +72,7 @@ func TestEmailTextViewChoosesCachedTextAlternative(t *testing.T) {
 		{1, "Your email client does not support HTML.", "<p>Readable HTML content.</p>"},
 		{2, " \n", `<img src="https://example.test/pixel">`},
 		{3, "List settings and unsubscribe instructions.", "<p>Today's report covers the team meeting, the delivery schedule, and the people who will handle the remaining tasks.</p>"},
+		{4, "A readable plain alternative.", "<p>Unavailable HTML.</p>"},
 	} {
 		textPath, err := blobs.StoreBodyText(ctx, "acc", tc.id, []byte(tc.text))
 		if err != nil {
@@ -80,6 +81,9 @@ func TestEmailTextViewChoosesCachedTextAlternative(t *testing.T) {
 		htmlPath, err := blobs.StoreBodyHTML(ctx, "acc", tc.id, []byte(tc.html))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if tc.id == 4 {
+			htmlPath += ".missing"
 		}
 		if _, err := db.Write().Exec(`UPDATE messages SET body_text_path = ?, body_html_path = ? WHERE id = ?`, textPath, htmlPath, tc.id); err != nil {
 			t.Fatal(err)
@@ -96,6 +100,9 @@ func TestEmailTextViewChoosesCachedTextAlternative(t *testing.T) {
 		}
 		if tc.id == 2 && body == nil {
 			t.Fatal("cached but empty text view returned nil and could be retried as a missing body")
+		}
+		if tc.id == 4 && !strings.Contains(string(body), tc.text) {
+			t.Fatalf("missing cached HTML hid usable plain text: %q", body)
 		}
 		if strings.Contains(string(body), "example.test/pixel") {
 			t.Fatalf("text view exposed an image source: %q", body)
