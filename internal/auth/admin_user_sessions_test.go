@@ -85,6 +85,37 @@ func TestSignOutAdministratorUserEndsOnlyWorkingSessions(t *testing.T) {
 	}
 }
 
+// Signing someone out everywhere ends their AI apps and access tokens too,
+// also when they aren't signed in anywhere else.
+func TestSignOutAdministratorUserEndsMCPAccess(t *testing.T) {
+	now := time.Date(2026, time.November, 10, 15, 0, 0, 0, time.UTC)
+	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})
+	insertActiveUser(t, manager, "administrator", true, now)
+	insertActiveUser(t, manager, "person", false, now)
+	insertActiveUser(t, manager, "other-person", false, now)
+	insertPolicyTestTOTP(t, manager, "administrator", now)
+	adminSession := createPolicyAdministratorSession(t, manager)
+	options := SignOutAdministratorUserOptions{ActorUserID: "administrator", ActorSessionID: adminSession.ID, TargetUserID: "person"}
+	other := createMCPAccess(t, manager, "other-person", now)
+	for i, sessions := range []int64{1, 0} {
+		if sessions > 0 {
+			if _, err := manager.CreateAuthenticatedSession(t.Context(), "person", "Laptop browser", AuthenticationMethodPassword, AssuranceLevelSingleFactor); err != nil {
+				t.Fatal(err)
+			}
+		}
+		access := createMCPAccess(t, manager, "person", now)
+		result, err := manager.SignOutAdministratorUser(t.Context(), options)
+		if err != nil || result == nil || result.RevokedSessions != sessions || result.RevokedAIAccess != 2 {
+			t.Fatalf("SignOutAdministratorUser() with %d sessions = %#v, %v", sessions, result, err)
+		}
+		access.requireEnded(t, manager, now)
+		if records := auditRecords(t, manager); len(records) != i+1 {
+			t.Fatalf("audit records = %+v, want %d", records, i+1)
+		}
+	}
+	other.requireWorking(t, manager, now)
+}
+
 func TestSignOutAdministratorUserRequiresVerifiedAdministratorAndEligibleTarget(t *testing.T) {
 	now := time.Date(2026, time.November, 10, 15, 30, 0, 0, time.UTC)
 	manager := newDeterministicManager(t, &fixedClock{now: now}, secureTokenGenerator{})

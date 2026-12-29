@@ -69,7 +69,7 @@ type mcpDeleteFolderIn struct {
 
 type mcpEmptyFolderIn struct {
 	FolderID string `json:"folder_id" jsonschema:"a Trash or Spam folder"`
-	Confirm  bool   `json:"confirm,omitempty" jsonschema:"must be true: its mail is deleted for good"`
+	Confirm  bool   `json:"confirm,omitempty" jsonschema:"must be true, once the user agreed"`
 }
 
 type mcpAppearanceIn struct {
@@ -371,7 +371,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
-		Description: "Delete for good every message in a Trash or Spam folder. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
+		Description: "Delete every message in a Trash folder for good, or move every message in a Spam folder to Trash. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -384,7 +384,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
-				return nil, mcpChangeOut{}, errors.New("emptying deletes its mail for good: ask the user, then call again with confirm: true")
+				return nil, mcpChangeOut{}, errors.New("emptying Trash deletes its mail for good, and emptying Spam moves its mail to Trash: ask the user, then call again with confirm: true")
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/empty", PathValues: map[string]string{"id": in.FolderID}})
 			return nil, result(out), err
@@ -490,13 +490,31 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 				return nil, mcpTagsOut{}, err
 			}
 			accounts, err := h.mcpAccounts(ctx, userID, "")
+			if err != nil {
+				return nil, mcpTagsOut{}, err
+			}
 			out := mcpTagsOut{Tags: []mcpTag{}}
 			for _, a := range accounts {
+				// A limited token gets the tags on the mail it may reach.
+				var used map[string]bool
+				limited := mcpPolicy(ctx).Limited()
+				if limited {
+					err := h.withMCPStore(ctx, func(db *storage.DB) error {
+						var err error
+						used, err = db.TagsInMailboxes(ctx, a.ID, mcpPolicy(ctx).mailboxesOf(a.ID))
+						return err
+					})
+					if err != nil {
+						return nil, mcpTagsOut{}, err
+					}
+				}
 				for _, l := range a.Labels {
-					out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
+					if !limited || used[strings.ToLower(strings.TrimSpace(l.Name))] {
+						out.Tags = append(out.Tags, mcpTag{ID: l.ID, AccountID: a.ID, Name: l.Name, Color: l.Color})
+					}
 				}
 			}
-			return nil, out, err
+			return nil, out, nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "rename_tag", Title: "Rename a tag", Annotations: changes,
@@ -529,8 +547,12 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		accounts, err := h.mcpAccounts(ctx, userID, accountID)
 		out := mcpIdentitiesOut{Identities: []mcpIdentity{}}
 		for _, a := range accounts {
+			allows, err := h.mcpSenders(ctx, &a)
+			if err != nil {
+				return out, err
+			}
 			for _, i := range a.Identities {
-				if !mcpPolicy(ctx).Allows(mcpIdentityMailboxKey(a.ID, i)) {
+				if !allows(i.Email) {
 					continue
 				}
 				out.Identities = append(out.Identities, mcpIdentity{

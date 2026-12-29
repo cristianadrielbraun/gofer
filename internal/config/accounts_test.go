@@ -858,6 +858,13 @@ func TestUpdateAccountNeedsPasswordForNewServer(t *testing.T) {
 		{name: "same servers in other case", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "IMAP.example.com.", SMTPHost: " smtp.EXAMPLE.com"}},
 		{name: "other port and login", req: models.CreateAccountRequest{Provider: "imap", IMAPHost: "imap.example.com", IMAPPort: 143, IMAPTLSMode: "starttls", Username: "alex.other@example.com"}},
 		{name: "name only", req: models.CreateAccountRequest{DisplayName: "Alex at work"}},
+		{name: "new servers with no type named", req: models.CreateAccountRequest{IMAPHost: "imap.other.example"}, wantErr: ErrPasswordForNewServer},
+		// Another type can't be used to get past the check.
+		{name: "new servers as a CardDAV account", req: models.CreateAccountRequest{Provider: "dav", IMAPHost: "imap.other.example", SMTPHost: "smtp.other.example"}, wantErr: ErrAccountTypeFixed},
+		{name: "as a CardDAV account", req: models.CreateAccountRequest{Provider: "dav"}, wantErr: ErrAccountTypeFixed},
+		{name: "as a JMAP account", req: models.CreateAccountRequest{Provider: "jmap", JMAPSessionURL: "https://imap.example.com/jmap", Password: "secret"}, wantErr: ErrAccountTypeFixed},
+		{name: "as a Gmail account", req: models.CreateAccountRequest{Provider: "gmail", AuthMethod: "oauth2"}, wantErr: ErrAccountTypeFixed},
+		{name: "as an Outlook account", req: models.CreateAccountRequest{Provider: "outlook", AuthMethod: "oauth2"}, wantErr: ErrAccountTypeFixed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -878,14 +885,59 @@ func TestUpdateAccountNeedsPasswordForNewServer(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("UpdateAccount() error = %v, want %v", err, tt.wantErr)
 			}
-			var imapHost, smtpHost string
-			if err := db.Read().QueryRowContext(ctx, `SELECT imap_host, smtp_host FROM accounts WHERE id = ?`, account.ID).Scan(&imapHost, &smtpHost); err != nil {
+			var provider, imapHost, smtpHost string
+			if err := db.Read().QueryRowContext(ctx, `SELECT provider, imap_host, smtp_host FROM accounts WHERE id = ?`, account.ID).Scan(&provider, &imapHost, &smtpHost); err != nil {
 				t.Fatalf("query servers: %v", err)
+			}
+			if provider != "imap" {
+				t.Fatalf("type = %q, want it unchanged", provider)
 			}
 			if tt.wantErr != nil && (imapHost != "imap.example.com" || smtpHost != "smtp.example.com") {
 				t.Fatalf("servers = %q, %q after a refused change, want the saved ones", imapHost, smtpHost)
 			}
 		})
+	}
+}
+
+// An account with only contacts or calendars has no mail servers, and an edit
+// can't give it any that its saved password would then go to.
+func TestUpdateDAVAccountNeedsPasswordForNewServer(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	seedAccountStoreTestUser(t, ctx, db)
+	account, err := store.CreateAccount(ctx, "default", &models.CreateAccountRequest{
+		Provider: "dav", DisplayName: "Home server", Username: "robin", Password: "secret", AuthMethod: "plain",
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount() error = %v", err)
+	}
+	if err := store.UpdateAccount(ctx, account.ID, &models.CreateAccountRequest{Provider: "dav", IMAPHost: "imap.other.example"}); !errors.Is(err, ErrPasswordForNewServer) {
+		t.Fatalf("UpdateAccount(mail server) error = %v, want %v", err, ErrPasswordForNewServer)
+	}
+	if err := store.UpdateAccount(ctx, account.ID, &models.CreateAccountRequest{Provider: "dav", DisplayName: "Attic server", Username: "robin"}); err != nil {
+		t.Fatalf("UpdateAccount(name) error = %v", err)
+	}
+}
+
+// A Gmail account from before Gofer had a type for it becomes one when it is
+// reconnected.
+func TestReconnectingTurnsAnOldGmailAccountIntoOne(t *testing.T) {
+	ctx := context.Background()
+	db, store := newAccountStoreTestStore(t)
+	seedAccountStoreTestUser(t, ctx, db)
+	account, err := store.CreateAccount(ctx, "default", providers.GmailAccountRequest("alex@gmail.com", "Alex", ""))
+	if err != nil {
+		t.Fatalf("CreateAccount() error = %v", err)
+	}
+	if _, err := db.Write().ExecContext(ctx, `UPDATE accounts SET provider = 'imap' WHERE id = ?`, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateAccount(ctx, account.ID, providers.GmailAccountRequest("alex@gmail.com", "Alex", "1234")); err != nil {
+		t.Fatalf("UpdateAccount() error = %v", err)
+	}
+	var provider string
+	if err := db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, account.ID).Scan(&provider); err != nil || provider != "gmail" {
+		t.Fatalf("type = %q, %v, want gmail", provider, err)
 	}
 }
 

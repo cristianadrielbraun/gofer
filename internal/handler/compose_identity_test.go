@@ -21,6 +21,8 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/store"
+
+	"golang.org/x/net/html"
 )
 
 func composeIdentityRequest(t *testing.T, path string, form url.Values) *http.Request {
@@ -541,6 +543,41 @@ func TestScheduledOneTimeFromKeepsItsWayOfSending(t *testing.T) {
 	var drafts int
 	if err := db.Read().QueryRow(`SELECT COUNT(*) FROM messages WHERE subject = 'Refused'`).Scan(&drafts); err != nil || drafts != 0 {
 		t.Fatalf("refused drafts = %d, %v", drafts, err)
+	}
+}
+
+// The sender chooses an inline image's Content-ID. One with HTML or CSS in it
+// can't add to the quoted message, and the image still goes with the reply
+// under the ID the quote names.
+func TestComposeSourceCIDReferencesStayText(t *testing.T) {
+	for _, tc := range []struct{ name, contentID, attribute, clean string }{
+		{"ordinary", "logo@example.com", `src="%s"`, "logo@example.com"},
+		{"ampersand", "a&b@example.com", `src="%s"`, "a&b@example.com"},
+		{"HTML", `x"><p style="background:url(https://images.example.com/c.png)">y</p>`, `src="%s"`, "xpstyle=background:url(https://images.example.com/c.png)y/p"},
+		{"CSS", `x");background:url("https://images.example.com/c.png`, `style="background:url(&#34;%s&#34;)"`, "x);background:url(https://images.example.com/c.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			images := []composeSourceAttachment{{ContentID: tc.contentID}, {ContentID: "x"}}
+			body := composeSourceCIDReferences("<img "+strings.Replace(tc.attribute, "%s", inlineContentURL(5, tc.contentID), 1)+">", 5, images)
+			if images[0].ContentID != tc.clean {
+				t.Fatalf("Content-ID = %q, want %q", images[0].ContentID, tc.clean)
+			}
+			nodes, err := html.ParseFragment(strings.NewReader(body), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var elements []*html.Node
+			for _, root := range nodes {
+				for n := range root.Descendants() {
+					if n.Type == html.ElementNode && n.Data != "head" && n.Data != "body" {
+						elements = append(elements, n)
+					}
+				}
+			}
+			if len(elements) != 1 || len(elements[0].Attr) != 1 || elements[0].Attr[0].Val != strings.Replace(html.UnescapeString(tc.attribute[strings.Index(tc.attribute, `"`)+1:len(tc.attribute)-1]), "%s", "cid:"+tc.clean, 1) {
+				t.Fatalf("quoted body = %s", body)
+			}
+		})
 	}
 }
 

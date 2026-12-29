@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -426,7 +428,8 @@ func (r *Resolver) fetchHashedAvatar(ctx context.Context, source, rawURL string)
 	return Image{Data: data, ContentType: contentType, Source: source, SourceURL: rawURL}, true, nil
 }
 
-func (r *Resolver) fetchBIMI(ctx context.Context, domain string) (Image, bool, error) {
+func (r *Resolver) fetchBIMI(ctx context.Context, domain string) (_ Image, _ bool, err error) {
+	defer recoverAvatarPanic("BIMI logo of "+domain, &err)
 	records, err := r.lookupTXT(ctx, "default._bimi."+domain)
 	if err != nil {
 		if dnsErr, ok := err.(*net.DNSError); ok && dnsErr.IsNotFound {
@@ -597,7 +600,8 @@ func domainIconFallbackURLs(domain string) []string {
 	}
 }
 
-func (r *Resolver) discoverDomainIconURLs(ctx context.Context, domain string) ([]string, error) {
+func (r *Resolver) discoverDomainIconURLs(ctx context.Context, domain string) (_ []string, err error) {
+	defer recoverAvatarPanic("home page of "+domain, &err)
 	rawURL := "https://" + domain + "/"
 	if err := r.validateRemoteAvatarURL(ctx, rawURL); err != nil {
 		return nil, err
@@ -644,7 +648,18 @@ func (r *Resolver) discoverDomainIconURLs(ctx context.Context, domain string) ([
 	return parseIconLinks(baseURL, data), nil
 }
 
-func (r *Resolver) fetchRemoteAvatarImage(ctx context.Context, source, rawURL string) (Image, bool, error) {
+// recoverAvatarPanic, deferred, turns a panic while reading what into err and
+// logs the stack. Senders choose what these lookups download, and they run in
+// the background, where a panic ends Gofer for everyone.
+func recoverAvatarPanic(what string, err *error) {
+	if recovered := recover(); recovered != nil {
+		log.Printf("avatar: %s: panicked: %v\n%s", what, recovered, debug.Stack())
+		*err = fmt.Errorf("could not read the %s", what)
+	}
+}
+
+func (r *Resolver) fetchRemoteAvatarImage(ctx context.Context, source, rawURL string) (_ Image, _ bool, err error) {
+	defer recoverAvatarPanic("icon at "+rawURL, &err)
 	if err := r.validateRemoteAvatarURL(ctx, rawURL); err != nil {
 		return Image{}, false, err
 	}
@@ -840,24 +855,26 @@ func linkRelHasIcon(rel string) bool {
 }
 
 func looksLikeSVG(data []byte) bool {
-	s := strings.TrimPrefix(strings.TrimSpace(string(data)), "\ufeff")
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(data)), "\ufeff"))
 	for {
-		lower := strings.ToLower(strings.TrimSpace(s))
+		// lower only says what s starts with. Some letters change size in
+		// lower case, so a place in it isn't the same place in s.
+		lower := strings.ToLower(s)
 		switch {
 		case strings.HasPrefix(lower, "<?xml") || strings.HasPrefix(lower, "<?"):
-			idx := strings.Index(lower, "?>")
+			idx := strings.Index(s, "?>")
 			if idx < 0 {
 				return false
 			}
 			s = strings.TrimSpace(s[idx+2:])
 		case strings.HasPrefix(lower, "<!--"):
-			idx := strings.Index(lower, "-->")
+			idx := strings.Index(s, "-->")
 			if idx < 0 {
 				return false
 			}
 			s = strings.TrimSpace(s[idx+3:])
 		case strings.HasPrefix(lower, "<!doctype"):
-			idx := strings.Index(lower, ">")
+			idx := strings.Index(s, ">")
 			if idx < 0 {
 				return false
 			}

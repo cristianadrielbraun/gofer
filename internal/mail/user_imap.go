@@ -826,7 +826,7 @@ func (s *UserIMAP) ensureBody(ctx context.Context, owner string, msgID int64, mo
 			if fetched {
 				return nil
 			}
-			provider, err := db.GetMessageMutationInfoForUser(ctx, msgID, owner)
+			provider, err := db.GetMessageContentInfoForUser(ctx, msgID, owner)
 			if err != nil {
 				return err
 			}

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -411,9 +412,11 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	if err != nil {
 		return err
 	}
+	// Spam is a move, so only the copy in the folder goes.
+	info = info.ForFolderCopy()
 	providerMessageID := strings.TrimSpace(info.RemoteMessageID)
 	if providerMessageID == "" {
-		providerMessageID, err = h.resolveOutlookMessageID(ctx, token, messageID, info)
+		providerMessageID, err = h.resolveOutlookFolderCopy(ctx, token, messageID, info)
 		if err != nil {
 			return err
 		}
@@ -439,35 +442,62 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	return nil
 }
 
+// outlookCopies returns the messages Outlook has with info's Message-ID and
+// the Graph id of info's folder.
+func (h *Handler) outlookCopies(ctx context.Context, token string, info storage.MessageMutationInfo) ([]mail.OutlookCopy, string, error) {
+	folderID, err := h.db.GetFolderProviderRemoteID(ctx, info.FolderID)
+	if err != nil {
+		return nil, "", err
+	}
+	request := func(method, endpoint string, body, out any) error {
+		return h.doOutlookJSON(ctx, method, endpoint, token, body, out)
+	}
+	copies, err := mail.FindOutlookCopies(request, outlookGraphBaseURL, info.InternetMessageID)
+	if err == nil && len(copies) == 0 {
+		err = fmt.Errorf("outlook message not found")
+	}
+	return copies, folderID, err
+}
+
+// resolveOutlookMessageID finds a message on Outlook for what any of its
+// copies will do for, such as its content. The copy in info's folder comes
+// first, and only that one's id is saved: mail sent to oneself is also in
+// another folder, under another id.
 func (h *Handler) resolveOutlookMessageID(ctx context.Context, token string, messageID int64, info storage.MessageMutationInfo) (string, error) {
-	internetMessageID := strings.TrimSpace(info.InternetMessageID)
-	if internetMessageID == "" {
-		return "", fmt.Errorf("message has no internet message id")
-	}
-
-	values := url.Values{}
-	values.Set("$filter", "internetMessageId eq '"+strings.ReplaceAll(internetMessageID, "'", "''")+"'")
-	values.Set("$select", "id,internetMessageId")
-	values.Set("$top", "1")
-
-	var response struct {
-		Value []struct {
-			ID string `json:"id"`
-		} `json:"value"`
-	}
-	endpoint := outlookGraphBaseURL + "/me/messages?" + values.Encode()
-	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint, token, nil, &response); err != nil {
+	copies, folderID, err := h.outlookCopies(ctx, token, info)
+	if err != nil {
 		return "", err
 	}
-	if len(response.Value) == 0 || strings.TrimSpace(response.Value[0].ID) == "" {
-		return "", fmt.Errorf("outlook message not found")
+	found, err := mail.OutlookCopyInFolder(copies, folderID, nil)
+	if err != nil {
+		return copies[0].ID, nil
 	}
+	if found.ParentFolderID == "" || found.ParentFolderID == folderID {
+		h.saveOutlookCopyID(ctx, messageID, info.FolderID, found.ID)
+	}
+	return found.ID, nil
+}
 
-	providerMessageID := strings.TrimSpace(response.Value[0].ID)
-	if err := h.db.SetMessageProviderMessageID(ctx, messageID, providerMessageID); err != nil {
+// resolveOutlookFolderCopy finds the copy of a message in info's folder on
+// Outlook, for a change to that copy alone. It fails rather than give the id
+// of another copy, and the change is tried again.
+func (h *Handler) resolveOutlookFolderCopy(ctx context.Context, token string, messageID int64, info storage.MessageMutationInfo) (string, error) {
+	copies, folderID, err := h.outlookCopies(ctx, token, info)
+	if err != nil {
+		return "", err
+	}
+	found, err := mail.OutlookCopyInFolder(copies, folderID, info.OtherCopyIDs)
+	if err != nil {
+		return "", err
+	}
+	h.saveOutlookCopyID(ctx, messageID, info.FolderID, found.ID)
+	return found.ID, nil
+}
+
+func (h *Handler) saveOutlookCopyID(ctx context.Context, messageID int64, folderID, providerMessageID string) {
+	if err := h.db.SetFolderCopyProviderID(ctx, messageID, folderID, providerMessageID); err != nil {
 		log.Printf("cache outlook message id failed: %v", err)
 	}
-	return providerMessageID, nil
 }
 
 func (h *Handler) reportIMAPMessageSpam(ctx context.Context, disposition spamDisposition, info storage.MessageMutationInfo, destRemoteID string) (uint32, error) {

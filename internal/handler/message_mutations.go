@@ -307,7 +307,7 @@ func (h *Handler) applyOutlookMessageMutation(ctx context.Context, mutation stor
 	}
 	providerMessageID := strings.TrimSpace(info.RemoteMessageID)
 	if providerMessageID == "" {
-		providerMessageID, err = h.resolveOutlookMessageID(ctx, token, mutation.MessageID, info)
+		providerMessageID, err = h.resolveOutlookFolderCopy(ctx, token, mutation.MessageID, info)
 		if err != nil {
 			return fmt.Errorf("resolve Outlook message: %w", err)
 		}
@@ -335,7 +335,7 @@ func (h *Handler) applyOutlookMessageMutation(ctx context.Context, mutation stor
 		var moved outlookMessageMoveResponse
 		err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": destinationProviderID}, &moved)
 		if outlookAPIStatus(err, http.StatusNotFound) {
-			providerMessageID, err = h.resolveOutlookMessageID(ctx, token, mutation.MessageID, info)
+			providerMessageID, err = h.resolveOutlookFolderCopy(ctx, token, mutation.MessageID, info)
 			if err == nil {
 				endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID)
 				err = h.doOutlookJSON(ctx, http.MethodPost, endpoint+"/move", token, map[string]string{"destinationId": destinationProviderID}, &moved)

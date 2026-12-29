@@ -4,6 +4,16 @@
 (function () {
   if (window.GoferNavigation) return
 
+  // Back or Forward pressed while the page was still loading changes the
+  // address with nothing here yet to act on it, which would leave one
+  // section's page under another's address. The browser keeps the address the
+  // page was loaded for, so when the two differ the page loads again.
+  var loaded = window.performance && window.performance.getEntriesByType && window.performance.getEntriesByType("navigation")[0]
+  if (loaded && /^https?:/.test(loaded.name)) {
+    var loadedFor = new URL(loaded.name)
+    if (loadedFor.pathname + loadedFor.search !== window.location.pathname + window.location.search) window.location.reload()
+  }
+
   var tabs = ["accounts", "sync", "rules", "operations", "contacts", "appearance", "regional", "compose-display", "security", "advanced", "export-import", "about"]
   var source = null
   var pending = null
@@ -83,16 +93,23 @@
     })
     history.replaceState(previous.state, "", previous.address)
     var title = previous.title
-    // A section kept as the switch began comes back whole: its panes may sit
-    // deeper than the saved roots, as the sync controls do in the header.
+    // Panes set aside as the switch began may sit deeper than the saved
+    // roots, as the sync controls do in the header.
+    var aside = previous.aside || []
+    aside.forEach(function (pane) {
+      var current = document.getElementById(pane.id)
+      if (current && current !== pane) current.replaceWith(pane)
+    })
     var back = route(previous.address)
     if (back && kept[back.mode]) {
-      kept[back.mode].panes.forEach(function (pane) {
-        var current = document.getElementById(pane.id)
-        if (current && current !== pane) current.replaceWith(pane)
-      })
       revivePageTriggers(kept[back.mode])
       delete kept[back.mode]
+    } else if (aside.length) {
+      // A section that wasn't kept may have been loading a part or polling
+      // for one, which stopped while it was off the page.
+      reviveTriggers(aside.concat([document.getElementById("main-content")]).reduce(function (all, root) {
+        return all.concat(Array.from(root.querySelectorAll('[hx-trigger*="from:"], [hx-trigger*="every"]')))
+      }, []))
     }
     previous = null
     window.GoferAppNavigation.restored()
@@ -109,6 +126,26 @@
     return here && here.mode === mode ? mode : null
   }
 
+  function sectionPanes() {
+    return [document.getElementById("sidebar-app-body"), document.getElementById("sidebar-sync-controls")].filter(Boolean)
+  }
+
+  // Takes the section on screen off the page whole and leaves empty copies of
+  // its panes for the next one, mode, which is filled into them in place. A
+  // failed switch puts the section itself back, so it must never be the one
+  // that is filled in.
+  function setAside(mode) {
+    var main = document.getElementById("main-content")
+    var panes = sectionPanes()
+    if (!main || !panes.length || !main.querySelector("#mail-list")) return
+    if (previous) previous.aside = panes
+    panes.forEach(function (pane) { pane.replaceWith(pane.cloneNode(false)) })
+    main.replaceChildren.apply(main, Array.from(main.childNodes).map(function (child) {
+      // Mail opening another of its addresses keeps its calendar sidebar.
+      return mode === "mail" && child.id === "mail-calendar-sidebar-slot" ? child : child.cloneNode(false)
+    }))
+  }
+
   // A section is kept only once it has settled. One still loading a part,
   // or polling for one (which stops for good off the page), loads again.
   function keepSection(busy) {
@@ -116,31 +153,25 @@
     if (!mode) return
     var main = document.getElementById("main-content")
     var dialogs = document.getElementById("app-pane-dialogs")
-    var panes = [document.getElementById("sidebar-app-body"), document.getElementById("sidebar-sync-controls")].filter(Boolean)
+    var panes = sectionPanes()
     var roots = panes.concat([main], dialogs ? [dialogs] : [])
     if (roots.some(function (root) { return root.hasAttribute("inert") || root.querySelector('[aria-busy="true"], [hx-trigger*="every"]') })) {
       dropKept(mode)
       return
     }
-    var children = Array.from(main.childNodes)
     var entry = {
       address: window.location.pathname + window.location.search,
       state: history.state,
       title: document.title,
       day: new Date().toDateString(),
       panes: panes,
-      main: { attributes: main.cloneNode(false), children: children },
+      main: { attributes: main.cloneNode(false), children: Array.from(main.childNodes) },
       dialogs: dialogs ? Array.from(dialogs.childNodes) : [],
       scroll: roots.reduce(function (all, root) {
         return all.concat([root].concat(Array.from(root.querySelectorAll("*"))).filter(function (node) { return node.scrollTop || node.scrollLeft }).map(function (node) { return { node: node, top: node.scrollTop, left: node.scrollLeft } }))
       }, []),
     }
     watchPageTriggers(entry, roots)
-    // The next section fills these same panes in place, so the kept ones
-    // leave the page and empty copies of them take their place.
-    panes.forEach(function (pane) { pane.replaceWith(pane.cloneNode(false)) })
-    main.replaceChildren.apply(main, children.map(function (child) { return child.cloneNode(false) }))
-    if (dialogs) dialogs.replaceChildren()
     kept[mode] = entry
     // Requests the section had going were just called off.
     stale[mode] = busy ? { content: true } : {}
@@ -188,9 +219,13 @@
     var triggers = entry.triggers
     if (!triggers) return
     triggers.listeners.forEach(function (watch) { watch.target.removeEventListener(watch.name, watch.listener, true) })
-    if (!triggers.fired || !window.htmx) return
+    if (triggers.fired) reviveTriggers(triggers.nodes)
+  }
+
+  function reviveTriggers(nodes) {
+    if (!window.htmx) return
     // A changed attribute makes HTMX set the element up afresh.
-    triggers.nodes.forEach(function (node) {
+    nodes.forEach(function (node) {
       node.setAttribute("data-kept-revived", String(Date.now()))
       htmx.process(node)
     })
@@ -337,13 +372,19 @@
     var reusable = entry && entry.address === destination.address
     // Taken before the section leaves the page, so a failed switch puts
     // back the section itself.
+    var leavingSection = !previous
     if (!reusable && !previous) previous = snapshot()
     // Settings can change accounts, folders and anything else a section
     // shows, so the sections load again after it.
     if (destination.mode === "settings") {
       Object.keys(kept).forEach(dropKept)
       stale = {}
-    } else if (liveSection() !== destination.mode) keepSection(busy)
+    } else {
+      if (liveSection() !== destination.mode) keepSection(busy)
+      // Also for a section that isn't kept, because it is still loading or
+      // because Back or Forward has changed the address already.
+      if (leavingSection) setAside(destination.mode)
+    }
     if (reusable) {
       delete kept[destination.mode]
       // Anything the cancelled switch held for a rollback is on screen again.
@@ -452,6 +493,9 @@
     var destination = pending.destination
     pending = null
     previous = null
+    // Not left to afterSettle: a switch that starts before it and fails would
+    // put this section back under the last one's address.
+    committed = { address: window.location.pathname + window.location.search, state: history.state }
     var main = document.getElementById("main-content")
     main.removeAttribute("data-navigation-pending")
     main.removeAttribute("aria-busy")

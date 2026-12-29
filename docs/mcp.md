@@ -65,7 +65,7 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 | Scope | Tools |
 | --- | --- |
 | Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
-| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages`, `mark_folder_read`, `empty_folder` |
+| Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages` (to Trash), `delete_messages_for_good` (from Trash), `mark_folder_read`, `empty_folder` (Trash for good, Spam to Trash) |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
 | Manage calendars (`calendar.manage`) | `create_event` (once or repeating, with guests), `update_event` (only the fields given; one date or the whole series), `delete_event`, `respond_to_event` (accept, tentative, decline; one date or the whole series) |
@@ -79,6 +79,32 @@ only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
 folder, tag, event or contact and removing an account need `confirm: true`, so
 a client asks you first. Each call is logged with the token's name. A client is
 shown only the tools its token's scopes allow.
+
+`delete_messages` moves mail to Trash and never deletes it for good. It moves
+every message of the call or none: when one is already in Trash, or its mailbox
+has no Trash, it says which one and moves nothing. Of a message in several
+folders, such as mail you sent yourself, only one copy moves, the Inbox's first
+and your own mailbox's before a shared one's. With `thread`, the conversation's
+messages in the same folder go too.
+
+`delete_messages_for_good` deletes only mail that is in Trash, or in a mailbox
+that has no Trash, and refuses any other. It takes a list, `messages`, of up to
+200 entries with a `message_id` and that message's `subject`, so a client that
+shows you the call shows which mail goes. Case counts in a subject, spacing
+doesn't, and mail without one is `(no subject)` or empty. A wrong subject
+refuses the whole call, and the rest of a conversation is never deleted with a
+message. A copy of the message in another folder stays, and `still_in` in the
+answer names each folder that still has it, among the mailboxes the client may
+use. On Gmail, folders are labels of one message, so it goes from all of them.
+On JMAP one email can be in several folders, and deleting it for good would take
+it from all of them, so the call is refused: in Gofer, move it from its other
+folders to Trash first. On Outlook and JMAP it is also refused while the sync
+can't tell a message's copies apart yet: try again in a moment.
+
+Both tools also call off sends still waiting on the messages, and say how many
+were canceled (`sends_canceled`), were already being sent (`sends_sending`), or
+were canceled but may have gone out earlier (`sends_uncertain`). A message that
+is moved or deleted while either one runs refuses the call, and nothing changes.
 
 `add_account` finds a new address's IMAP and SMTP servers when none are given,
 checks that it can sign in before adding it, and can turn on its contacts and
@@ -158,6 +184,9 @@ limited this way:
 - gets the same "not found" answer for the ID of something in another mailbox
   as for an ID that doesn't exist;
 - can move mail only between folders of those mailboxes;
+- sees and changes only its own mailboxes' copy of a message that is in others
+  too. A tag goes on every copy, so it can't tag such a message, and on JMAP it
+  can't mark it as spam;
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
   limited to shared mailboxes must name one;

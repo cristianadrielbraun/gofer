@@ -49,7 +49,6 @@ var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"respond_to_event":     {DestructiveHint: hintFalse, OpenWorldHint: hintTrue},
 	"delete_event":         {DestructiveHint: hintTrue, OpenWorldHint: hintTrue},
 	"delete_contact":       {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
-	"delete_messages":      {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
 	"discard_draft":        {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
 	"empty_folder":         {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
 	"delete_folder":        {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
@@ -61,7 +60,10 @@ var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"update_account":       {DestructiveHint: hintTrue, IdempotentHint: true, OpenWorldHint: hintTrue},
 	"set_account_services": {DestructiveHint: hintTrue, IdempotentHint: true, OpenWorldHint: hintTrue},
 
+	"delete_messages_for_good": {DestructiveHint: hintTrue, OpenWorldHint: hintFalse},
+
 	"mark_messages":                 {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
+	"delete_messages":               {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
 	"move_messages":                 {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
 	"archive_messages":              {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},
 	"mark_spam":                     {DestructiveHint: hintFalse, IdempotentHint: true, OpenWorldHint: hintFalse},

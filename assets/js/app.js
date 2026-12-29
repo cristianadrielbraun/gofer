@@ -3140,7 +3140,13 @@ document.addEventListener("DOMContentLoaded", function () {
         }
         e.preventDefault()
         var id = row.dataset.emailId
+        // Read before the right-click changes the selection: Deselect is only
+        // for a message the user ticked, and Select adds to the ticked ones.
+        var picking = mailSelectionModeActive()
+        var ticked = picking && mailThreadSelectionState(id) === "all"
+        var dropped = null
         if (!selectedMailIds.has(id)) {
+          if (picking) dropped = { ids: Array.from(selectedMailIds), threads: Array.from(selectedMailThreads) }
           selectedMailIds.clear()
           selectedMailThreads.clear()
           setMailSelected(id, true)
@@ -3148,6 +3154,9 @@ document.addEventListener("DOMContentLoaded", function () {
           syncMailSelectionControls()
         }
         fillMailContextMenu(root, row)
+        root._mailContextTarget.dropped = dropped
+        showMailContextItem(root, "select", !ticked)
+        showMailContextItem(root, "deselect", ticked)
         closeMailContextMenu()
         placePointPopover(root, e.clientX, e.clientY)
         window.templ.popover.open("mail-context-menu")
@@ -3253,6 +3262,10 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function runMailContextAction(action, target) {
+      if (action === "select" || action === "deselect") {
+        if (target) pickListMessage(target, action === "select")
+        return
+      }
       if (action === "reply" || action === "reply-all" || action === "forward") {
         if (!target || typeof handleReply !== "function") return
         // handleReply reads the message from a reply bar's data; the server
@@ -3293,6 +3306,20 @@ document.addEventListener("DOMContentLoaded", function () {
       // The rest are the toolbar's actions, which follow its read and star state.
       var button = document.querySelector('.mail-list-toolbar button[data-mail-selection-action="' + action + '"]')
       performMailSelectionAction(button ? mailSelectionActionName(button) : action, target ? mailRowById(target.id) : null)
+    }
+
+    // Ticks or unticks a message from its context menu and keeps the rest of
+    // the ticked ones, those the right-click dropped included.
+    function pickListMessage(target, picked) {
+      if (target.dropped) {
+        target.dropped.ids.forEach(function (id) { selectedMailIds.add(id) })
+        target.dropped.threads.forEach(function (entry) { selectedMailThreads.set(entry[0], entry[1]) })
+      }
+      dropMailThreadSubs(target.id)
+      setMailSelected(target.id, picked)
+      lastSelectedMailId = target.id
+      if (selectedMailIds.size > 0) setMailSelectionMode(true)
+      syncMailSelectionControls()
     }
 
     // A card's action buttons (mailCardActionButtons) act on the selection
@@ -4239,6 +4266,11 @@ document.addEventListener("DOMContentLoaded", function () {
         // On a selected contact of several, the menu acts on all of them; any
         // other contact becomes the selection first, as in the mail list.
         target.multiple = selectedContactIds.has(target.id) && selectedContactIds.size > 1
+        // As in the mail list: Deselect is only for a ticked contact, and
+        // Select adds to the ticked ones the right-click drops.
+        var picking = mailSelectionModeActive()
+        var ticked = picking && selectedContactIds.has(target.id)
+        if (picking && !ticked) target.dropped = Array.from(selectedContactInfo.values())
         if (!target.multiple) {
           selectedContactIds.clear()
           selectedContactInfo.clear()
@@ -4255,6 +4287,8 @@ document.addEventListener("DOMContentLoaded", function () {
         root.querySelectorAll("[data-contacts-context-action]").forEach(function (item) {
           item.hidden = target.multiple && !!single[item.getAttribute("data-contacts-context-action")]
         })
+        root.querySelector('[data-contacts-context-action="select"]').hidden = ticked
+        root.querySelector('[data-contacts-context-action="deselect"]').hidden = !ticked
 
         close()
         placePointPopover(root, e.clientX, e.clientY)
@@ -4445,7 +4479,13 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function runContactsContextAction(action, target) {
-      if (target.multiple && action === "compose") {
+      if (action === "select" || action === "deselect") {
+        if (target.dropped) target.dropped.forEach(function (info) { setContactSelected(info, true) })
+        setContactSelected(target, action === "select")
+        lastSelectedContactId = target.id
+        if (selectedContactIds.size > 0) setMailSelectionMode(true)
+        syncContactSelection()
+      } else if (target.multiple && action === "compose") {
         composeToSelectedContacts()
       } else if (target.multiple && action === "export") {
         exportSelectedContacts(Array.from(selectedContactIds))
@@ -5583,10 +5623,8 @@ document.addEventListener("DOMContentLoaded", function () {
           placeholder.setAttribute("aria-hidden", "true")
           unreadFields[u].replaceWith(placeholder)
         }
-        var unreadDots = anchor.querySelectorAll(".bg-primary")
-        for (var i = 0; i < unreadDots.length; i++) {
-          if (unreadDots[i].className.indexOf("rounded-full") !== -1) unreadDots[i].remove()
-        }
+        var unreadDots = anchor.querySelectorAll("[data-mail-unread-dot]")
+        for (var i = 0; i < unreadDots.length; i++) unreadDots[i].remove()
       }
       updateCachedRenderedRow(row)
     }
@@ -11488,7 +11526,7 @@ document.addEventListener("DOMContentLoaded", function () {
       '<div class="mail-list-card-zone mail-list-card-zone-rail-middle" data-mail-card-zone="railMiddle"><span data-mail-card-field="accountMarker" class="account-color-marker size-2.5 shrink-0 bg-muted animate-pulse"></span></div>' +
       '<div class="mail-list-card-zone mail-list-card-zone-rail-bottom" data-mail-card-zone="railBottom">' + (i % 4 === 0 ? '<span data-mail-card-field="thread">' + pendingBar("60%", "block h-3") + '</span>' : '<span data-mail-card-field="thread" class="mail-list-card-empty-icon-slot"></span>') + '</div>' +
       '<div class="mail-list-card-zone mail-list-card-zone-header" data-mail-card-zone="header"><span data-mail-card-field="from">' + pendingBar(senderWidths[i % senderWidths.length], "block h-3.5") + '</span><span data-mail-card-field="date">' + pendingBar("3.5rem", "block h-3") + '</span><span data-mail-card-field="account" class="h-4 w-20 rounded-lg border border-border bg-background animate-pulse"></span></div>' +
-      '<div class="mail-list-card-zone mail-list-card-zone-meta" data-mail-card-zone="meta">' + (i % 3 === 0 ? '<span data-mail-card-field="attachment">' + pendingIcon("size-3") + '</span><span data-mail-card-field="unread" class="inline-flex size-4 shrink-0 items-center justify-center"><span class="size-2 rounded-full bg-primary/35"></span></span>' : "") + '</div>' +
+      '<div class="mail-list-card-zone mail-list-card-zone-meta" data-mail-card-zone="meta">' + (i % 3 === 0 ? '<span data-mail-card-field="attachment">' + pendingIcon("size-3") + '</span><span data-mail-card-field="unread" class="inline-flex size-4 shrink-0 items-center justify-center"><span class="size-2 rounded-full bg-unread/35"></span></span>' : "") + '</div>' +
       '<div class="mail-list-card-zone mail-list-card-zone-body" data-mail-card-zone="body"><span data-mail-card-field="to">' + pendingBar("46%", "block h-3") + '</span></div>' +
       '<div class="mail-list-card-zone mail-list-card-zone-body-bottom" data-mail-card-zone="bodyBottom"><span data-mail-card-field="subject">' + pendingBar(subjectWidths[i % subjectWidths.length], "block h-3.5") + '</span></div>' +
       '<div class="mail-list-card-zone mail-list-card-zone-footer" data-mail-card-zone="footer"><span data-mail-card-field="preview" class="min-w-0 flex-1">' + pendingBar(previewWidths[i % previewWidths.length], "block h-3 w-full") + '</span>' + (i % 5 === 0 ? '<span data-mail-card-field="labels" class="h-4 w-10 rounded bg-muted animate-pulse"></span>' : "") + '</div>' +
@@ -18604,10 +18642,14 @@ function updateCalendarSyncPresentation() {
     node.dataset.calendarSourceError = state.error || ""
     node.dataset.calendarLastSynced = state.last_synced_at || ""
     node.dataset.calendarNextAttempt = state.next_attempt_at || ""
-    var iconState = state.state === "ok" && !state.last_synced_at ? "pending" : state.state
+    // A calendar that synced has the names of the events it couldn't read as
+    // its error.
+    var unread = state.state === "ok" && state.last_synced_at ? state.error : ""
+    var iconState = unread ? "unread" : state.state === "ok" && !state.last_synced_at ? "pending" : state.state
     node.querySelectorAll("[data-calendar-source-sync-icon]").forEach(function (icon) { icon.hidden = icon.dataset.calendarSourceSyncIcon !== iconState })
     var title = state.state === "syncing" ? goferT("js.calendar.sync.refreshing_one") : state.state === "failed" ?
-      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : state.last_synced_at ?
+      goferT("js.calendar.sync.source_failed", { error: state.error || goferT("js.calendar.sync.could_not_connect") }) : unread ?
+      goferT("js.calendar.sync.unread_events", { time: formatCalendarSyncTime(state.last_synced_at, true), events: unread }) : state.last_synced_at ?
       goferT("js.calendar.sync.last", { time: formatCalendarSyncTime(state.last_synced_at, true) }) : goferT("js.calendar.sync.waiting")
     if (state.state === "failed" && state.next_attempt_at) title += " " + goferT("js.calendar.sync.retrying_at", { time: formatCalendarSyncTime(state.next_attempt_at, false) })
     node.title = title
@@ -19924,7 +19966,7 @@ function selectComposeAccount(el, fromPane) {
   var form = document.getElementById(prefix + "form")
   clearSharedComposeFrom(form)
   _markComposeDirty(form)
-  applyDefaultComposeSignature(form, true)
+  applyDefaultComposeSignature(form, true, true)
 }
 
 // A sender chosen by hand stays chosen when the message moves between
@@ -19932,12 +19974,20 @@ function selectComposeAccount(el, fromPane) {
 function clearSharedComposeFrom(form) {
   if (!form._composeSharedFrom) return
   delete form._composeSharedFrom
+  _removeAutoComposeSignature(form)
+}
+
+// _removeAutoComposeSignature takes out the signature Gofer put in, with the
+// empty line above it. One picked by hand or changed since stays.
+function _removeAutoComposeSignature(form) {
   var editor = form.querySelector("[data-compose-editor]")
   var signature = existingComposeSignature(editor)
-  if (signature && signature.getAttribute("data-gofer-signature") === "auto" && !autoComposeSignatureWasEdited(signature)) {
-    signature.remove()
-    syncComposeEditor(editor)
-  }
+  if (!signature || signature.getAttribute("data-gofer-signature") !== "auto" || autoComposeSignatureWasEdited(signature)) return
+  var gap = signature.previousSibling
+  // The message keeps its first line, to write on.
+  if (gap && gap.previousSibling && gap.nodeType === Node.ELEMENT_NODE && gap.tagName === "P" && !_composeNodeHasContent(gap)) gap.remove()
+  signature.remove()
+  syncComposeEditor(editor)
 }
 
 function syncComposeAccountItems(scope, accountId, identityId) {
@@ -19952,6 +20002,7 @@ function syncComposeAccountItems(scope, accountId, identityId) {
   }
   var oneTimeItems = document.querySelectorAll('[data-compose-account-scope="' + scope + '"][data-compose-one-time-item]')
   for (var j = 0; j < oneTimeItems.length; j++) oneTimeItems[j].dataset.composeAccountSelected = oneTime ? "true" : "false"
+  refreshComposeMacros(form)
 }
 
 // _composeEaseHeight runs change, which may show, hide or refill el, and
@@ -20140,7 +20191,7 @@ function _applyComposeOneTimeRoute(form, route) {
   var accountField = form.querySelector('input[name="account_id"]')
   if (route && accountField && accountField.value !== route.dataset.accountId) {
     accountField.value = route.dataset.accountId
-    applyDefaultComposeSignature(form, true)
+    applyDefaultComposeSignature(form, true, true)
   }
   _renderComposeOneTimeDisplay(form)
   _renderComposeOneTimeNote(form, row.dataset.composeOneTimeChecked === "true")
@@ -20154,6 +20205,7 @@ function _renderComposeOneTimeDisplay(form) {
   var email = String(row.querySelector("[data-compose-one-time-email]").value || "").trim()
   if (!email) display.textContent = goferT("js.compose.from.custom")
   else display.textContent = (name ? name + " <" : "") + email + (name ? ">" : "")
+  refreshComposeMacros(form)
 }
 
 // composeOneTimeFromError says what keeps the one-time From from being
@@ -20215,7 +20267,7 @@ function selectComposeOneTimeFrom(el, fromPane) {
   var accountField = form.querySelector('input[name="account_id"]')
   syncComposeAccountItems(form.id === "compose-pane-form" ? "pane" : "dialog", accountField ? accountField.value : "", "")
   if (!wasActive) {
-    applyDefaultComposeSignature(form, true)
+    applyDefaultComposeSignature(form, true, true)
     _markComposeDirty(form)
   }
   var email = composeOneTimeRow(form).querySelector("[data-compose-one-time-email]")
@@ -20285,8 +20337,10 @@ function resetComposeForm(fromPane, skipCleanup) {
   resetComposeDraftSave(form)
   delete form.dataset.draftVersion
   if (!skipCleanup) cleanupComposeStagedUploads(form)
-  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"]')
+  var fields = form.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], input[name="subject"], input[name="draft_id"], input[name="source_email_id"], input[name="in_reply_to"], input[name="references"], textarea[name="body"], textarea[name="html_body"], input[name="compose_macros"]')
   for (var i = 0; i < fields.length; i++) fields[i].value = ""
+  delete form.dataset.composeScheduledFor
+  _setComposeOriginal(form, null)
   var modeField = form.querySelector('input[name="compose_mode"]')
   if (modeField) modeField.value = "new"
   _applyComposeFormat(form, composeDefaultFormat())
@@ -20396,9 +20450,11 @@ function composeSignatureHTML(sig, source, format) {
   // A signature written in Markdown keeps its Markdown as its text; plain
   // text gets the text its HTML shows instead, without the marks.
   var text = sig && sig.format !== "markdown" ? sig.text_body : ""
-  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText((sig && sig.html_body) || ""))
-  else if (format === "markdown") html = _composePlainToHTML((sig && sig.html_body ? _composeHTMLMarkdown(sig.html_body) : "") || (sig && sig.text_body) || "")
-  else html = sig && sig.html_body ? _sanitizeComposeHTML(sig.html_body, true) : _composePlainToHTML((sig && sig.text_body) || "")
+  var body = _composeSignatureLinkCodes((sig && sig.html_body) || "")
+  if (format === "plain") html = _composePlainToHTML(text || _composeHTMLText(body))
+  else if (format === "markdown") html = _composePlainToHTML((body ? _composeHTMLMarkdown(body) : "") || (sig && sig.text_body) || "")
+  else html = body ? _sanitizeComposeHTML(body, true) : _composePlainToHTML((sig && sig.text_body) || "")
+  html = _composeSignatureMacros(html)
   return '<div data-gofer-signature="' + source + '" data-signature-id="' + _escapeComposeHTML(sig.id || "") + '" data-signature-html="' + _escapeComposeHTML(html) + '">' + html + '</div>'
 }
 
@@ -20451,6 +20507,47 @@ function placeComposeCursorBeforeSignature(editor, signatureNode) {
   }
 }
 
+// _composeQuoteStart is where the quoted message starts in a reply or
+// forward, or null when that isn't known, as in a reopened draft.
+function _composeQuoteStart(form, editor) {
+  var start = form._composeQuoteStartNode
+  return start && start.parentNode === editor ? start : null
+}
+
+// _rememberComposeQuoteStart notes where the quoted message starts in a
+// reply or forward that has just opened, before anything is written.
+function _rememberComposeQuoteStart(form) {
+  var editor = form.querySelector("[data-compose-editor]")
+  form._composeQuoteStartNode = null
+  if (!editor || composeModeForForm(form) === "new") return
+  form._composeQuoteStartNode = Array.prototype.filter.call(editor.childNodes, _composeNodeHasContent)[0] || null
+}
+
+function _composeNodeHasContent(node) {
+  if (node.textContent.trim()) return true
+  return node.nodeType === Node.ELEMENT_NODE && (/^(IMG|TABLE|HR)$/.test(node.tagName) || !!node.querySelector("img, table, hr"))
+}
+
+// _insertComposeSignatureBelowText puts the signature under what is already
+// written: at the end of a new message, and above the quoted one in a reply
+// or forward. It does nothing, and says so, when nothing is written there.
+function _insertComposeSignatureBelowText(form, editor, html) {
+  var quote = _composeQuoteStart(form, editor)
+  if (!quote && composeModeForForm(form) !== "new") return false
+  var nodes = Array.prototype.slice.call(editor.childNodes)
+  if (quote) nodes = nodes.slice(0, nodes.indexOf(quote))
+  if (!nodes.some(_composeNodeHasContent)) return false
+  var last = nodes[nodes.length - 1]
+  // Text formats write an empty line as two line breaks.
+  var emptyLine = last.nodeType === Node.ELEMENT_NODE && !_composeNodeHasContent(last) &&
+    (last.tagName === "P" || last.tagName === "BR" && last.previousSibling && last.previousSibling.nodeName === "BR")
+  var gap = emptyLine ? "" : autoComposeSignatureGapHTML()
+  var holder = document.createElement("div")
+  holder.innerHTML = gap + html
+  while (holder.firstChild) editor.insertBefore(holder.firstChild, quote)
+  return true
+}
+
 function insertComposeSignature(form, sig, source) {
   return insertComposeSignatureWithPlacement(form, sig, source, "before")
 }
@@ -20462,19 +20559,25 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
   var html = composeSignatureHTML(sig, source, composeFormat(form))
   if (existing) {
     if (source === "auto" && autoComposeSignatureWasEdited(existing)) return false
-    if (source === "auto") {
+    // Another sender's signature takes the place of the one before, so what
+    // is written above it stays above. It moves only when the two senders
+    // want it on different sides of the quoted message.
+    var moves = source === "auto" && _composeQuoteStart(form, editor) && form._composeSignaturePlacement && form._composeSignaturePlacement !== placement
+    if (moves) {
       existing.remove()
       existing = null
     } else {
       existing.outerHTML = html
+      refreshComposeMacros(form)
       syncComposeEditor(editor)
       uploadComposeSignatureImages(form)
       return true
     }
   }
+  if (source === "auto") form._composeSignaturePlacement = placement
   if (source === "auto" && placement === "after" && (composeModeForForm(form) === "reply" || composeModeForForm(form) === "reply-all" || composeModeForForm(form) === "forward")) {
     editor.insertAdjacentHTML("beforeend", autoComposeSignatureSpacerHTML() + html)
-  } else if (source === "auto") {
+  } else if (source === "auto" && !_insertComposeSignatureBelowText(form, editor, html)) {
     var first = editor.firstElementChild
     if (first && first.tagName === "P" && !first.textContent.trim() && !first.querySelector("img")) {
       // A reply already starts with an empty line: type there instead of
@@ -20484,7 +20587,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
     } else {
       editor.insertAdjacentHTML(editor.textContent.trim() ? "afterbegin" : "beforeend", autoComposeSignatureSpacerHTML() + html)
     }
-  } else {
+  } else if (source !== "auto") {
     editor.focus()
     _restoreComposeSelection(editor)
     // A text editor would take the markup as text.
@@ -20492,6 +20595,7 @@ function insertComposeSignatureWithPlacement(form, sig, source, placement) {
     else document.execCommand("insertHTML", false, html)
   }
   if (source === "auto") placeComposeCursorBeforeSignature(editor, existingComposeSignature(editor))
+  refreshComposeMacros(form)
   syncComposeEditor(editor)
   uploadComposeSignatureImages(form)
   return true
@@ -20600,11 +20704,18 @@ function composeSignaturePlacement(form, data) {
   return "before"
 }
 
-function applyDefaultComposeSignature(form, refresh) {
+// applyDefaultComposeSignature puts in the sender's own signature. After a
+// change of sender (senderChanged), one without a signature leaves none of
+// the sender's before.
+function applyDefaultComposeSignature(form, refresh, senderChanged) {
   if (!form) return Promise.resolve(false)
   var key = composeSignatureCacheKey(form)
   return loadComposeSignatures(form, refresh).then(function (data) {
-    if (key !== composeSignatureCacheKey(form) || !data || !data.default_signature) return
+    if (key !== composeSignatureCacheKey(form) || !data) return
+    if (!data.default_signature) {
+      if (senderChanged) _removeAutoComposeSignature(form)
+      return
+    }
     return insertComposeSignatureWithPlacement(form, data.default_signature, "auto", composeSignaturePlacement(form, data))
   })
 }
@@ -20897,6 +21008,7 @@ function _composeRecipientValues(field) {
 function _syncComposeRecipientField(field) {
   var hidden = _composeRecipientValueInput(field)
   if (hidden) hidden.value = _composeRecipientValues(field).join(", ")
+  refreshComposeMacros(field && field.closest("#compose-form, #compose-pane-form"))
 }
 
 function _makeComposeRecipientChip(value) {
@@ -21238,10 +21350,17 @@ function _composeEditorFrom(el) {
   return form ? form.querySelector("[data-compose-editor]") : _activeComposeEditor
 }
 
+// setActiveComposeEditor runs when the editor gets focus. That alone doesn't
+// pick a new place in it: after a menu's sheet or a dialog, the browser puts
+// the caret at the start, and what was chosen there goes where it was before
+// (_restoreComposeSelection). A click or a key that moves the caret is told
+// by selectionchange right after.
 function setActiveComposeEditor(editor) {
+  var range = editor && editor._composeRange
   _activeComposeEditor = editor
   _saveComposeSelection(editor)
   updateComposeToolbar(editor)
+  if (range && editor.contains(range.startContainer)) editor._composeRange = range
 }
 
 function _saveComposeSelection(editor) {
@@ -21260,6 +21379,17 @@ function _restoreComposeSelection(editor) {
   if (!selection) return
   selection.removeAllRanges()
   selection.addRange(editor._composeRange)
+}
+
+// _composePrompt asks with goferPrompt and keeps the place in editor where the
+// answer goes: the closing dialog gives the editor focus back at its start,
+// which would count as the place picked last.
+function _composePrompt(editor, options) {
+  var range = editor._composeRange && editor._composeRange.cloneRange()
+  return window.goferPrompt(options).then(function (answer) {
+    editor._composeRange = range
+    return answer
+  })
 }
 
 function _escapeComposeHTML(text) {
@@ -21291,6 +21421,49 @@ function _sanitizeComposeImageStyle(style) {
   return out.join("; ")
 }
 
+// _splitComposeStyle splits a style into its declarations the way a browser
+// does: a ";" inside quoted text, brackets or a comment doesn't end one, so
+// text can't turn into a declaration of its own. One the style leaves open,
+// or whose quoted text breaks off, is left out: it would take in whatever is
+// written after it.
+function _splitComposeStyle(style) {
+  var text = String(style || "")
+  var parts = []
+  var part = ""
+  var quote = ""
+  var depth = 0
+  var broken = false
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charAt(i)
+    if (c === "\\") {
+      if (i + 1 >= text.length) broken = true
+      part += c + text.charAt(++i)
+    } else if (quote) {
+      part += c
+      if (c === quote) quote = ""
+      else if (/[\n\r\f]/.test(c)) {
+        quote = ""
+        broken = true
+      }
+    } else if (!depth && c === "/" && text.charAt(i + 1) === "*") {
+      var end = text.indexOf("*/", i + 2)
+      i = end < 0 ? text.length : end + 1
+      part += " "
+    } else if (c === ";" && !depth) {
+      if (!broken) parts.push(part)
+      part = ""
+      broken = false
+    } else {
+      if (c === '"' || c === "'") quote = c
+      else if (c === "(") depth++
+      else if (c === ")" && depth) depth--
+      part += c
+    }
+  }
+  if (!quote && !depth && !broken) parts.push(part)
+  return parts
+}
+
 function _sanitizeComposeStyle(style) {
   var safe = []
   var allowed = {
@@ -21304,7 +21477,7 @@ function _sanitizeComposeStyle(style) {
     "text-align": true, "text-decoration": true, "text-transform": true, "vertical-align": true, "white-space": true,
     "width": true, "word-break": true, "word-wrap": true
   }
-  String(style || "").split(";").forEach(function (part) {
+  _splitComposeStyle(style).forEach(function (part) {
     var idx = part.indexOf(":")
     if (idx <= 0) return
     var prop = part.slice(0, idx).trim().toLowerCase()
@@ -21320,7 +21493,7 @@ function _sanitizeComposeStyle(style) {
 function _mergeComposeStyle(el, styleText) {
   var safeStyle = _sanitizeComposeStyle(styleText)
   if (!safeStyle) return
-  var existing = el.getAttribute("style") || ""
+  var existing = _splitComposeStyle(el.getAttribute("style")).join(";").trim()
   el.setAttribute("style", existing ? existing + "; " + safeStyle : safeStyle)
 }
 
@@ -21481,6 +21654,7 @@ function _composeHTMLForSending(editor) {
   // address, which the recipient could not load.
   var leftOut = template.content.querySelectorAll("img[data-compose-remote-src], img[src^='/']")
   for (var k = 0; k < leftOut.length; k++) leftOut[k].remove()
+  // This also leaves only the text of macros.
   return _sanitizeComposeHTML(template.innerHTML).trim()
 }
 
@@ -21527,7 +21701,693 @@ function syncComposeEditor(editor) {
     if (plain) plain.value = _composeEditorText(editor)
     if (html) html.value = _composeHTMLForSending(editor)
   }
+  var macros = form.querySelector("[data-compose-macros-field]")
+  if (macros) macros.value = _composeMacroState(editor, form._composeOriginal)
   syncComposeInlineImageInputs(form)
+}
+
+// A macro is a piece of the message that Gofer put in and keeps up to date
+// while it is written: the name or the address in From, where replies go, who
+// is in To or Cc, who wrote the message it answers, the subject, or the date
+// it goes out. Never who is in Bcc, which the others must not see. It is a
+// data element, marked data-gofer-macro, that holds the text recipients get:
+// not a span, which clearing the formatting takes off. Text is never searched
+// for macros, and pasted or quoted markup loses the element
+// (_sanitizeComposeHTML), so nothing else can become one. It isn't sent
+// either: which pieces are macros is kept beside a draft (_composeMacroState),
+// and found again when it opens.
+function _composeMacroKnown(kind) {
+  return !!_composeMacroCode(kind)
+}
+
+// _composeMacroKind is the kind of the macro node is, or "".
+function _composeMacroKind(node) {
+  var kind = node && node.nodeType === Node.ELEMENT_NODE ? node.getAttribute("data-gofer-macro") : ""
+  return _composeMacroKnown(kind) ? kind : ""
+}
+
+function _composeMacros(editor) {
+  return editor ? Array.prototype.filter.call(editor.querySelectorAll("[data-gofer-macro]"), _composeMacroKind) : []
+}
+
+// _composeSender is the name and address the message goes out from, and where
+// replies to it go: what was typed for this message, or the account's or the
+// identity's in From. Only an identity can have its own Reply-To address.
+function _composeSender(form) {
+  function text(value) { return String(value || "").trim() }
+  if (composeOneTimeActive(form)) {
+    var row = composeOneTimeRow(form)
+    var typed = text(row.querySelector("[data-compose-one-time-email]").value)
+    return { name: text(row.querySelector("[data-compose-one-time-name]").value), address: typed, replyTo: typed }
+  }
+  var account = form.querySelector('input[name="account_id"]')
+  var accountId = account ? account.value : ""
+  var identityId = composeIdentityID(form)
+  var items = Array.prototype.filter.call(form.querySelectorAll("[data-compose-account-item]"), function (item) {
+    return item.dataset.accountId === accountId && (item.dataset.identityId || "") === identityId
+  })
+  if (!items.length) return { name: "", address: "", replyTo: "" }
+  if (!identityId) {
+    var own = text(items[0].dataset.accountEmail)
+    return { name: text(items[0].dataset.accountName), address: own, replyTo: own }
+  }
+  var address = text(items[0].dataset.identityEmail)
+  var replyTo = _splitComposeRecipients(items[0].dataset.identityReplyTo).map(function (value) { return _composeRecipientParts(value).address }).join(", ")
+  return { name: text(items[0].dataset.identityName), address: address, replyTo: replyTo || address }
+}
+
+// _composeRecipientParts takes an entry of an address list apart.
+function _composeRecipientParts(value) {
+  value = String(value || "").trim()
+  var angle = /^([^]*)<([^<>]*)>$/.exec(value)
+  if (!angle) return { name: "", address: value.replace(/^mailto:/i, "") }
+  // A name with a comma or another such character is written in quotes.
+  var name = angle[1].replace(/"((?:[^"\\]|\\.)*)"/g, function (match, quoted) { return quoted.replace(/\\(.)/g, "$1") })
+  return { name: name.replace(/\s+/g, " ").trim(), address: angle[2].trim() }
+}
+
+// _composeMacroValue is what a macro stands for, or "" while that is empty.
+function _composeMacroValue(form, kind, date) {
+  if (kind === "date") return goferDates.date(date, getGoferTimezone())
+  if (kind === "date_long") return goferDates.longDate(date, getGoferTimezone())
+  if (kind === "date_time") return goferDates.dateTime(date, getGoferTimezone())
+  if (kind === "time") return goferDates.time(date, getGoferTimezone())
+  if (kind.indexOf("date+") === 0) return goferDates.format(date, kind.slice(5), getGoferTimezone())
+  if (kind === "name" || kind === "address") return _composeSender(form)[kind]
+  if (kind === "reply_to") return _composeSender(form).replyTo
+  var original = form._composeOriginal || {}
+  if (kind === "original_sender") return String(original.name || original.address || "").replace(/\s+/g, " ").trim()
+  // The fields as they are sent. Who is still being typed isn't in them.
+  function field(name) {
+    var input = form.querySelector('input[name="' + name + '"]')
+    return input ? input.value : ""
+  }
+  if (kind === "subject") return field("subject").replace(/\s+/g, " ").trim()
+  // Everyone by name, or by the address when there is no name, and once.
+  var seen = {}
+  return (kind === "recipients" ? ["to", "cc"] : [kind]).reduce(function (people, name) {
+    return people.concat(_splitComposeRecipients(field(name)))
+  }, []).filter(function (value) {
+    var email = _composeRecipientEmail(value)
+    return !seen[email] && (seen[email] = true)
+  }).map(function (value) {
+    var parts = _composeRecipientParts(value)
+    return parts.name || parts.address
+  }).filter(Boolean).join(", ")
+}
+
+// _setComposeOriginal keeps who wrote the message this one replies to or
+// forwards, for its macro. A message of its own has nobody, and its menus
+// leave that macro out. A draft keeps it beside its macros.
+function _setComposeOriginal(form, original) {
+  form._composeOriginal = original && (original.name || original.address) ? { name: String(original.name || ""), address: String(original.address || "") } : null
+  Array.prototype.forEach.call(form.querySelectorAll("[data-compose-original-item]"), function (item) { item.hidden = !form._composeOriginal })
+}
+
+function _composeOriginalFromState(saved) {
+  try { return saved ? JSON.parse(saved).original : null } catch (_) { return null }
+}
+
+// _composeMacroDate is the day a date macro shows: the one a scheduled
+// message that is being edited goes out, or today.
+function _composeMacroDate(form) {
+  var scheduled = new Date(form.dataset.composeScheduledFor || NaN)
+  return scheduled.getTime() > Date.now() ? scheduled : new Date()
+}
+
+// _composeMacroText is what a macro shows in the message's format, and
+// whether it has no value: then it shows its own name, in brackets.
+function _composeMacroText(form, kind, date) {
+  var value = _composeMacroValue(form, kind, date)
+  var text = value || "[" + _composeMacroLabel(kind) + "]"
+  // As at the start of a line, where "2. Nov 2026" would be a list.
+  if (composeFormat(form) === "markdown") text = _composeMarkdownText(text, true)
+  return { text: text, empty: !value }
+}
+
+function _makeComposeMacro(kind, text) {
+  var macro = document.createElement("data")
+  macro.setAttribute("data-gofer-macro", kind)
+  _markComposeMacro(macro, false)
+  macro.textContent = text
+  return macro
+}
+
+// _markComposeMacro sets the attributes of a macro, always in the same
+// order: a signature counts as changed when its markup does.
+function _markComposeMacro(macro, empty) {
+  ;["title", "data-compose-macro-empty", "contenteditable"].forEach(function (name) { macro.removeAttribute(name) })
+  macro.setAttribute("title", _composeMacroLabel(_composeMacroKind(macro)))
+  if (empty) macro.setAttribute("data-compose-macro-empty", "")
+  macro.setAttribute("contenteditable", "false")
+}
+
+// In a signature, a macro is written as a code, which Gofer's own menu
+// types there (insertSignatureMacro). It becomes a macro when the signature
+// goes into a message; only these codes do.
+var _COMPOSE_MACRO_CODES = { "my-name": "name", "my-address": "address", "reply-to": "reply_to", "to": "to", "cc": "cc", "recipients": "recipients", "original-sender": "original_sender", "subject": "subject", "date": "date", "date-long": "date_long", "date-time": "date_time", "time": "time" }
+var _COMPOSE_MACRO_CODE = "(" + Object.keys(_COMPOSE_MACRO_CODES).join("|") + ")"
+var _COMPOSE_ADDRESS_CODE = "{{my-address}}"
+
+// A date can have a format of its own (goferDates.format). It is part of the
+// macro's kind and of its code, which are the same: date+%Y-%m-%d.
+// _composeDateFormat is value as such a format, or "" when it can't be one.
+function _composeDateFormat(value) {
+  return String(value || "").replace(/[{}]/g, "").replace(/\s+/g, " ").trim().slice(0, 100).trim()
+}
+
+// _composeMacroCode is the code of a kind of macro, or "" when there is no
+// such kind, and _composeMacroOfCode the other way around.
+function _composeMacroCode(kind) {
+  kind = String(kind || "")
+  if (kind.indexOf("date+") === 0) return kind.length > 5 && _composeDateFormat(kind.slice(5)) === kind.slice(5) ? kind : ""
+  return Object.keys(_COMPOSE_MACRO_CODES).filter(function (code) { return _COMPOSE_MACRO_CODES[code] === kind })[0] || ""
+}
+
+function _composeMacroOfCode(code) {
+  if (code.indexOf("date+") !== 0) return _COMPOSE_MACRO_CODES[code]
+  var format = _composeDateFormat(code.slice(5))
+  return format ? "date+" + format : "date"
+}
+
+function _composeMacroLabel(kind) {
+  return goferT("js.compose.macro." + (kind.indexOf("date+") === 0 ? "date" : kind))
+}
+
+// _askComposeDateFormat asks for a format of the person's own, showing the
+// current date in it, and resolves the kind of macro it makes, or "". The
+// macro goes in editor, where the caret is.
+function _askComposeDateFormat(editor) {
+  return _composePrompt(editor, {
+    title: goferT("js.compose.macro.format.title"),
+    label: goferT("js.compose.macro.format.label"),
+    value: "%Y-%m-%d %H:%M",
+    confirmLabel: goferT("js.compose.macro.format.confirm"),
+    message: function (value) {
+      var format = _composeDateFormat(value)
+      return goferT("js.compose.macro.format.codes") + (format ? "\n\n" + goferT("js.compose.macro.format.now", { date: goferDates.format(new Date(), format, getGoferTimezone()) }) : "")
+    },
+  }).then(function (value) {
+    var format = _composeDateFormat(value)
+    return format ? "date+" + format : ""
+  })
+}
+
+// _showComposeDateSamples has the macro menus show how each kind of date
+// looks now.
+function _showComposeDateSamples() {
+  Array.prototype.forEach.call(document.querySelectorAll("[data-compose-date-sample]"), function (sample) {
+    sample.textContent = _composeMacroValue(null, sample.getAttribute("data-compose-date-sample"), new Date())
+  })
+}
+
+// _composeSignatureLinkCodes readies the codes in a signature's links. The
+// address can be one in a mail link, which Markdown writes percent-encoded.
+// Any other code in a link stays part of its address.
+function _composeSignatureLinkCodes(html) {
+  if (!new RegExp("(\\{\\{|%7B%7B)" + _COMPOSE_MACRO_CODE, "i").test(html)) return html
+  var codes = new RegExp("(?:\\{\\{|%7B%7B)" + _COMPOSE_MACRO_CODE + "(?:\\}\\}|%7D%7D)", "gi")
+  var template = document.createElement("template")
+  template.innerHTML = html
+  Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    var mail = /^mailto:/i.test(href)
+    link.setAttribute("href", href.replace(codes, function (match, code) {
+      return mail && code.toLowerCase() === "my-address" ? _COMPOSE_ADDRESS_CODE : "%7B%7B" + code + "%7D%7D"
+    }))
+  })
+  return template.innerHTML
+}
+
+// _composeSignatureMacros makes macros of the codes in a signature's markup.
+// refreshComposeMacros gives them their values once it is in the message.
+function _composeSignatureMacros(html) {
+  var macroCode = new RegExp("\\{\\{(" + _COMPOSE_MACRO_CODE + "|date\\+[^{}]{1,100})\\}\\}")
+  if (!macroCode.test(html)) return html
+  var template = document.createElement("template")
+  template.innerHTML = html
+  Array.prototype.forEach.call(template.content.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    if (href.indexOf(_COMPOSE_ADDRESS_CODE) >= 0) link.setAttribute("data-gofer-macro-href", href)
+  })
+  ;(function walk(node) {
+    Array.prototype.slice.call(node.childNodes).forEach(function (child) {
+      if (child.nodeType !== Node.TEXT_NODE) {
+        walk(child)
+        return
+      }
+      for (var code; (code = macroCode.exec(child.nodeValue));) {
+        var found = child.splitText(code.index)
+        child = found.splitText(code[0].length)
+        var kind = _composeMacroOfCode(code[1])
+        found.parentNode.replaceChild(_makeComposeMacro(kind, _composeMacroLabel(kind)), found)
+      }
+    })
+  })(template.content)
+  return template.innerHTML
+}
+
+// _composeMacroLinks are the mail links whose address has the address macro
+// in it: data-gofer-macro-href keeps the link with its code. Like a macro's
+// own mark, it isn't sent. A link changed by hand is an ordinary one again.
+function _composeMacroLinks(editor) {
+  if (!editor) return []
+  return Array.prototype.filter.call(editor.querySelectorAll("a[data-gofer-macro-href]"), function (link) {
+    if (link._composeMacroHref === undefined || link._composeMacroHref === link.getAttribute("href")) return true
+    link.removeAttribute("data-gofer-macro-href")
+    return false
+  })
+}
+
+function _setComposeMacroLink(link, address) {
+  var href = link.getAttribute("data-gofer-macro-href").split(_COMPOSE_ADDRESS_CODE).join(address)
+  var changed = link.getAttribute("href") !== href
+  if (changed) link.setAttribute("href", href)
+  link._composeMacroHref = href
+  return changed
+}
+
+// _composeKeepingSignature runs change, which only updates macros. The
+// signature Gofer put in still counts as unchanged after it.
+function _composeKeepingSignature(editor, change) {
+  var signature = existingComposeSignature(editor)
+  var unedited = signature && _composeSignatureUnedited(signature)
+  change()
+  if (unedited) signature.setAttribute("data-signature-html", signature.innerHTML)
+}
+
+// _setComposeMacroText changes what a macro shows, keeping formatting that
+// is inside it.
+function _setComposeMacroText(macro, text) {
+  var node = macro
+  while (node.childNodes.length === 1 && node.firstChild.nodeType === Node.ELEMENT_NODE) node = node.firstChild
+  node.textContent = text
+}
+
+// refreshComposeMacros gives the message's macros their current values, with
+// date as the day it goes out. A mail link around an address macro follows it.
+// Once none is empty, one that gets empty later is shown as an ordinary macro
+// again until the message is refused for it (readyComposeMacros).
+function refreshComposeMacros(form, date) {
+  var editor = form && form.querySelector("[data-compose-editor]")
+  var macros = _composeMacros(editor)
+  var links = _composeMacroLinks(editor)
+  if (!macros.length && !links.length) {
+    if (form) delete form.dataset.composeMacrosRefused
+    return
+  }
+  date = date || _composeMacroDate(form)
+  var changed = false
+  _composeKeepingSignature(editor, function () {
+    macros.forEach(function (macro) {
+      var kind = _composeMacroKind(macro)
+      var shown = _composeMacroText(form, kind, date)
+      if (macro.hasAttribute("data-compose-macro-empty") !== shown.empty) _markComposeMacro(macro, shown.empty)
+      if (macro.textContent === shown.text) return
+      var link = macro.closest("a[href]")
+      if (kind === "address" && !shown.empty && link && links.indexOf(link) < 0 && link.textContent === macro.textContent && /^mailto:[^?]*$/i.test(link.getAttribute("href"))) {
+        link.setAttribute("href", "mailto:" + shown.text)
+      }
+      _setComposeMacroText(macro, shown.text)
+      changed = true
+    })
+    links.forEach(function (link) {
+      if (_setComposeMacroLink(link, _composeSender(form).address)) changed = true
+    })
+  })
+  if (!macros.some(function (macro) { return macro.hasAttribute("data-compose-macro-empty") })) delete form.dataset.composeMacrosRefused
+  if (changed) syncComposeEditor(editor)
+}
+
+// readyComposeMacros brings the macros up to date for a message that goes
+// out at date. It says no, and why, when one has nothing to show.
+function readyComposeMacros(form, date) {
+  refreshComposeMacros(form, date)
+  var empty = _composeMacros(form.querySelector("[data-compose-editor]")).filter(function (macro) { return macro.hasAttribute("data-compose-macro-empty") })[0]
+  if (!empty) return true
+  form.dataset.composeMacrosRefused = "true"
+  var kind = _composeMacroKind(empty)
+  var message = { recipients: "js.compose.macro.empty_recipients", original_sender: "js.compose.macro.empty_original" }[kind] ||
+    (kind === "to" || kind === "cc" || kind === "subject" ? "js.compose.macro.empty_field" : "js.compose.macro.empty")
+  showSendStatus("failed", goferT(message, { macro: _composeMacroLabel(kind) }))
+  return false
+}
+
+// insertComposeMacro is an item of the macro menu. "date+", without a
+// format, asks for one first.
+function insertComposeMacro(el, kind) {
+  var editor = _composeEditorFrom(el)
+  var form = _composeFormFrom(editor)
+  if (!editor || !form) return
+  if (kind === "date+") {
+    editor.focus()
+    _restoreComposeSelection(editor)
+    _saveComposeSelection(editor)
+    _askComposeDateFormat(editor).then(function (asked) {
+      if (asked && editor.isConnected) {
+        insertComposeMacro(editor, asked)
+        return
+      }
+      editor.focus()
+      _restoreComposeSelection(editor)
+    })
+    return
+  }
+  var shown = _composeMacroText(form, kind, _composeMacroDate(form))
+  var macro = _makeComposeMacro(kind, shown.text)
+  _markComposeMacro(macro, shown.empty)
+  editor.focus()
+  _restoreComposeSelection(editor)
+  // A text editor would take the markup as text.
+  if (composeWritesText(form)) _composeInsertHTMLAtSelection(editor, macro.outerHTML)
+  else document.execCommand("insertHTML", false, macro.outerHTML)
+  syncComposeEditor(editor)
+  _markComposeDirty(form)
+  updateComposeToolbar(editor)
+}
+
+window.insertComposeMacro = insertComposeMacro
+
+// _composeFormatCommand runs one of the browser's formatting commands on the
+// selection. The macros in it take part as text would: browsers leave out
+// what can't be edited, and Firefox even moves it out of the formatted text.
+function _composeFormatCommand(editor, command, value) {
+  _composeMacros(editor).forEach(function (macro) { macro.removeAttribute("contenteditable") })
+  document.execCommand(command, false, value === undefined ? null : value)
+  _composeMacros(editor).forEach(function (macro) { _markComposeMacro(macro, macro.hasAttribute("data-compose-macro-empty")) })
+}
+
+// _composeSelectAroundMacros moves a caret that got inside a macro, where
+// nothing can be typed, to the nearer side of it: Firefox puts it there with
+// Home and End. A selection that starts or ends in one takes it in whole.
+function _composeSelectAroundMacros(editor) {
+  var selection = window.getSelection && window.getSelection()
+  if (!editor || !selection || !selection.rangeCount || !editor.contains(selection.anchorNode)) return
+  var range = selection.getRangeAt(0)
+  function macroAt(node) {
+    var el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentNode
+    var macro = el && el.closest ? el.closest("[data-gofer-macro]") : null
+    return macro && editor.contains(macro) ? macro : null
+  }
+  var from = macroAt(range.startContainer)
+  var to = macroAt(range.endContainer)
+  if (!from && !to) return
+  var around = range.cloneRange()
+  if (range.collapsed) {
+    var after = range.startOffset > 0 && range.startOffset * 2 >= from.textContent.length
+    around[after ? "setStartAfter" : "setStartBefore"](from)
+    around.collapse(true)
+  } else {
+    if (from) around.setStartBefore(from)
+    if (to) around.setEndAfter(to)
+  }
+  selection.removeAllRanges()
+  selection.addRange(around)
+}
+
+// _composeMacroBeside is the macro right before a place in the editor, or
+// right after it, or null.
+function _composeMacroBeside(editor, node, offset, before) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (before ? offset > 0 : offset < node.nodeValue.length) return null
+  } else {
+    var child = node.childNodes[before ? offset - 1 : offset]
+    if (child) return inside(child)
+  }
+  // At the edge of a text or an inline element: what is beside that.
+  while (node !== editor) {
+    var beside = before ? node.previousSibling : node.nextSibling
+    while (beside && beside.nodeType === Node.TEXT_NODE && !beside.nodeValue) beside = before ? beside.previousSibling : beside.nextSibling
+    if (beside) return inside(beside)
+    node = node.parentNode
+    if (!node || _COMPOSE_TEXT_BLOCK.test(node.tagName)) return null
+  }
+  return null
+  function inside(el) {
+    while (el && el.nodeType === Node.ELEMENT_NODE && !_COMPOSE_TEXT_BLOCK.test(el.tagName)) {
+      if (_composeMacroKind(el)) return el
+      el = before ? el.lastChild : el.firstChild
+    }
+    return null
+  }
+}
+
+// _composeMacroKey deletes a macro whole with Backspace after it or Delete
+// before it: browsers differ in what they do there. It says whether it did.
+function _composeMacroKey(editor, event) {
+  if ((event.key !== "Backspace" && event.key !== "Delete") || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false
+  var selection = window.getSelection && window.getSelection()
+  if (!selection || !selection.rangeCount || !selection.isCollapsed || !editor.contains(selection.anchorNode)) return false
+  var macro = _composeMacroBeside(editor, selection.anchorNode, selection.anchorOffset, event.key === "Backspace")
+  if (!macro) return false
+  event.preventDefault()
+  var range = document.createRange()
+  range.selectNode(macro)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  document.execCommand("delete", false)
+  if (editor.contains(macro)) macro.remove()
+  syncComposeEditor(editor)
+  _markComposeDirty(_composeFormFrom(editor))
+  updateComposeToolbar(editor)
+  return true
+}
+
+// Places in a draft's text are counted without spaces and characters that
+// don't show: saving and reading a message may change those.
+function _composeVisibleText(text) {
+  return String(text || "").replace(/[\s\u0000-\u001f\u00ad\u200b-\u200f\u2060\ufeff]+/g, "")
+}
+
+// _composeTextMark tells one text from another in a few characters.
+function _composeTextMark(text) {
+  var a = 0xdeadbeef
+  var b = 0x41c6ce57
+  for (var i = 0; i < text.length; i++) {
+    var code = text.charCodeAt(i)
+    a = Math.imul(a ^ code, 2654435761)
+    b = Math.imul(b ^ code, 1597334677)
+  }
+  return text.length + "-" + (a >>> 0).toString(16) + "-" + (b >>> 0).toString(16)
+}
+
+// _composeVisiblePlaces is the text of the editor as _composeVisibleText
+// leaves it, and where in it each node starts and ends.
+function _composeVisiblePlaces(editor) {
+  var text = ""
+  var places = new Map()
+  ;(function walk(node) {
+    for (var child = node.firstChild; child; child = child.nextSibling) {
+      var at = text.length
+      if (child.nodeType === Node.TEXT_NODE) text += _composeVisibleText(child.nodeValue)
+      else walk(child)
+      places.set(child, { at: at, end: text.length })
+    }
+  })(editor)
+  return { text: text, places: places }
+}
+
+// _composeMacroState says which pieces of the message are macros and which
+// is the signature, to keep with a draft and when the message moves to
+// another view: each one's place in the text, and which text that is, and
+// which links have the address macro. original is who wrote the message this
+// one answers, or null. It is empty when there is nothing to keep.
+function _composeMacroState(editor, original) {
+  var macros = _composeMacros(editor)
+  var macroLinks = _composeMacroLinks(editor)
+  var signature = existingComposeSignature(editor)
+  if (!macros.length && !macroLinks.length && !signature && !original) return ""
+  var visible = _composeVisiblePlaces(editor)
+  function place(node) {
+    var found = visible.places.get(node)
+    return { at: found.at, length: found.end - found.at }
+  }
+  var state = {
+    text: _composeTextMark(visible.text),
+    items: macros.map(function (macro) {
+      return Object.assign({ kind: _composeMacroKind(macro) }, place(macro))
+    }).filter(function (item) { return item.length > 0 })
+  }
+  if (macroLinks.length) {
+    var all = Array.prototype.slice.call(editor.querySelectorAll("a[href]"))
+    state.links = macroLinks.map(function (link) { return { at: all.indexOf(link), href: link.getAttribute("data-gofer-macro-href") } })
+  }
+  if (signature) {
+    state.signature = Object.assign(place(signature), {
+      id: signature.getAttribute("data-signature-id") || "",
+      source: signature.getAttribute("data-gofer-signature") === "auto" ? "auto" : "manual"
+    })
+    if (!_composeSignatureUnedited(signature)) state.signature.edited = true
+  }
+  if (original) state.original = original
+  return state.items.length || state.links || state.signature || original ? JSON.stringify(state) : ""
+}
+
+// _restoreComposeMacros marks the macros and the signature _composeMacroState
+// described in a message just put in the editor. When its text isn't the
+// same any more, because another mail app changed the draft, they stay
+// ordinary text.
+function _restoreComposeMacros(editor, saved) {
+  var state = null
+  try { state = saved ? JSON.parse(saved) : null } catch (_) {}
+  if (!editor || !state || !Array.isArray(state.items)) return
+  var visible = _composeVisiblePlaces(editor)
+  if (_composeTextMark(visible.text) !== state.text) return
+  var nodes = []
+  visible.places.forEach(function (place, node) {
+    if (node.nodeType === Node.TEXT_NODE) nodes.push({ node: node, at: place.at, end: place.end })
+  })
+  // Last first, so the places before it stay as they were.
+  state.items.slice().reverse().forEach(function (item) {
+    var found = nodes.filter(function (piece) { return piece.at <= item.at && item.at + item.length <= piece.end })[0]
+    if (!found || !_composeMacroKnown(item.kind)) return
+    var value = found.node.nodeValue
+    var start = -1
+    var end = -1
+    for (var i = 0, seen = found.at; i < value.length && end < 0; i++) {
+      if (!_composeVisibleText(value.charAt(i))) continue
+      if (seen === item.at) start = i
+      seen++
+      if (seen === item.at + item.length) end = i + 1
+    }
+    if (start < 0 || end < 0) return
+    var rest = found.node.splitText(start)
+    rest.splitText(end - start)
+    rest.parentNode.replaceChild(_makeComposeMacro(item.kind, value.slice(start, end)), rest)
+  })
+  var links = editor.querySelectorAll("a[href]")
+  ;(Array.isArray(state.links) ? state.links : []).forEach(function (saved) {
+    var link = links[saved.at]
+    var parts = String(saved.href || "").split(_COMPOSE_ADDRESS_CODE)
+    if (!link || parts.length < 2 || !/^mailto:/i.test(saved.href)) return
+    // Still that link, with some address where the code is.
+    var href = link.getAttribute("href")
+    var end = parts[parts.length - 1]
+    if (href.indexOf(parts[0]) !== 0 || href.length < parts[0].length + end.length || href.slice(href.length - end.length) !== end) return
+    link.setAttribute("data-gofer-macro-href", saved.href)
+  })
+  if (state.signature) _restoreComposeSignature(editor, state.signature)
+}
+
+// _restoreComposeSignature marks the signature again, so that another
+// sender's can take its place instead of being added to it.
+function _restoreComposeSignature(editor, saved) {
+  var end = saved.at + saved.length
+  var places = _composeVisiblePlaces(editor).places
+  function isThere(node) {
+    var place = places.get(node)
+    return place.at === saved.at && place.end === end
+  }
+  // In HTML it is a block with exactly that text, the outer one of several.
+  // One with only an image has to be the only such block there.
+  var blocks = Array.prototype.filter.call(editor.querySelectorAll("div"), function (block) {
+    return isThere(block) && (saved.length > 0 || block.querySelectorAll("img").length > 0)
+  })
+  var outer = blocks.filter(function (block) { return !blocks.some(function (other) { return other !== block && other.contains(block) }) })
+  var signature = outer.length === 1 ? outer[0] : null
+  if (!signature && saved.length > 0) signature = _wrapComposeSignatureLines(editor, places, saved.at, end)
+  if (!signature) return
+  signature.setAttribute("data-gofer-signature", saved.source === "auto" ? "auto" : "manual")
+  signature.setAttribute("data-signature-id", saved.id || "")
+  signature.setAttribute("data-signature-html", saved.edited ? "" : signature.innerHTML)
+}
+
+// _wrapComposeSignatureLines puts the signature's lines of a text message,
+// from at to end in its text, in a block of their own again, or gives null
+// when they aren't whole lines.
+function _wrapComposeSignatureLines(editor, places, at, end) {
+  var nodes = Array.prototype.slice.call(editor.childNodes)
+  function hasText(node) { return places.get(node).end > places.get(node).at }
+  var first = nodes.filter(function (node) { return hasText(node) && places.get(node).at === at })[0]
+  var last = nodes.filter(function (node) { return hasText(node) && places.get(node).end === end })[0]
+  if (!first || !last) return null
+  var before = first.previousSibling
+  var after = last.nextSibling
+  if ((before && !isLineEnd(before)) || (after && !isLineEnd(after))) return null
+  function isLineEnd(node) { return node.nodeName === "BR" || _COMPOSE_TEXT_BLOCK.test(node.nodeName) }
+  var block = document.createElement("div")
+  editor.insertBefore(block, first)
+  nodes.slice(nodes.indexOf(first), nodes.indexOf(last) + 1).forEach(function (node) { block.appendChild(node) })
+  // The block ends its last line by itself.
+  if (after && after.nodeName === "BR") after.remove()
+  return block
+}
+
+// _composeWithMacroWords gives read a copy of the editor with a word in
+// place of each macro, for a change of format, which works on text alone.
+// The words come through unchanged, and _composeMacrosFromWords makes them
+// macros again. An address gets an address, which Markdown links the same.
+function _composeWithMacroWords(editor) {
+  var copy = editor.cloneNode(true)
+  var words = []
+  var stamp = Date.now()
+  function wordFor(kind) {
+    var word = "gofermacro" + stamp + "x" + words.length + "x" + (kind === "address" ? "@example.com" : "")
+    words.push({ word: word, kind: kind })
+    return word
+  }
+  _composeKeepingSignature(copy, function () {
+    var links = _composeMacroLinks(copy)
+    _composeMacros(copy).forEach(function (macro) {
+      var word = wordFor(_composeMacroKind(macro))
+      // A link that shows its own address still does.
+      var link = macro.closest("a[href]")
+      if (link && link.textContent === macro.textContent && link.getAttribute("href") === "mailto:" + link.textContent) link.setAttribute("href", "mailto:" + word)
+      _setComposeMacroText(macro, word)
+    })
+    links.forEach(function (link) {
+      var shown = words.filter(function (item) { return item.word === link.textContent })[0]
+      link.setAttribute("href", link.getAttribute("data-gofer-macro-href").split(_COMPOSE_ADDRESS_CODE).join(shown ? shown.word : wordFor("address")))
+      link.removeAttribute("data-gofer-macro-href")
+    })
+  })
+  return { editor: copy, words: words }
+}
+
+// _composeMacrosFromWords puts the macros back where their words are, with
+// their values in the message's new format. A mail link with the word of an
+// address gets the macro in it; in any other link a word becomes the value.
+function _composeMacrosFromWords(form, editor, words) {
+  Array.prototype.forEach.call(editor.querySelectorAll("a[href]"), function (link) {
+    var href = link.getAttribute("href")
+    var mail = /^mailto:/i.test(href)
+    var next = words.reduce(function (text, item) {
+      if (text.indexOf(item.word) < 0) return text
+      // A mail link takes only the address: a name right before it, without
+      // a space, was read as part of it.
+      var put = !mail ? encodeURIComponent(_composeMacroText(form, item.kind, _composeMacroDate(form)).text) : item.kind === "address" ? _COMPOSE_ADDRESS_CODE : ""
+      return text.split(item.word).join(put)
+    }, href)
+    if (next === href) return
+    if (mail && next.indexOf(_COMPOSE_ADDRESS_CODE) >= 0) {
+      link.setAttribute("data-gofer-macro-href", next)
+      _setComposeMacroLink(link, _composeSender(form).address)
+    } else {
+      link.setAttribute("href", next)
+    }
+  })
+  _composeKeepingSignature(editor, function () {
+    words.forEach(function (item) { _composeMacroFromWord(form, editor, item) })
+  })
+}
+
+function _composeMacroFromWord(form, editor, item) {
+  var value = _composeMacroText(form, item.kind, _composeMacroDate(form))
+  ;(function walk(node) {
+    Array.prototype.slice.call(node.childNodes).forEach(function (child) {
+      if (child.nodeType !== Node.TEXT_NODE) {
+        walk(child)
+        return
+      }
+      for (var at = child.nodeValue.indexOf(item.word); at >= 0; at = child.nodeValue.indexOf(item.word)) {
+        var found = child.splitText(at)
+        child = found.splitText(item.word.length)
+        var macro = _makeComposeMacro(item.kind, value.text)
+        if (value.empty) _markComposeMacro(macro, true)
+        found.parentNode.replaceChild(macro, found)
+      }
+    })
+  })(editor)
 }
 
 // Plain text mode writes the message as text alone: the editor takes only
@@ -22068,15 +22928,16 @@ function _switchComposeFormat(form, format) {
   if (!editor) return
   var from = composeFormat(form)
   var mark = "\u0000gofer-signature\u0000"
-  var signature = existingComposeSignature(editor)
+  var copy = _composeWithMacroWords(editor)
+  var signature = existingComposeSignature(copy.editor)
   var signatureHTML = signature ? _composeSignatureInFormat(form, signature, format) : ""
   // Images go with the message in Markdown too; plain text attaches them.
   if (from === "html" && format === "plain") _composeInlineImagesToAttachments(form, editor)
   // Empty lines at the start stay, as in plain text: the first is where a
   // new message is written, above the signature.
   var text = from === "html" && format === "markdown"
-    ? _composeNodeMarkdown(editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n")
-    : _composeNodeText(editor, signature ? mark : "")
+    ? _composeNodeMarkdown(copy.editor, signature ? mark : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n")
+    : _composeNodeText(copy.editor, signature ? mark : "")
   if (from === "markdown" && format === "plain") {
     _composeMarkdownImagesToAttachments(form, text)
     text = _composeStripMarkdownImages(text)
@@ -22086,10 +22947,13 @@ function _switchComposeFormat(form, format) {
   if (signature) html += signatureHTML + _composePlainToHTML(parts.slice(1).join("").replace(format === "markdown" ? /^\n+/ : /^$/, ""))
   _applyComposeFormat(form, format)
   editor.innerHTML = html
+  _composeMacrosFromWords(form, editor, copy.words)
   _finishComposeFormatSwitch(form, editor, format)
 }
 
 function _finishComposeFormatSwitch(form, editor, format) {
+  // Those of a signature that came back as it was saved have no values yet.
+  refreshComposeMacros(form)
   if (format !== "plain") uploadComposeSignatureImages(form)
   syncComposeEditor(editor)
   syncComposeRemoteImagesNotice(form)
@@ -22134,12 +22998,13 @@ function _switchComposeMarkdownToHTML(form) {
   if (!editor || form.dataset.composeFormatSwitching === "true") return
   // A word Markdown leaves alone, as a paragraph of its own.
   var mark = "GoferSignature" + Date.now()
-  var signature = existingComposeSignature(editor)
+  var copy = _composeWithMacroWords(editor)
+  var signature = existingComposeSignature(copy.editor)
   // A signature as it was saved comes back as saved; one edited here is
   // Markdown too.
   var saved = signature && _composeSignatureUnedited(signature) && _composeCachedSignature(form, signature.getAttribute("data-signature-id") || "")
   var signatureText = signature && !saved ? _composeNodeText(signature).replace(/\s+$/, "") : ""
-  var written = _composeNodeText(editor, signature ? mark : "")
+  var written = _composeNodeText(copy.editor, signature ? mark : "")
   var aboveSignature = signature ? written.slice(0, written.indexOf(mark)) : ""
   var text = written.replace(mark + "\n", "\n\n" + mark + "\n\n")
   form.dataset.composeFormatSwitching = "true"
@@ -22161,6 +23026,7 @@ function _switchComposeMarkdownToHTML(form) {
     else if (signature && /\n[ \t]*\n\s*$/.test(aboveSignature)) above += autoComposeSignatureGapHTML()
     _applyComposeFormat(form, "html")
     editor.innerHTML = above + (signature ? signatureHTML + toEditor(parts.slice(1).join("")) : "")
+    _composeMacrosFromWords(form, editor, copy.words)
     _finishComposeFormatSwitch(form, editor, "html")
   }).catch(function (err) {
     _applyComposeFormat(form, "markdown")
@@ -22390,8 +23256,11 @@ function _syncComposeFormEditor(form) {
   if (editor) syncComposeEditor(editor)
 }
 
-function _setComposeEditorValue(form, plain, html, inlineImages) {
+// _setComposeEditorValue puts a message in the editor. macros says which
+// pieces of its text are macros (_composeMacroState); they get today's values.
+function _setComposeEditorValue(form, plain, html, inlineImages, macros) {
   if (!form) return
+  delete form.dataset.composeMacrosRefused
   var editor = form.querySelector("[data-compose-editor]")
   var plainField = form.querySelector('textarea[name="body"]')
   var htmlField = form.querySelector('textarea[name="html_body"]')
@@ -22406,7 +23275,11 @@ function _setComposeEditorValue(form, plain, html, inlineImages) {
   if (editor) {
     editor.innerHTML = html && !plainMode ? _sanitizeComposeHTML(_composeHTMLForEditor(html, inlineImages || [])) : _composePlainToHTML(plain || "")
     if (!plainMode) _syncComposeChecklist(editor)
+    _restoreComposeMacros(editor, macros)
+    refreshComposeMacros(form)
   }
+  var macrosField = form.querySelector("[data-compose-macros-field]")
+  if (macrosField) macrosField.value = _composeMacroState(editor, form._composeOriginal)
   syncComposeInlineImageInputs(form)
 }
 
@@ -23007,7 +23880,7 @@ function _composeMarkdownApply(model, plan) {
   }
   var start = plan.caret != null ? plan.caret : map(model.start, true)
   var end = plan.caret != null || model.start === model.end ? start : Math.max(start, map(model.end, false))
-  return { from: from, to: to, put: put, text: model.text.slice(0, from) + put + model.text.slice(to), start: start, end: end }
+  return { from: from, to: to, put: put, text: model.text.slice(0, from) + put + model.text.slice(to), start: start, end: end, edits: edits }
 }
 
 // _composeTextPieces reads a text editor as _composeNodeText does, keeping
@@ -23038,6 +23911,12 @@ function _composeTextPieces(node) {
       continue
     }
     if (/^(IMG|STYLE|SCRIPT|TEMPLATE|HEAD|TITLE|META|LINK)$/.test(tag)) continue
+    if (_composeMacroKind(child)) {
+      // A macro is one piece: the caret goes before or after it.
+      pieces.push({ at: text.length, length: child.textContent.length, node: node, offset: i, macro: true })
+      text += child.textContent.replace(/ /g, " ")
+      continue
+    }
     var inner = _composeTextPieces(child)
     var block = _COMPOSE_TEXT_BLOCK.test(tag)
     if (block) {
@@ -23080,7 +23959,7 @@ function _composeTextPoint(model, at) {
   // After the last character: the end of its text node, after its <br>, or
   // the end of the editor.
   if (piece && piece.inText) return { node: piece.node, offset: piece.length }
-  if (piece && piece.node.childNodes[piece.offset] && piece.node.childNodes[piece.offset].tagName === "BR") return { node: piece.node, offset: piece.offset + 1 }
+  if (piece && piece.node.childNodes[piece.offset] && (piece.macro || piece.node.childNodes[piece.offset].tagName === "BR")) return { node: piece.node, offset: piece.offset + 1 }
   return { node: model.root, offset: model.root.childNodes.length }
 }
 
@@ -23148,7 +24027,17 @@ function _composeMarkdownReplace(editor, model, change) {
   // Never between the halves of an emoji.
   if (head && /[\ud800-\udbff]/.test(old.charAt(head - 1))) head--
   if (tail && /[\udc00-\udfff]/.test(old.charAt(old.length - tail))) tail--
-  if (head + tail < old.length || head + tail < put.length) {
+  var macros = change.edits && change.edits.length > 1 && model.pieces.some(function (piece) {
+    return piece.macro && piece.at < change.to - tail && piece.at + piece.length > change.from + head
+  })
+  if (macros) {
+    // Typed in one go, the change would type over the macros in it too, as
+    // text. Its edits are made one by one instead, last first, so the
+    // places of the others stay.
+    change.edits.slice().reverse().forEach(function (edit) {
+      _composeMarkdownReplace(editor, _composeTextPieces(editor), { from: edit.at, to: edit.at + edit.cut, put: edit.put, start: edit.at, end: edit.at })
+    })
+  } else if (head + tail < old.length || head + tail < put.length) {
     _composeSelectText(model, change.from + head, change.to - tail)
     var typed = put.slice(head, put.length - tail)
     if (typed) _composeTypeText(typed)
@@ -23397,7 +24286,7 @@ function composeExec(el, command, value) {
   } else if (command === "checklist") {
     _composeHTMLChecklist(editor)
   } else {
-    document.execCommand(command, false, value || null)
+    _composeFormatCommand(editor, command, value || null)
   }
   syncComposeEditor(editor)
   updateComposeToolbar(editor)
@@ -23437,6 +24326,14 @@ function _composeClearMarked(editor, marked, prop, attr) {
       if (!el.getAttribute("style")) el.removeAttribute("style")
     })
     if (attr) node.querySelectorAll("font[" + attr + "]").forEach(function (el) { el.removeAttribute(attr) })
+    if (_composeMacroKind(node)) {
+      // The browser marked a macro's own element, which stays.
+      node.style.removeProperty(prop)
+      if (!node.getAttribute("style")) node.removeAttribute("style")
+      if (!first) first = node
+      last = node
+      return
+    }
     if (!first) first = node.firstChild
     if (node.lastChild) last = node.lastChild
     var parent = node.parentNode
@@ -23471,15 +24368,15 @@ function composeSetTextSize(el, size) {
     var level = { h2: 2, h3: 3, normal: 0 }[size]
     if (level !== undefined) _composeMarkdownRun(editor, "heading", level)
   } else if (size === "h2" || size === "h3") {
-    document.execCommand("formatBlock", false, size)
+    _composeFormatCommand(editor, "formatBlock", size)
   } else if (COMPOSE_FONT_SIZES[size]) {
-    document.execCommand("fontSize", false, COMPOSE_FONT_SIZES[size])
+    _composeFormatCommand(editor, "fontSize", COMPOSE_FONT_SIZES[size])
   } else {
     var block = String(document.queryCommandValue("formatBlock") || "").toLowerCase()
-    if (/^h[1-6]$/.test(block)) document.execCommand("formatBlock", false, "div")
+    if (/^h[1-6]$/.test(block)) _composeFormatCommand(editor, "formatBlock", "div")
     // A caret has nothing to mark; the size would stay on what is typed next.
     if (!state.collapsed) {
-      document.execCommand("fontSize", false, "7")
+      _composeFormatCommand(editor, "fontSize", "7")
       var marked = Array.prototype.filter.call(editor.querySelectorAll("font[size='7'], span"), function (node) {
         return node.tagName === "FONT" ? true : node.style.fontSize === "xxx-large"
       })
@@ -23497,7 +24394,7 @@ function composeSetColor(el, command, value) {
   var editor = state.editor
   var isText = command === "foreColor"
   if (value) {
-    document.execCommand(command, false, value)
+    _composeFormatCommand(editor, command, value)
     if (!isText) {
       var background = _composeCSSColor(value)
       editor.querySelectorAll("[style]").forEach(function (node) {
@@ -23505,7 +24402,7 @@ function composeSetColor(el, command, value) {
       })
     }
   } else if (!state.collapsed) {
-    document.execCommand(command, false, COMPOSE_MARK_COLOR)
+    _composeFormatCommand(editor, command, COMPOSE_MARK_COLOR)
     var mark = _composeCSSColor(COMPOSE_MARK_COLOR)
     var marked = Array.prototype.filter.call(editor.querySelectorAll("font, span"), function (node) {
       if (isText) return (node.tagName === "FONT" && _composeCSSColor(node.getAttribute("color") || "") === mark) || node.style.color === mark
@@ -23542,7 +24439,7 @@ function _unlinkComposeLink(editor, link) {
   range.selectNodeContents(link)
   selection.removeAllRanges()
   selection.addRange(range)
-  document.execCommand("unlink")
+  _composeFormatCommand(editor, "unlink")
   selection.collapseToEnd()
   _saveComposeSelection(editor)
 }
@@ -23564,7 +24461,7 @@ function composeCreateLink(el) {
   var selected = !link && selection && selection.rangeCount ? selection.toString() : ""
   var text = link ? link.textContent : selected
   var address = link ? (link.getAttribute("href") || "").replace(/^mailto:/i, "") : ""
-  window.goferPrompt({
+  _composePrompt(editor, {
     title: goferT(link ? "js.compose.link.edit_title" : "js.compose.link.title"),
     confirmLabel: goferT(link ? "js.compose.link.save" : "js.compose.link.confirm"),
     fields: [
@@ -23590,7 +24487,7 @@ function composeCreateLink(el) {
         if (shown !== link.textContent) link.textContent = shown
       } else if (selected && shown === selected) {
         // The selection becomes the link, keeping its formatting.
-        document.execCommand("createLink", false, url)
+        _composeFormatCommand(editor, "createLink", url)
       } else {
         document.execCommand("insertHTML", false, '<a href="' + _escapeComposeHTML(url) + '">' + _escapeComposeHTML(shown) + "</a>")
       }
@@ -23695,7 +24592,7 @@ function _composePasteLink(editor, url) {
   if (!selected.trim() || _composePastedLink(selected)) return false
   var format = composeFormat(_composeFormFrom(editor))
   if (format === "html") {
-    document.execCommand("createLink", false, url)
+    _composeFormatCommand(editor, "createLink", url)
     selection.collapseToEnd()
     return true
   }
@@ -23757,6 +24654,9 @@ document.addEventListener("keydown", function (event) {
       return
     }
   }
+  // Copying part of a macro's text still copies just that.
+  if (editor && !event.ctrlKey && !event.metaKey) _composeSelectAroundMacros(editor)
+  if (editor && _composeMacroKey(editor, event)) return
   if (editor && composeFormat(form) === "markdown" && _composeMarkdownKey(editor, event)) return
   if (editor && !composeWritesText(form) && _composeChecklistEnter(editor, event)) return
   // Tab and Shift+Tab nest list items; elsewhere Tab still leaves the editor.
@@ -23801,6 +24701,8 @@ document.addEventListener("keydown", function (event) {
 })
 
 document.addEventListener("selectionchange", function () {
+  var selection = window.getSelection && window.getSelection()
+  if (_activeComposeEditor && selection && selection.isCollapsed) _composeSelectAroundMacros(_activeComposeEditor)
   if (_activeComposeEditor) _saveComposeSelection(_activeComposeEditor)
 })
 
@@ -25589,6 +26491,8 @@ function _composeValsFromDraft(draft) {
     // HTML, and one saved with text alone as text (composeDefaultTextFormat),
     // or as Markdown when its text names its inline images, which sends them.
     compose_format: draft.compose_format === "markdown" ? "markdown" : String(draft.html_body || "").trim() ? "html" : (String(draft.body || "").trim() ? (_composeDraftHasMarkdownImages(draft) ? "markdown" : composeDefaultTextFormat()) : ""),
+    compose_macros: draft.compose_macros || "",
+    scheduled_for: draft.scheduled_for || "",
     compose_mode: draft.compose_mode || "new",
     in_reply_to: draft.in_reply_to || "",
     references: draft.references || "",
@@ -25860,9 +26764,14 @@ function discardComposeDialog() {
   })
 }
 
+document.addEventListener("dropdownmenu-open-change", function (event) {
+  if (event.detail && event.detail.open) _showComposeDateSamples()
+})
+
 document.addEventListener("input", function (event) {
   var form = event.target && event.target.closest ? event.target.closest("#compose-form, #compose-pane-form") : null
   if (!form || event.target.matches("[data-compose-editor]")) return
+  if (event.target.name === "subject") refreshComposeMacros(form)
   _markComposeDirty(form)
 })
 
@@ -25892,13 +26801,14 @@ function sendCompose(fromPane) {
     return
   }
   if (!validateComposeOneTimeFrom(form)) return
-  _syncComposeFormEditor(form)
-  if (!validateComposeMessageSize(form)) return
-
+  // Before the macros: an empty To macro would only say half of it.
   if (!composeHasRecipients(form)) {
     showSendStatus("failed", goferT("js.compose.send.no_recipients"))
     return
   }
+  if (!readyComposeMacros(form, new Date())) return
+  _syncComposeFormEditor(form)
+  if (!validateComposeMessageSize(form)) return
 
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
@@ -26151,6 +27061,7 @@ function scheduleCompose(fromPane, trigger) {
     showSendStatus("failed", goferT("js.compose.schedule.too_soon"))
     return
   }
+  if (!readyComposeMacros(form, scheduledAt)) return
   var params = new URLSearchParams()
   var inputs = form.querySelectorAll("input, textarea")
   for (var i = 0; inputs && i < inputs.length; i++) {
@@ -26218,13 +27129,21 @@ function composeAddress(name, email) {
 // composeRecipientAddress is an address for a recipient field: like
 // composeAddress, but a name with a comma, an "@" or another character an
 // address list gives a meaning to is quoted, and a name that is just the
-// address is left out, so the list reads back as the same people. Mirrors
+// address is left out, so the list reads back as the same people. The part of
+// the address before the "@" gets back the quotes it needs, as in
+// "ana, sam"@example.com, or the list would read it as two addresses. Mirrors
 // message.FormatAddress on the server.
 function composeRecipientAddress(name, email) {
   email = String(email || "").trim()
   name = String(name || "").trim()
   if (!email) return ""
-  if (!name || name.toLowerCase() === email.toLowerCase()) return email
+  if (name.toLowerCase() === email.toLowerCase()) name = ""
+  var at = email.lastIndexOf("@")
+  var local = email.slice(0, Math.max(at, 0))
+  if (local && !/^[^\s()<>\[\]:;@\\,."]+(?:\.[^\s()<>\[\]:;@\\,."]+)*$/.test(local) && !/^"(?:[^"\\]|\\.)*"$/.test(local)) {
+    email = '"' + local.replace(/[\\"]/g, "\\$&") + '"' + email.slice(at)
+  }
+  if (!name) return email
   if (/[()<>\[\]:;@\\,."]/.test(name) && !/^"(?:[^"\\]|\\.)*"$/.test(name)) {
     name = '"' + name.replace(/[\\"]/g, "\\$&") + '"'
   }
@@ -26355,9 +27274,12 @@ function composeSourceRemoteAllowed(source) {
   return !!(frame && frame.dataset.remoteLoaded === "true")
 }
 
-// _composeHoldRemoteImages keeps a quoted message's remote images out of the
-// editor, so nothing loads from the sender, until the user includes them.
-function _composeHoldRemoteImages(html) {
+// _composeHoldRemoteContent keeps what a quoted message would load from the
+// sender out of the editor. Remote images wait until the user includes them;
+// styles that load something are removed. It reads the styles as the browser
+// does, and runs on the quote as the editor gets it, so nothing done to the
+// quote before can bring an address back.
+function _composeHoldRemoteContent(html) {
   var template = document.createElement("template")
   template.innerHTML = html || ""
   var imgs = template.content.querySelectorAll("img")
@@ -26369,6 +27291,14 @@ function _composeHoldRemoteImages(html) {
     imgs[i].setAttribute("data-compose-remote-src", remote)
     imgs[i].removeAttribute("data-remote-src")
     imgs[i].removeAttribute("src")
+  }
+  var styled = template.content.querySelectorAll("[style]")
+  for (var s = 0; s < styled.length; s++) {
+    var style = styled[s].style
+    for (var p = style.length - 1; p >= 0; p--) {
+      if (/(?:url|src|image|image-set|cross-fade)\s*\(/i.test(style.getPropertyValue(style[p]))) style.removeProperty(style[p])
+    }
+    if (!styled[s].getAttribute("style")) styled[s].removeAttribute("style")
   }
   return template.innerHTML
 }
@@ -26402,8 +27332,8 @@ function _composeDropImageRefs(html) {
 function composeSourceBodyHTML(source) {
   var raw = source.html_body || ""
   if (raw) raw = _composeDropImageRefs(raw)
-  if (raw && !composeSourceRemoteAllowed(source)) raw = _composeHoldRemoteImages(raw)
   var html = raw ? _composeQuotedInlineImages(_composeHTMLForEditor(_sanitizeComposeHTML(raw), source.inline_images || [])) : ""
+  if (html && !composeSourceRemoteAllowed(source)) html = _composeHoldRemoteContent(html)
   if (html && html.trim()) return html
   return _composePlainToHTML(source.body || "")
 }
@@ -26511,6 +27441,7 @@ function composeValuesFromSource(source, mode) {
     references: "",
     attachments: [],
     inline_images: [],
+    _original: { name: source.from_name || "", address: source.from_email || "" },
     _ccVisible: false,
     _bccVisible: false,
     _composeDirty: "true"
@@ -26585,6 +27516,7 @@ function writeComposePrefill(form, vals, prefix, mode) {
   _showComposeOptionalFields(form, vals)
   setComposeAccount(form, vals.account_id, vals.identity_id)
   syncComposeOneTimeFrom(form)
+  _rememberComposeQuoteStart(form)
   applyDefaultComposeSignature(form, true)
   syncComposeRemoteImagesNotice(form)
   focusComposePrefill(form, mode)
@@ -29932,6 +30864,7 @@ function _readComposeFormValues(form) {
   vals._ccVisible = ccVisible
   vals._bccVisible = bccVisible
   vals.draft_version = form.dataset.draftVersion || ""
+  vals.scheduled_for = form.dataset.composeScheduledFor || ""
   vals._composeDirty = form.dataset.composeDirty || "false"
   vals._kind = form.dataset.composeKind || ""
   vals._sharedFrom = form._composeSharedFrom
@@ -29964,7 +30897,9 @@ function _writeComposeFormValues(form, vals, prefix) {
   if (vals._sharedFrom) setSharedComposeFrom(form, vals._sharedFrom)
   syncComposeOneTimeFrom(form)
   _applyComposeFormat(form, _composeKnownFormat(vals.compose_format) || composeDefaultFormat())
-  _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [])
+  form.dataset.composeScheduledFor = vals.scheduled_for || ""
+  _setComposeOriginal(form, vals._original || _composeOriginalFromState(vals.compose_macros))
+  _setComposeEditorValue(form, vals.body || "", vals.html_body || "", vals.inline_images || [], vals.compose_macros)
   renderComposeAttachments(form, vals.attachments || [])
   form.dataset.composeUploadsPending = "0"
   form.dataset.composeSending = "false"
@@ -30002,7 +30937,8 @@ function writeComposePane(html, vals, fullWidth, instantFullWidth) {
 
   var paneForm = document.getElementById("compose-pane-form")
   _writeComposeFormValues(paneForm, vals, "compose-pane-")
-  if (!vals || !vals._skipDefaultSignature) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
+  // A saved draft has the signature it was written with, or none.
+  if (!vals || (!vals._skipDefaultSignature && !vals.draft_id)) applyDefaultComposeSignatureWhenReady(paneForm, !!(vals && vals._sharedFrom))
 
   if (vals._ccVisible) {
     var ccField = document.getElementById("pane-cc-field")

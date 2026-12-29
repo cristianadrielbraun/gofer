@@ -97,6 +97,8 @@ func (h *Handler) handleSaveOwnProxy(w http.ResponseWriter, r *http.Request) {
 			h.redirectOwnProxies(w, r, "", i18n.T(ctx, "admin.proxies.name_taken"))
 		case errors.Is(err, storage.ErrOutboundProxyNotFound):
 			h.redirectOwnProxies(w, r, "", i18n.T(ctx, "admin.proxies.not_found"))
+		case errors.Is(err, config.ErrOutboundProxyPasswordNeeded):
+			h.redirectOwnProxies(w, r, "", i18n.T(ctx, "admin.proxies.password_needed"))
 		default:
 			h.redirectOwnProxies(w, r, "", i18n.T(ctx, "admin.proxies.invalid", "reason", err.Error()))
 		}

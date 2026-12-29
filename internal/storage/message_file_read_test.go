@@ -51,7 +51,7 @@ func TestEmailBodyReadsCompressedAndPlainFiles(t *testing.T) {
 	}
 }
 
-func TestEmailTextViewFallsBackFromHTMLOnlyPlaceholder(t *testing.T) {
+func TestEmailTextViewChoosesCachedTextAlternative(t *testing.T) {
 	ctx := context.Background()
 	db, err := New(filepath.Join(t.TempDir(), "text-view.db"))
 	if err != nil {
@@ -60,7 +60,7 @@ func TestEmailTextViewFallsBackFromHTMLOnlyPlaceholder(t *testing.T) {
 	defer db.Close()
 	if _, err := db.Write().Exec(`INSERT INTO users(id, username, username_normalized) VALUES ('ana', 'ana', 'ana');
 		INSERT INTO accounts(id, user_id, provider, email_address, display_name, color, initials) VALUES ('acc', 'ana', 'imap', 'ana@example.test', 'Ana', '#336699', 'A');
-		INSERT INTO messages(id, account_id, from_email) VALUES (1, 'acc', 'ben@example.test'), (2, 'acc', 'ben@example.test')`); err != nil {
+		INSERT INTO messages(id, account_id, from_email) VALUES (1, 'acc', 'ben@example.test'), (2, 'acc', 'ben@example.test'), (3, 'acc', 'ben@example.test')`); err != nil {
 		t.Fatal(err)
 	}
 	blobs := store.NewBlobStore(t.TempDir())
@@ -71,6 +71,7 @@ func TestEmailTextViewFallsBackFromHTMLOnlyPlaceholder(t *testing.T) {
 	}{
 		{1, "Your email client does not support HTML.", "<p>Readable HTML content.</p>"},
 		{2, " \n", `<img src="https://example.test/pixel">`},
+		{3, "List settings and unsubscribe instructions.", "<p>Today's report covers the team meeting, the delivery schedule, and the people who will handle the remaining tasks.</p>"},
 	} {
 		textPath, err := blobs.StoreBodyText(ctx, "acc", tc.id, []byte(tc.text))
 		if err != nil {
@@ -89,6 +90,9 @@ func TestEmailTextViewFallsBackFromHTMLOnlyPlaceholder(t *testing.T) {
 		}
 		if tc.id == 1 && !strings.Contains(string(body), "Readable HTML content.") {
 			t.Fatalf("placeholder did not fall back to HTML: %q", body)
+		}
+		if tc.id == 3 && !strings.Contains(string(body), "the delivery schedule") {
+			t.Fatalf("plain footer hid the cached HTML message: %q", body)
 		}
 		if tc.id == 2 && body == nil {
 			t.Fatal("cached but empty text view returned nil and could be retried as a missing body")

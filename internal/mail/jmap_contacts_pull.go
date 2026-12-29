@@ -27,7 +27,19 @@ const (
 	// jmapContactPhotoMaxBytes caps a downloaded contact photo; larger ones
 	// are left out rather than stored.
 	jmapContactPhotoMaxBytes = 1 << 20
+	// jmapPullMaxPhotoBytes caps the photos downloaded in one pull; those of
+	// the remaining contacts are left out.
+	jmapPullMaxPhotoBytes = 128 << 20
+	// jmapPullMaxBytes caps all that one pull of contacts or calendar events
+	// reads from the server.
+	jmapPullMaxBytes = 256 << 20
+	// jmapPullMaxItems caps the contacts or calendar events of one pull. A
+	// server can name new ones without end.
+	jmapPullMaxItems = 100000
 )
+
+// errJMAPTooManyContacts is a pull past jmapPullMaxItems.
+var errJMAPTooManyContacts = fmt.Errorf("the JMAP server lists more than %d contacts", jmapPullMaxItems)
 
 // JMAPContact is one card from a JMAP address book Gofer syncs.
 // AddressBookID is the JMAP id of the first synced book the card is in.
@@ -139,6 +151,7 @@ func PullJMAPContacts(ctx context.Context, cfg *models.AccountConfig, password, 
 	if err != nil {
 		return nil, err
 	}
+	client.MaxRead = jmapPullMaxBytes
 	// Books of mailboxes shared with the login are in accounts of their own,
 	// each with its own state.
 	byAccount := map[string][]string{}
@@ -267,11 +280,12 @@ type jmapContactPuller struct {
 	session *jmap.Session
 	account string
 	books   []string
+	photos  int // The bytes of the photos downloaded so far.
 }
 
 // full lists every card. The state is read before the listing, so a card
 // changed while it runs is fetched again by the next pull rather than missed.
-func (p jmapContactPuller) full(ctx context.Context) (*JMAPContactsPage, error) {
+func (p *jmapContactPuller) full(ctx context.Context) (*JMAPContactsPage, error) {
 	current, err := p.client.GetContactCards(ctx, p.session, p.account, []string{})
 	if err != nil {
 		return nil, err
@@ -286,6 +300,9 @@ func (p jmapContactPuller) full(ctx context.Context) (*JMAPContactsPage, error) 
 		if err != nil {
 			return nil, err
 		}
+		if position+len(query.IDs) > jmapPullMaxItems {
+			return nil, errJMAPTooManyContacts
+		}
 		if err := p.fetch(ctx, query.IDs, page); err != nil {
 			return nil, err
 		}
@@ -297,10 +314,10 @@ func (p jmapContactPuller) full(ctx context.Context) (*JMAPContactsPage, error) 
 	}
 }
 
-func (p jmapContactPuller) changes(ctx context.Context, sinceState string) (*JMAPContactsPage, error) {
+func (p *jmapContactPuller) changes(ctx context.Context, sinceState string) (*JMAPContactsPage, error) {
 	page := &JMAPContactsPage{State: sinceState}
 	var changed, destroyed []string
-	for {
+	for rounds := 1; ; rounds++ {
 		changes, err := p.client.GetContactCardChanges(ctx, p.session, p.account, page.State, 0)
 		if err != nil {
 			return nil, err
@@ -311,12 +328,20 @@ func (p jmapContactPuller) changes(ctx context.Context, sinceState string) (*JMA
 		changed = append(changed, changes.Created...)
 		changed = append(changed, changes.Updated...)
 		destroyed = append(destroyed, changes.Destroyed...)
+		// The rounds count too, as a server can send empty ones without end.
+		if len(changed)+len(destroyed)+rounds > jmapPullMaxItems {
+			return nil, errJMAPTooManyContacts
+		}
 		page.State = changes.NewState
 		if !changes.HasMoreChanges || changes.NewState == changes.OldState {
 			break
 		}
 	}
-	changed = slices.DeleteFunc(dedupeStrings(changed), func(id string) bool { return slices.Contains(destroyed, id) })
+	gone := make(map[string]bool, len(destroyed))
+	for _, id := range destroyed {
+		gone[id] = true
+	}
+	changed = slices.DeleteFunc(dedupeStrings(changed), func(id string) bool { return gone[id] })
 	page.Removed = dedupeStrings(destroyed)
 	limit := p.pageSize()
 	for start := 0; start < len(changed); start += limit {
@@ -330,7 +355,7 @@ func (p jmapContactPuller) changes(ctx context.Context, sinceState string) (*JMA
 // fetch reads cards into the page: those in a synced book as contacts (or
 // as seen, when Gofer can't use them), the rest as removed, since a card
 // moved out of every synced book is gone as far as Gofer is concerned.
-func (p jmapContactPuller) fetch(ctx context.Context, ids []string, page *JMAPContactsPage) error {
+func (p *jmapContactPuller) fetch(ctx context.Context, ids []string, page *JMAPContactsPage) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -358,7 +383,7 @@ func (p jmapContactPuller) fetch(ctx context.Context, ids []string, page *JMAPCo
 	return nil
 }
 
-func (p jmapContactPuller) bookOf(card jmap.ContactCard) string {
+func (p *jmapContactPuller) bookOf(card jmap.ContactCard) string {
 	for _, book := range p.books {
 		if card.AddressBookIDs[book] {
 			return book
@@ -367,7 +392,7 @@ func (p jmapContactPuller) bookOf(card jmap.ContactCard) string {
 	return ""
 }
 
-func (p jmapContactPuller) pageSize() int {
+func (p *jmapContactPuller) pageSize() int {
 	if limit := p.session.Core.MaxObjectsInGet; limit > 0 && limit < jmapContactPageSize {
 		return limit
 	}
@@ -377,9 +402,9 @@ func (p jmapContactPuller) pageSize() int {
 // photoDataURL downloads a photo blob as a data URL. A photo that fails to
 // download, isn't an image or is too large is left out; the rest of the
 // contact still syncs.
-func (p jmapContactPuller) photoDataURL(ctx context.Context, photo jmap.ContactMedia) string {
+func (p *jmapContactPuller) photoDataURL(ctx context.Context, photo jmap.ContactMedia) string {
 	mediaType := strings.ToLower(strings.TrimSpace(photo.MediaType))
-	if !strings.HasPrefix(mediaType, "image/") {
+	if !strings.HasPrefix(mediaType, "image/") || p.photos >= jmapPullMaxPhotoBytes {
 		return ""
 	}
 	body, err := p.client.DownloadBlob(ctx, p.session, p.account, photo.BlobID, "photo", mediaType)
@@ -388,6 +413,7 @@ func (p jmapContactPuller) photoDataURL(ctx context.Context, photo jmap.ContactM
 	}
 	defer body.Close()
 	data, err := io.ReadAll(io.LimitReader(body, jmapContactPhotoMaxBytes+1))
+	p.photos += len(data)
 	if err != nil || len(data) == 0 || len(data) > jmapContactPhotoMaxBytes {
 		return ""
 	}
@@ -396,8 +422,10 @@ func (p jmapContactPuller) photoDataURL(ctx context.Context, photo jmap.ContactM
 
 func dedupeStrings(values []string) []string {
 	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
 	for _, value := range values {
-		if value != "" && !slices.Contains(out, value) {
+		if value != "" && !seen[value] {
+			seen[value] = true
 			out = append(out, value)
 		}
 	}

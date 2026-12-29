@@ -1587,9 +1587,10 @@ func markImportedLoginResolved(w http.ResponseWriter, login string, remaining []
 // replaceProfileAccount gives an account that is already connected the
 // profile's settings: name, color, servers, contacts, calendars, signatures
 // and which services are on. It keeps the account's password or sign-in, its
-// mail and its identity. Servers other than the account's are refused, with
-// config.ErrPasswordForNewServer or config.ErrOAuthServersFixed, before
-// anything changes: the saved password only goes to its own servers.
+// mail and its identity. Servers other than the account's, for mail, contacts
+// or calendars, are refused with config.ErrPasswordForNewServer or
+// config.ErrOAuthServersFixed before anything changes: the saved passwords
+// only go to their own servers.
 func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, account profileAccount, signatureIDs map[string]string) error {
 	builtin := account.Provider == providers.ProviderGmail || account.Provider == providers.ProviderOutlook
 	name := strings.TrimSpace(account.DisplayName)
@@ -1609,6 +1610,9 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 			}
 		}
 	} else {
+		if err := h.checkProfileDAVServers(ctx, owner, id, account); err != nil {
+			return err
+		}
 		req := models.CreateAccountRequest{
 			Provider: providers.ProviderIMAP, DisplayName: name, AuthMethod: "plain",
 			IMAPHost: account.IMAPHost, IMAPPort: account.IMAPPort, IMAPTLSMode: account.IMAPTLSMode,
@@ -1700,6 +1704,44 @@ func (h *Handler) replaceProfileAccount(ctx context.Context, owner, id string, a
 		h.syncer.RestartAccount(id)
 	} else {
 		h.syncer.StopAccount(id)
+	}
+	return nil
+}
+
+// checkProfileDAVServers refuses a profile whose contacts or calendars are on
+// a server the connected account doesn't use, with
+// config.ErrPasswordForNewServer. Each address book and calendar can have an
+// address of its own, and syncing signs in to it, so all of them count.
+func (h *Handler) checkProfileDAVServers(ctx context.Context, owner, id string, account profileAccount) error {
+	var addresses []string
+	if cfg, ok := profileContactConfig(account, true); ok && cfg.Provider == providers.ProviderCardDAV {
+		addresses = append(addresses, cfg.BaseURL)
+		for _, book := range cfg.AddressBooks {
+			addresses = append(addresses, book.URL)
+		}
+	}
+	if calendar := account.Calendar; calendar != nil && !profileCalendarsOverJMAP(account) {
+		if strings.TrimSpace(calendar.CalDAVBaseURL) != "" {
+			addresses = append(addresses, calendar.CalDAVBaseURL)
+		}
+		for _, source := range calendar.Calendars {
+			// A calendar without a server in its address names none.
+			if strings.Contains(source.RemoteID, "://") {
+				addresses = append(addresses, source.RemoteID)
+			}
+		}
+	}
+	if len(addresses) == 0 {
+		return nil
+	}
+	ctx, err := h.savedPasswordContext(ctx, owner, id)
+	if err != nil {
+		return err
+	}
+	for _, address := range addresses {
+		if err := checkSavedPasswordURL(ctx, address); err != nil {
+			return err
+		}
 	}
 	return nil
 }

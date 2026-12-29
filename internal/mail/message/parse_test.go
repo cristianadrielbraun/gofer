@@ -161,6 +161,59 @@ func TestTextForReadingHTMLTablesAndLinks(t *testing.T) {
 	}
 }
 
+func TestTextForReadingNestedTableRows(t *testing.T) {
+	rich := []byte(`<table>
+		<tr><td>
+			<p>Newsletter title</p>
+			<table>
+				<tr><th>Item</th><th>Price</th></tr>
+				<tr><td>Button</td><td>$3</td></tr>
+			</table>
+			<p>Newsletter ending</p>
+		</td></tr>
+		<tr><td><p>First paragraph</p><p>Second paragraph</p></td></tr>
+		<tr><td><ul><li>First list item</li><li>Second list item</li></ul></td></tr>
+		<tr><td><h2>Heading</h2><div>First block</div><div>Last block</div></td></tr>
+	</table>`)
+	got := string(TextForReading("", rich))
+	want := "Newsletter title\nItem | Price\nButton | $3\nNewsletter ending\n" +
+		"First paragraph\nSecond paragraph\n- First list item\n- Second list item\nHeading\nFirst block\nLast block"
+	if !strings.Contains(got, want) {
+		t.Fatalf("newsletter lost row, paragraph or list boundaries: %q", got)
+	}
+}
+
+func TestTextForReadingComparesAlternativeLengths(t *testing.T) {
+	const article = "The weekly report covers the team meeting, the delivery schedule, and the people who will handle the remaining tasks."
+	const footer = "List settings and unsubscribe instructions."
+	for _, plain := range []string{"This is an HTML email.", footer} {
+		t.Run(plain, func(t *testing.T) {
+			body := string(TextForReading(plain, []byte("<p>"+article+"</p><p>"+footer+"</p>")))
+			if !strings.Contains(body, article) {
+				t.Fatalf("HTML has substantial content missing from the plain alternative: %q", body)
+			}
+		})
+	}
+
+	rich := []byte(`<p><a href="https://example.test/` + strings.Repeat("tracking", 100) + `">Read</a></p>
+		<p hidden>` + strings.Repeat("hidden", 100) + `</p>`)
+	plain := "The next meeting is on Friday."
+	body := string(TextForReading(plain, rich))
+	if !strings.Contains(body, plain) || strings.Contains(body, "tracking") {
+		t.Fatalf("invisible HTML and URL annotations displaced the plain alternative: %q", body)
+	}
+}
+
+func TestTextForReadingPreservesInlineAndPreformattedSpacing(t *testing.T) {
+	rich := []byte("<p>Hel<b>lo</b> <em>wor</em>ld!</p><pre>  first\n\n    second\n<code>last</code></pre><p>After</p>" +
+		`<p>See<a href="https://example.test"> details</a>.</p><p><a href="https://example.test">Details<br></a>Next</p>`)
+	body := string(TextForReading("", rich))
+	const want = "Hello world!\n  first\n\n    second\nlast\nAfter"
+	if !strings.Contains(body, want) || !strings.Contains(body, "See details &lt;<a") || !strings.Contains(body, "</a>&gt;\nNext") {
+		t.Fatalf("text reader lost inline or preformatted whitespace: %q", body)
+	}
+}
+
 func TestTextForReadingPlainLinksStayUnambiguous(t *testing.T) {
 	got := string(TextForReading("(https://example.test/wiki/Page_(topic)).\nhttps://user@other.test/ and https://example.test/path?one=1&two=2.", nil))
 	for _, want := range []string{

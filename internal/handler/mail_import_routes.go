@@ -127,6 +127,8 @@ func (h *Handler) handleUploadMailImport(w http.ResponseWriter, r *http.Request)
 			message = "No messages were found in those files. Choose mbox or eml files, or a ZIP of them."
 		case errors.Is(err, errMailImportBadZip):
 			message = "The ZIP file could not be read."
+		case errors.Is(err, errMailImportZipTooLarge):
+			message = "The ZIP file unpacks to far more than mail does, so Gofer didn't read it."
 		default:
 			log.Printf("mail import: upload: %v", err)
 		}

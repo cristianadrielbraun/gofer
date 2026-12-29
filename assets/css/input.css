@@ -23,6 +23,9 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  /* Unread mail in the lists: Primary, until its own color is set in Edit
+     colors. */
+  --color-unread: var(--unread, var(--primary));
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -1272,6 +1275,22 @@
   text-underline-offset: 2px;
 }
 
+/* A macro in the message: the text recipients get, marked while writing.
+   One with nothing to show is marked as a problem, as it stops sending. Those
+   of the fields, often filled in last, only are once it did. */
+.compose-rich-editor [data-gofer-macro] {
+  padding: 0.05em 0.2em;
+  border-radius: calc(var(--radius) * 0.4);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.compose-rich-editor [data-compose-macro-empty]:is(:not([data-gofer-macro="to"], [data-gofer-macro="cc"], [data-gofer-macro="recipients"], [data-gofer-macro="subject"]), [data-compose-macros-refused] *) {
+  color: var(--destructive);
+  background: color-mix(in srgb, var(--destructive) 14%, transparent);
+}
+
 [data-compose-draft-button] [data-compose-draft-label] {
   display: inline-block;
 }
@@ -2186,13 +2205,42 @@ html[data-theme="classic"] .mail-list-search-input-wrap {
   background: var(--color-accent);
 }
 
-/* Unread table rows: every text column in bold, in the accent color, like
-   unread cards. No tint or left bar; those belong to the selected row. */
+/* Unread table rows: every text column in bold, in the unread color, like
+   unread cards. No left bar; that belongs to the selected row. */
 [data-view-mode="table"] .mail-list-table-row[data-is-read="false"] :is([data-mail-table-cell="from"], [data-mail-table-cell="to"], [data-mail-table-cell="subject"], [data-mail-table-cell="date"]) > span,
 [data-view-mode="table"] .mail-list-table-row[data-is-read="false"] [data-mail-table-cell="subject"] > div > span,
 [data-view-mode="table"] .mail-list-table-row[data-is-read="false"] [data-mail-table-cell="thread"] [data-thread-toggle] {
-  color: var(--color-primary);
+  color: var(--color-unread);
   font-weight: var(--font-weight-bold);
+}
+
+.mail-unread-dot {
+  background: var(--color-unread);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-unread) 40%, transparent);
+}
+
+/* "Highlight unread messages" in Settings > List view (set on the list by
+   ui-settings.js) tints unread rows. Open and selected rows keep their own
+   background, and so does a row under a finger. Cards mix the tint into their
+   own color, so a swipe's action strip never shows through on phones. */
+#mail-list-scroll[data-mail-highlight-unread] {
+  --unread-tint: 10%;
+  --unread-tint-hover: 16%;
+}
+
+#mail-list-scroll[data-mail-highlight-unread] :is(.mail-list-item, .thread-sub-item)[data-is-read="false"]:not([data-mail-selected]) > a:not(.envelope-active, [data-mail-selected], [data-touch-pressed]) {
+  background: color-mix(in srgb, var(--color-unread) var(--unread-tint), transparent);
+}
+
+#mail-list-scroll[data-mail-highlight-unread] .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card:not(.envelope-active, [data-mail-selected], [data-touch-pressed]) {
+  background: color-mix(in srgb, var(--color-unread) var(--unread-tint), var(--color-card));
+}
+
+/* On the row, which hands the stronger tint down to its link. */
+@media (hover: hover) {
+  #mail-list-scroll[data-mail-highlight-unread] :is(.mail-list-item, .thread-sub-item):hover {
+    --unread-tint: var(--unread-tint-hover);
+  }
 }
 
 [data-contact-list-shell][data-view-mode="cards"] .mail-list-item > a.envelope-active {
@@ -2592,8 +2640,8 @@ html:not([data-theme="express"]) [data-view-mode="table"] .mail-list-item > a {
   font-weight: var(--font-weight-medium);
 }
 
-.mail-list-item[data-mail-read-optimistic] .text-primary,
-.mail-list-item > a[data-mail-read-optimistic] .text-primary {
+.mail-list-item[data-mail-read-optimistic] .text-unread,
+.mail-list-item > a[data-mail-read-optimistic] .text-unread {
   color: var(--color-muted-foreground);
 }
 
@@ -4420,11 +4468,11 @@ body.mail-list-column-resizing {
   border-color: color-mix(in srgb, var(--color-foreground) 20%, transparent);
 }
 
-/* Unread cards are outlined in the accent color. Minimal, whose accent is its
+/* Unread cards are outlined in the unread color. Minimal, whose accent is its
    text color, outlines them its own way (themes/minimal.css). */
 .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card.envelope,
 .mail-list-item[data-is-read="false"]:not([data-mail-selected]) > a.mail-list-card.envelope:hover {
-  border-color: var(--color-primary);
+  border-color: var(--color-unread);
 }
 
 [data-theme="classic"]:not(.dark) .envelope:hover,

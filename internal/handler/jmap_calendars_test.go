@@ -55,7 +55,7 @@ func TestJMAPCalendarEventPageExpandsSeries(t *testing.T) {
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 	collection := jmapCalendarDAVCollection("c1")
-	page, err := jmapCalendarEventPage(events, collection, start, end, time.UTC)
+	page, err := jmapCalendarEventPage(t.Context(), events, collection, start, end, time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestJMAPCalendarEventPageExpandsSeries(t *testing.T) {
 	}
 
 	// A window that starts during an occurrence still holds it.
-	page, err = jmapCalendarEventPage(events, collection, time.Date(2026, 11, 16, 8, 30, 0, 0, time.UTC), time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC), time.UTC)
+	page, err = jmapCalendarEventPage(t.Context(), events, collection, time.Date(2026, 11, 16, 8, 30, 0, 0, time.UTC), time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC), time.UTC)
 	if err != nil || len(page.Events) != 1 || page.Events[0].RemoteID != key("2026-11-16T08:00:00Z") {
 		t.Fatalf("partial window = %+v, %v", page.Events, err)
 	}
@@ -102,7 +102,7 @@ func TestJMAPCalendarEventPageExpandsSeries(t *testing.T) {
 func TestJMAPCalendarEventPageExpandsAllDaySeries(t *testing.T) {
 	events := jmapTestEvents(t, `{"id": "b1", "@type": "Event", "uid": "bins@example.test", "title": "Bins out", "start": "2026-11-03T00:00:00", "showWithoutTime": true,
 	  "recurrenceRule": {"frequency": "weekly", "count": 3}}`)
-	page, err := jmapCalendarEventPage(events, jmapCalendarDAVCollection("c1"), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.UTC)
+	page, err := jmapCalendarEventPage(t.Context(), events, jmapCalendarDAVCollection("c1"), time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.UTC)
 	if err != nil {
 		t.Fatal(err)
 	}

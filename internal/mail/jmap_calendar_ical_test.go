@@ -356,3 +356,30 @@ func TestJMAPCalendarLiveRoundTrip(t *testing.T) {
 		t.Error("calendar disappeared")
 	}
 }
+
+// A JMAP server's rule is as unsafe to work out as anyone's. The changed
+// dates are looked for once, however many there are.
+func TestJMAPEventCalendarBoundsItsRepeatRule(t *testing.T) {
+	event := func(rule, changed string) jmap.CalendarEvent {
+		return decodeJMAPEvent(t, `{"@type":"Event","uid":"plan@example.test","title":"Plan","start":"2026-11-04T09:00:00","timeZone":"Etc/UTC","duration":"PT1H","recurrenceRule":`+rule+`,"recurrenceOverrides":{"`+changed+`":{"title":"Plan B"}}}`)
+	}
+	for _, rule := range []string{
+		`{"frequency":"hourly","interval":24,"byHour":[10]}`,
+		`{"frequency":"monthly","byDay":[{"day":"mo","nthOfPeriod":53}]}`,
+		`{"frequency":"weekly","interval":4000000000000000}`,
+	} {
+		if _, err := JMAPEventICS(event(rule, "2026-11-11T09:00:00")); err == nil {
+			t.Errorf("%s was written", rule)
+		}
+	}
+	for changed, extra := range map[string]bool{"2026-11-11T09:00:00": false, "2026-11-12T09:00:00": true} {
+		events := icsEvents(t, event(`{"frequency":"weekly"}`, changed))
+		if len(events) != 2 || (events[0].Props.Get("RDATE") != nil) != extra {
+			t.Errorf("%s: %d events, RDATE %v; want an extra date %v", changed, len(events), events[0].Props.Get("RDATE"), extra)
+		}
+	}
+	// Too far off to reach, so it is listed as an extra date.
+	if events := icsEvents(t, event(`{"frequency":"secondly"}`, "2030-11-11T09:00:00")); len(events) != 2 || events[0].Props.Get("RDATE") == nil {
+		t.Errorf("a date years away: %d events", len(events))
+	}
+}

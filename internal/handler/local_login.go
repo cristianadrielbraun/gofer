@@ -33,6 +33,8 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	case "":
 	case loginErrorMethodNotAllowed:
 		message = i18n.T(r.Context(), "auth.login.method_not_allowed")
+	case loginErrorPasskeyRequired:
+		message = i18n.T(r.Context(), "auth.login.passkey_required")
 	default:
 		message = i18n.T(r.Context(), "auth.login.incomplete")
 	}
@@ -43,16 +45,23 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 // in the person's policies leave out.
 const loginErrorMethodNotAllowed = "method_not_allowed"
 
+// loginErrorPasskeyRequired is the sign-in page's error for someone who has
+// to sign in with their passkey instead.
+const loginErrorPasskeyRequired = "passkey_required"
+
 // securityMethodNotAllowedPath is where setting up a way to sign in the
 // person's policies leave out ends: the security page, saying so.
 const securityMethodNotAllowedPath = "/settings/security?method_not_allowed=1"
 
 // federatedLoginFailedPath is where a refused Google, Microsoft or
 // organization sign-in goes: the sign-in page, saying why when the person's
-// policies leave that way out.
+// policies leave that way out or they have to use their passkey.
 func federatedLoginFailedPath(err error) string {
-	if auth.FederatedLoginReason(err) == auth.FederatedLoginFailureMethodNotAllowed {
+	switch auth.FederatedLoginReason(err) {
+	case auth.FederatedLoginFailureMethodNotAllowed:
 		return "/login?error=" + loginErrorMethodNotAllowed
+	case auth.FederatedLoginFailurePasskeyRequired:
+		return "/login?error=" + loginErrorPasskeyRequired
 	}
 	return "/login?error=auth_failed"
 }
@@ -115,6 +124,8 @@ func (h *Handler) handlePasswordLoginSubmit(w http.ResponseWriter, r *http.Reque
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusUnauthorized, i18n.T(r.Context(), "auth.login.failed"), identifier)
 		case errors.Is(err, auth.ErrSignInMethodNotAllowed):
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusForbidden, i18n.T(r.Context(), "auth.login.method_not_allowed"), identifier)
+		case errors.Is(err, auth.ErrPasskeySignInRequired):
+			h.renderTypedLoginPage(w, r, requiredType, http.StatusForbidden, i18n.T(r.Context(), "auth.login.passkey_required"), identifier)
 		default:
 			log.Printf("local password login failed: %v", err)
 			h.renderTypedLoginPage(w, r, requiredType, http.StatusInternalServerError, i18n.T(r.Context(), "auth.login.unavailable"), identifier)

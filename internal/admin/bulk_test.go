@@ -162,6 +162,14 @@ func TestBulkSignsOutAndAsksForNewPasswords(t *testing.T) {
 		t.Fatalf("Bulk(sign-out) =\n%s\nwant\n%s", got, want)
 	}
 
+	// Someone with only an AI access token is signed out of that.
+	if _, _, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "nora-vale", Name: "Laptop", Scopes: []string{"mail.read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if signedOut, err = service.Bulk(ctx, actor, BulkSignOut, []string{"nora-vale"}); err != nil || outcomesOf(signedOut) != "nora-vale changed=true" {
+		t.Fatalf("Bulk(sign-out with a token) = %s, %v", outcomesOf(signedOut), err)
+	}
+
 	asked, err := service.Bulk(ctx, actor, BulkRequirePasswordChange, []string{"milo-rivers", "nora-vale"})
 	if err != nil {
 		t.Fatal(err)

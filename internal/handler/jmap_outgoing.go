@@ -48,8 +48,6 @@ func jmapEarlierAttempt(send storage.OutgoingSend) time.Time {
 	return send.CreatedAt
 }
 
-// cacheJMAPSentMessageID ties the local Sent copy to the email the server
-// keeps in Sent, so syncing finds it instead of adding it again.
 // jmapSentFolder is the Sent folder the local copy of a message sent over
 // JMAP goes in: where the server keeps it. Sent through a shared mailbox's
 // JMAP account, that is the Sent of the shared mailbox at the From address
@@ -64,7 +62,11 @@ func jmapSentFolder(ctx context.Context, db *storage.DB, accountID, from, emailI
 	return folderID, err
 }
 
-func (h *Handler) cacheJMAPSentMessageID(ctx context.Context, accountID string, msg *message.OutgoingMessage, emailID string) {
+// cacheJMAPSentMessageID ties the local copy in the Sent folder to the email
+// the server keeps there, so syncing finds it instead of adding it again. The
+// copy received when the message was also sent to oneself is another email and
+// keeps its own id.
+func (h *Handler) cacheJMAPSentMessageID(ctx context.Context, accountID, folderID string, msg *message.OutgoingMessage, emailID string) {
 	emailID = strings.TrimSpace(emailID)
 	if emailID == "" {
 		return
@@ -73,7 +75,7 @@ func (h *Handler) cacheJMAPSentMessageID(ctx context.Context, accountID string, 
 	if err != nil || localID == 0 {
 		return
 	}
-	if err := h.db.SetMessageProviderMessageID(ctx, localID, emailID); err != nil {
+	if err := h.db.SetFolderCopyProviderID(ctx, localID, folderID, emailID); err != nil {
 		log.Printf("jmap sent copy account=%s message=%d: %v", accountID, localID, err)
 	}
 }

@@ -235,3 +235,25 @@ func TestAdminPagesAskAboutSignInMethodsThenTwoFactor(t *testing.T) {
 		t.Fatalf("assigned = %d %q", done.Code, done.Body.String())
 	}
 }
+
+// Someone who needs a second step and has a passkey but no authenticator
+// app is sent to the passkey, with its button on the page, instead of
+// being offered an app to set up.
+func TestSignInPageAsksForThePasskey(t *testing.T) {
+	const message = "Sign in with your passkey instead."
+	handler, _, _ := newLocalLoginHandler(t, auth.UserStatusActive, false, true, true, true)
+	insertLoginMethodsPasskey(t, handler)
+	refused := postLocalLogin(t, handler, "person", localLoginPassword)
+	body := refused.Body.String()
+	if refused.Code != http.StatusForbidden || !strings.Contains(body, message) ||
+		!strings.Contains(body, `data-login-reveal="passkey" data-open="true"`) || len(refused.Result().Cookies()) != 0 {
+		t.Fatalf("password with a passkey = %d, cookies %v, %q", refused.Code, refused.Result().Cookies(), body)
+	}
+
+	path := federatedLoginFailedPath(&auth.FederatedLoginError{Reason: auth.FederatedLoginFailurePasskeyRequired})
+	recorder := httptest.NewRecorder()
+	handler.handleLogin(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), message) {
+		t.Fatalf("%s = %d %q", path, recorder.Code, recorder.Body.String())
+	}
+}

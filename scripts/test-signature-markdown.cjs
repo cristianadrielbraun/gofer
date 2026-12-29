@@ -26,6 +26,8 @@ const context = vm.createContext({
   _composeHTMLText: html => html.replace(/<[^>]*>/g, ''),
   _composeHTMLMarkdown: html => 'converted ' + html,
   _sanitizeComposeHTML: html => html,
+  _composeSignatureLinkCodes: html => html,
+  _composeSignatureMacros: html => html,
 })
 vm.runInContext([
   slice(app, 'function _escapeComposeHTML(', 'function _sanitizeComposeImageStyle('),

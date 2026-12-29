@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail/jmap"
 	"github.com/emersion/go-ical"
 )
@@ -61,11 +62,12 @@ func JMAPEventCalendar(event jmap.CalendarEvent) (*ical.Calendar, error) {
 	zone := jscalendarZone(event)
 	allDay := jscalendarBool(event, "showWithoutTime")
 	location := jscalendarLocation(zone)
-	set, err := master.RecurrenceSet(location)
+	keys := slices.Sorted(maps.Keys(overrides))
+	made, err := jscalendarRuleMakes(master, keys, location)
 	if err != nil {
 		return nil, fmt.Errorf("JMAP event repeat rule: %w", err)
 	}
-	for _, key := range slices.Sorted(maps.Keys(overrides)) {
+	for _, key := range keys {
 		at, err := time.ParseInLocation(jscalendarLocal, key, location)
 		if err != nil {
 			return nil, fmt.Errorf("JMAP event occurrence %q: %w", key, err)
@@ -76,7 +78,7 @@ func JMAPEventCalendar(event jmap.CalendarEvent) (*ical.Calendar, error) {
 			continue
 		}
 		// An occurrence the rule doesn't make is an extra date.
-		if set == nil || len(set.Between(at, at, true)) == 0 {
+		if !made[at.Unix()] {
 			master.Props.Add(jscalendarDateProp("RDATE", key, zone, allDay))
 		}
 		occurrence, err := jscalendarApplyPatch(event, patch)
@@ -93,6 +95,37 @@ func JMAPEventCalendar(event jmap.CalendarEvent) (*ical.Calendar, error) {
 		cal.Children = append(cal.Children, child)
 	}
 	return cal, nil
+}
+
+// jscalendarRuleMakes finds which of a series' changed dates, given as sorted
+// override keys, its repeat rule makes; they are keyed by their Unix time. A
+// date too far from the start to reach counts as one the rule doesn't make,
+// which does no harm: listing it as an extra date gives the same series.
+func jscalendarRuleMakes(master *ical.Component, keys []string, location *time.Location) (map[int64]bool, error) {
+	made := map[int64]bool{}
+	last, err := time.ParseInLocation(jscalendarLocal, keys[len(keys)-1], location)
+	if err != nil {
+		return nil, fmt.Errorf("occurrence %q: %w", keys[len(keys)-1], err)
+	}
+	if master.Props.Get(ical.PropRecurrenceRule) == nil {
+		return made, nil
+	}
+	wanted := make(map[int64]bool, len(keys))
+	for _, key := range keys {
+		if at, err := time.ParseInLocation(jscalendarLocal, key, location); err == nil {
+			wanted[at.Unix()] = true
+		}
+	}
+	err = calendar.EachSeriesDate(master, location, last, func(at time.Time) bool {
+		if wanted[at.Unix()] {
+			made[at.Unix()] = true
+		}
+		return true
+	})
+	if err != nil && !errors.Is(err, calendar.ErrTooManyDates) {
+		return nil, err
+	}
+	return made, nil
 }
 
 // jscalendarVEvent writes one VEVENT. recurrenceID is set for a changed

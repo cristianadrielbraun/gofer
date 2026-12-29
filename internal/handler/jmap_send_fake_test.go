@@ -88,7 +88,12 @@ func (f *sendingJMAPServer) serve(w http.ResponseWriter, r *http.Request) {
 					map[string]any{"id": "sent", "name": "Sent", "role": "sent"},
 				}
 			case "Email/import":
-				result["created"] = map[string]any{"draft": map[string]string{"id": "e-sent"}}
+				// Sending imports the message as "draft", filing a copy as "email".
+				result["created"] = map[string]any{"draft": map[string]string{"id": "e-sent"}, "email": map[string]string{"id": "e-sent"}}
+			case "Email/query":
+				result["ids"] = []string{}
+			case "Email/get":
+				result["list"] = []any{}
 			case "EmailSubmission/set":
 				f.sentThrough = append(f.sentThrough, args.AccountID)
 				result["created"] = map[string]any{"send": map[string]string{"id": "submission"}}

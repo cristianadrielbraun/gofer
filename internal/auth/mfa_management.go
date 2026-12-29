@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 const (
@@ -1411,6 +1413,9 @@ func insertRotatedSecuritySession(ctx context.Context, tx *sql.Tx, current *Sess
 		now, stepUpMethod, now,
 	); err != nil {
 		return nil, fmt.Errorf("insert rotated security session: %w", err)
+	}
+	if err := storage.KeepWebPushForSession(ctx, tx, current.ID, sessionID); err != nil {
+		return nil, err
 	}
 	stepUpAt := now
 	return &Session{

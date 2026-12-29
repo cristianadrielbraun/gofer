@@ -27,24 +27,61 @@ type mboxReader struct {
 	in *bufio.Reader
 	// offset is how far into the file the reader is.
 	offset int64
-	// next is the "From " line of the next message, already read.
-	next    []byte
-	started bool
-	single  bool
-	done    bool
+	// next is the "From " line of the next message, already read, and
+	// nextStart where it starts.
+	next      []byte
+	nextStart int64
+	inLine    bool
+	started   bool
+	done      bool
 }
+
+// mboxPieceBytes is the most of a line that is read at a time. A line can be
+// as long as the file, and files come from anyone who may import.
+const mboxPieceBytes = 64 << 10
 
 func newMboxReader(in io.Reader, offset int64) *mboxReader {
-	return &mboxReader{in: bufio.NewReaderSize(in, 64<<10), offset: offset}
+	return &mboxReader{in: bufio.NewReaderSize(in, mboxPieceBytes), offset: offset}
 }
 
-func (r *mboxReader) line() ([]byte, error) {
-	line, err := r.in.ReadBytes('\n')
-	r.offset += int64(len(line))
-	if err == io.EOF && len(line) > 0 {
+// mboxPiece is a line, or part of one longer than mboxPieceBytes. First means
+// the line starts with it and Last that it ends with it. Text is only valid
+// until the next piece is read.
+type mboxPiece struct {
+	Text        []byte
+	Start       int64
+	First, Last bool
+}
+
+func (r *mboxReader) piece() (mboxPiece, error) {
+	text, err := r.in.ReadSlice('\n')
+	piece := mboxPiece{Text: text, Start: r.offset, First: !r.inLine, Last: err != bufio.ErrBufferFull}
+	r.offset += int64(len(text))
+	r.inLine = !piece.Last
+	if err == bufio.ErrBufferFull || (err == io.EOF && len(text) > 0) {
 		err = nil
 	}
-	return line, err
+	return piece, err
+}
+
+// separator reports whether a line that starts a message starts with piece.
+func (p mboxPiece) separator() bool {
+	return p.First && isMboxSeparator(p.Text)
+}
+
+// startNext keeps the "From " line that starts with piece for the next
+// message. No more than a piece of it is kept.
+func (r *mboxReader) startNext(piece mboxPiece) error {
+	r.next, r.nextStart = bytes.Clone(piece.Text), piece.Start
+	for !piece.Last {
+		var err error
+		if piece, err = r.piece(); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func isMboxSeparator(line []byte) bool {
@@ -71,8 +108,7 @@ func (r *mboxReader) Next(keep bool) (mboxMessage, error) {
 	if !r.started {
 		r.started = true
 		for {
-			start := r.offset
-			line, err := r.line()
+			piece, err := r.piece()
 			if err == io.EOF {
 				r.done = true
 				return mboxMessage{}, io.EOF
@@ -80,17 +116,15 @@ func (r *mboxReader) Next(keep bool) (mboxMessage, error) {
 			if err != nil {
 				return mboxMessage{}, err
 			}
-			if len(bytes.TrimSpace(line)) == 0 {
+			if len(bytes.TrimSpace(piece.Text)) == 0 {
 				continue
 			}
-			if isMboxSeparator(line) {
-				r.next = line
-				r.offset = start + int64(len(line))
-			} else {
+			if !piece.separator() {
 				// Not an mbox: the whole file is one message.
-				r.single = true
-				r.next = nil
-				return r.rest(line, start, keep)
+				return r.rest(piece, keep)
+			}
+			if err := r.startNext(piece); err != nil {
+				return mboxMessage{}, err
 			}
 			break
 		}
@@ -99,14 +133,13 @@ func (r *mboxReader) Next(keep bool) (mboxMessage, error) {
 		r.done = true
 		return mboxMessage{}, io.EOF
 	}
-	msg := mboxMessage{FromLine: strings.TrimRight(string(r.next), "\r\n"), Start: r.offset - int64(len(r.next))}
+	msg := mboxMessage{FromLine: strings.TrimRight(string(r.next), "\r\n"), Start: r.nextStart}
 	r.next = nil
 	var body bytes.Buffer
 	size := 0
 	blank := false
 	for {
-		lineStart := r.offset
-		line, err := r.line()
+		piece, err := r.piece()
 		if err == io.EOF {
 			r.done = true
 			break
@@ -114,21 +147,24 @@ func (r *mboxReader) Next(keep bool) (mboxMessage, error) {
 		if err != nil {
 			return mboxMessage{}, err
 		}
-		if blank && isMboxSeparator(line) {
-			r.next = line
-			msg.End = lineStart
+		if blank && piece.separator() {
+			if err := r.startNext(piece); err != nil {
+				return mboxMessage{}, err
+			}
+			msg.End = piece.Start
 			break
 		}
-		blank = len(bytes.TrimRight(line, "\r\n")) == 0
-		if quoted := bytes.TrimLeft(line, ">"); len(quoted) < len(line) && bytes.HasPrefix(quoted, []byte("From ")) {
-			line = line[1:]
+		text := piece.Text
+		blank = piece.First && len(bytes.TrimRight(text, "\r\n")) == 0
+		if quoted := bytes.TrimLeft(text, ">"); piece.First && len(quoted) < len(text) && isMboxSeparator(quoted) {
+			text = text[1:]
 		}
-		size += len(line)
+		size += len(text)
 		if size > mailImportMaxMessageBytes {
 			msg.TooLarge = true
 		}
 		if keep && !msg.TooLarge {
-			body.Write(line)
+			body.Write(text)
 		}
 	}
 	if r.done {
@@ -148,27 +184,24 @@ func (r *mboxReader) Next(keep bool) (mboxMessage, error) {
 	return msg, nil
 }
 
-func (r *mboxReader) rest(first []byte, start int64, keep bool) (mboxMessage, error) {
-	msg := mboxMessage{Start: start}
+// rest reads the file from piece on as one message.
+func (r *mboxReader) rest(piece mboxPiece, keep bool) (mboxMessage, error) {
+	msg := mboxMessage{Start: piece.Start}
 	var body bytes.Buffer
-	size := len(first)
-	if keep {
-		body.Write(first)
-	}
+	size := 0
 	for {
-		line, err := r.line()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return mboxMessage{}, err
-		}
-		size += len(line)
+		size += len(piece.Text)
 		if size > mailImportMaxMessageBytes {
 			msg.TooLarge = true
 		}
 		if keep && !msg.TooLarge {
-			body.Write(line)
+			body.Write(piece.Text)
+		}
+		var err error
+		if piece, err = r.piece(); err == io.EOF {
+			break
+		} else if err != nil {
+			return mboxMessage{}, err
 		}
 	}
 	r.done = true

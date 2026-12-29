@@ -2246,6 +2246,45 @@ function resetSignatureEditorMode(form, noFocus) {
   setSignatureEditorMode(form, "visual", noFocus)
 }
 
+// insertSignatureMacro is an item of the macro menu above the signature. It
+// types the macro's code where the caret is, in the tab that is shown, so
+// undo takes it back and the signature saves. The code becomes a macro when
+// the signature goes into a message (_composeSignatureMacros).
+function insertSignatureMacro(el, kind) {
+  // On phones the menu is in the phone sheet, outside the form.
+  var form = Array.prototype.filter.call(document.querySelectorAll("[data-signature-form]"), function (candidate) {
+    var popup = menuPopupFor(candidate.querySelector("[data-signature-macros] [data-templ-controls]"))
+    return popup && popup.contains(el)
+  })[0]
+  if (!form) return
+  if (kind === "date+") {
+    _askComposeDateFormat(form.querySelector("[data-signature-editor]")).then(function (asked) { if (asked && form.isConnected) typeSignatureMacro(form, asked) })
+    return
+  }
+  typeSignatureMacro(form, kind)
+}
+
+function typeSignatureMacro(form, kind) {
+  var code = _composeMacroCode(kind)
+  if (!code) return
+  var mode = signatureEditorMode(form)
+  var box = form.querySelector(mode === "markdown" ? "[data-signature-markdown]" : mode === "source" ? "[data-signature-source]" : "[data-signature-editor]")
+  box.focus()
+  if (mode === "visual") {
+    var selection = window.getSelection()
+    if (box._composeRange) _restoreComposeSelection(box)
+    else if (selection) {
+      // Nowhere in it was picked yet: at the end of its last line.
+      var last = box
+      while (last.lastChild && last.lastChild.nodeType === Node.ELEMENT_NODE && !/^(BR|HR|IMG)$/.test(last.lastChild.tagName)) last = last.lastChild
+      selection.collapse(last, last.childNodes.length)
+    }
+  }
+  document.execCommand("insertText", false, "{{" + code + "}}")
+}
+
+window.insertSignatureMacro = insertSignatureMacro
+
 function syncSignatureEditor(editor) {
   var form = editor && editor.closest ? editor.closest("[data-signature-form]") : null
   var html = form && form.querySelector("[data-signature-html]")
@@ -2357,7 +2396,10 @@ function setupAccountSignaturesManager(manager) {
     draft = { id: row.getAttribute("data-signature-row") || "", name: row.getAttribute("data-signature-row-name") || "" }
     if (field("[data-signature-id]")) field("[data-signature-id]").value = draft.id
     if (field("[data-signature-name]")) field("[data-signature-name]").value = draft.name
-    if (editor) editor.innerHTML = nextHTML
+    if (editor) {
+      editor.innerHTML = nextHTML
+      editor._composeRange = null
+    }
     if (field("[data-signature-html]")) field("[data-signature-html]").value = nextHTML
     if (field("[data-signature-source]")) field("[data-signature-source]").value = nextHTML
     hideSignatureMarkdown(form)
@@ -2373,7 +2415,10 @@ function setupAccountSignaturesManager(manager) {
     if (field("[data-signature-id]")) field("[data-signature-id]").value = ""
     if (field("[data-signature-name]")) field("[data-signature-name]").value = ""
     if (field("[data-signature-html]")) field("[data-signature-html]").value = ""
-    if (editor) editor.innerHTML = ""
+    if (editor) {
+      editor.innerHTML = ""
+      editor._composeRange = null
+    }
     resetSignatureEditorMode(form, true)
     markCurrentSignature()
     if (focus && field("[data-signature-name]")) field("[data-signature-name]").focus()
@@ -2608,7 +2653,11 @@ function setupAccountSignaturesManager(manager) {
     form.addEventListener("input", scheduleSignatureSave)
     // Leaving the editor (for the Close button, another tab or anywhere
     // else) saves without waiting.
-    form.addEventListener("focusout", function () { flushSignatureSave() })
+    form.addEventListener("focusout", function (e) {
+      // For the macro menu, which takes focus from the editor.
+      if (e.target === editor) _saveComposeSelection(editor)
+      flushSignatureSave()
+    })
     // An image pasted or dropped in the Markdown tab joins the signature,
     // as in the rendered editor.
     var markdownBox = field("[data-signature-markdown]")

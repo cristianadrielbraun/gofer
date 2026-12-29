@@ -119,6 +119,14 @@ templ MailListContextMenu() {
 				@mailContextItem("delete", i18n.T(ctx, "shortcuts.delete")) {
 					@icon.Trash2(icon.Props{Class: "size-4"})
 				}
+				@dropdownmenu.Separator()
+				// app.js shows one of the two.
+				@mailContextItem("select", i18n.T(ctx, "common.select")) {
+					@icon.Check(icon.Props{Class: "size-4"})
+				}
+				@mailContextItem("deselect", i18n.T(ctx, "common.deselect")) {
+					@icon.Minus(icon.Props{Class: "size-4"})
+				}
 				<div data-mail-context-group="more">
 					@dropdownmenu.Separator()
 					@dropdownmenu.ContextSub(dropdownmenu.ContextSubProps{ID: "mail-context-more"}) {
@@ -1104,7 +1112,7 @@ templ MailCardLayoutDialog() {
 		</div>
 		<div class="mail-list-card-zone mail-list-card-zone-header" data-mail-card-zone="header" data-mail-card-layout-zone-items="header" data-mail-card-layout-dropzone="header">
 			<span data-mail-card-field="from" class="truncate text-sm font-semibold text-foreground">Cristian Braun</span>
-			<span data-mail-card-field="date" class="text-xs font-medium tabular-nums text-primary">
+			<span data-mail-card-field="date" class="text-xs font-medium tabular-nums text-unread">
 				@mailListDate(i18n.T(ctx, "date.yesterday"), i18n.T(ctx, "date.pattern.date_time", "date", i18n.T(ctx, "date.yesterday"), "time", i18n.Dates(ctx).ClockTime(10, 42)))
 			</span>
 			<span data-mail-card-field="account" class="inline-flex min-w-0">
@@ -1120,7 +1128,7 @@ templ MailCardLayoutDialog() {
 				<span class="mail-list-card-attachment-count tabular-nums">2</span>
 			</span>
 			<span data-mail-card-field="unread" class="inline-flex size-4 shrink-0 items-center justify-center">
-				<span class="size-2 rounded-full bg-primary shadow-[0_0_6px_rgba(199,123,48,0.4)]"></span>
+				<span class="mail-unread-dot size-2 rounded-full" data-mail-unread-dot></span>
 			</span>
 		</div>
 		<div class="mail-list-card-zone mail-list-card-zone-body" data-mail-card-zone="body" data-mail-card-layout-zone-items="body" data-mail-card-layout-dropzone="body">
@@ -1326,7 +1334,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				<span
 					class={
 						"text-[15px] truncate",
-						templ.KV("font-bold text-primary", !email.IsRead),
+						templ.KV("font-bold text-unread", !email.IsRead),
 						templ.KV("text-black dark:text-foreground", email.IsRead),
 					}
 					data-mail-card-field="from"
@@ -1339,7 +1347,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				<span
 					class={
 						"text-[13px] tabular-nums",
-						templ.KV("text-primary font-semibold", !email.IsRead),
+						templ.KV("text-unread font-semibold", !email.IsRead),
 						templ.KV("text-black dark:text-foreground", email.IsRead),
 					}
 					data-mail-card-field="date"
@@ -1362,7 +1370,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				}
 				if !email.IsRead {
 					<span data-mail-card-field="unread" class="inline-flex size-4 shrink-0 items-center justify-center">
-						<span class="size-2 rounded-full bg-primary shadow-[0_0_6px_rgba(199,123,48,0.4)]"></span>
+						<span class="mail-unread-dot size-2 rounded-full" data-mail-unread-dot></span>
 					</span>
 				} else {
 					<span data-mail-card-field="unread" class="mail-list-card-empty-icon-slot" aria-hidden="true"></span>
@@ -1386,7 +1394,7 @@ templ MailListCardItem(accounts []models.Account, email models.Email, position i
 				<p
 					class={
 						"text-sm truncate",
-						templ.KV("font-semibold text-primary", !email.IsRead),
+						templ.KV("font-semibold text-unread", !email.IsRead),
 						templ.KV("text-black dark:text-foreground", email.IsRead),
 					}
 					data-mail-card-field="subject"
@@ -1621,9 +1629,9 @@ templ MailListTableItem(accounts []models.Account, email models.Email, position 
 			</div>
 			<div class="flex items-center justify-end gap-1.5 shrink-0 text-muted-foreground tabular-nums" data-mail-table-cell="date">
 				if !email.IsRead {
-					<span class="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_rgba(199,123,48,0.4)]" aria-label={ i18n.T(ctx, "mail.state.unread") }></span>
+					<span class="mail-unread-dot size-2 shrink-0 rounded-full" data-mail-unread-dot aria-label={ i18n.T(ctx, "mail.state.unread") }></span>
 				}
-				<span class={ templ.Classes("min-w-12 text-right", templ.KV("text-primary font-medium", !email.IsRead)) }>
+				<span class={ templ.Classes("min-w-12 text-right", templ.KV("text-unread font-medium", !email.IsRead)) }>
 					@mailListDate(email.Date, email.DateWithTime)
 				</span>
 			</div>
@@ -1669,7 +1677,7 @@ templ MailListThreadSubItems(accounts []models.Account, items []models.ThreadIte
 templ mailListThreadRows(accounts []models.Account, items []models.ThreadItem, senderDisplayMode string) {
 	<div>
 		for _, item := range items {
-			<div class="thread-sub-item" data-sub-email-id={ item.ID }>
+			<div class="thread-sub-item" data-sub-email-id={ item.ID } data-is-read={ fmt.Sprintf("%t", item.IsRead) }>
 				@mailRowCheck()
 				<a
 					href={ templ.URL(fmt.Sprintf("/?email=%s", item.ID)) }
@@ -1732,7 +1740,7 @@ templ mailListThreadRows(accounts []models.Account, items []models.ThreadItem, s
 						</p>
 					</div>
 					if !item.IsRead {
-						<div class="w-1.5 h-1.5 rounded-full bg-primary shrink-0"></div>
+						<div class="w-1.5 h-1.5 rounded-full bg-unread shrink-0" data-mail-unread-dot></div>
 					}
 				</a>
 			</div>

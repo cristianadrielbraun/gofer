@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"maps"
+	"slices"
 	"testing"
 	"time"
 )
@@ -304,16 +305,16 @@ func TestProviderContentIsFetchedThroughALiveCopy(t *testing.T) {
 	db := newContactsTestDB(t)
 	msgID := seedSelfSentCopies(t, db)
 	snapshot, err := db.GetMessageContentSnapshotForUser(ctx, "default", msgID)
-	if err != nil || snapshot.RemoteMessageID != "email-inbox" {
-		t.Fatalf("content snapshot = %+v, %v; want the Inbox copy", snapshot, err)
+	if err != nil || snapshot.RemoteMessageID != "email-sent" {
+		t.Fatalf("content snapshot = %+v, %v; want the Sent copy, stored first", snapshot, err)
 	}
-	// Once the Inbox copy leaves, content comes through the Sent copy.
-	if _, err := db.MarkProviderMessagesMissingFromFolder(ctx, "acc", "acc_inbox", map[string]bool{}); err != nil {
+	// Once the Sent copy leaves, content comes through the Inbox copy.
+	if _, err := db.MarkProviderMessagesMissingFromFolder(ctx, "acc", "acc_sent", map[string]bool{}); err != nil {
 		t.Fatalf("MarkProviderMessagesMissingFromFolder() error = %v", err)
 	}
 	snapshot, err = db.GetMessageContentSnapshotForUser(ctx, "default", msgID)
-	if err != nil || snapshot.RemoteMessageID != "email-sent" {
-		t.Fatalf("content snapshot = %+v, %v; want the Sent copy", snapshot, err)
+	if err != nil || snapshot.RemoteMessageID != "email-inbox" {
+		t.Fatalf("content snapshot = %+v, %v; want the Inbox copy", snapshot, err)
 	}
 }
 
@@ -408,5 +409,64 @@ func TestProviderSyncDropsTheBodyOfAnEditedDraft(t *testing.T) {
 	}
 	if got := bodyPath(ids["mail-1"]); got != "body.html" {
 		t.Fatalf("received mail body = %q, want it kept", got)
+	}
+}
+
+// Mail just sent has a copy in Sent that the provider has not named yet. A
+// change to that copy doesn't go to the Inbox copy of mail sent to oneself,
+// which has an id. On Gmail the two folders hold one message, so the id is
+// right for both.
+func TestChangesToAnUnnamedCopyDontReachAnotherCopy(t *testing.T) {
+	for provider, want := range map[string]string{"outlook": "", "jmap": "", "gmail": "email-inbox"} {
+		t.Run(provider, func(t *testing.T) {
+			ctx := context.Background()
+			for _, change := range []struct {
+				kind  string
+				queue func(db *DB, messageID int64) error
+			}{
+				{MessageMutationDelete, func(db *DB, id int64) error { return db.PermanentlyDeleteMessageAndQueue(ctx, id, "acc_sent") }},
+				{MessageMutationMove, func(db *DB, id int64) error { return db.MoveMessageAndQueue(ctx, id, "acc_sent", "acc_archive") }},
+			} {
+				db := newContactsTestDB(t)
+				msgID := seedSelfSentCopies(t, db)
+				if _, err := db.Write().Exec(`UPDATE accounts SET provider = ?`, provider); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Write().Exec(`UPDATE message_folder_state SET remote_message_id = NULL WHERE folder_id = 'acc_sent'`); err != nil {
+					t.Fatal(err)
+				}
+				if err := change.queue(db, msgID); err != nil {
+					t.Fatal(err)
+				}
+				queued, err := db.ClaimDueMessageMutations(ctx, time.Now().Add(time.Hour), 10)
+				if err != nil || len(queued) != 1 {
+					t.Fatalf("queued = %v, %v; want one %s", queued, err, change.kind)
+				}
+				info, err := db.GetMessageMutationInfoForReplay(ctx, queued[0])
+				if err != nil || info == nil || info.RemoteMessageID != want {
+					t.Fatalf("%s of the Sent copy goes to %+v, %v; want id %q", change.kind, info, err, want)
+				}
+				if want == "" && !slices.Contains(info.OtherCopyIDs, "email-inbox") {
+					t.Fatalf("other copies = %v, want the Inbox copy among them", info.OtherCopyIDs)
+				}
+				// What reads the message still goes through the Inbox copy.
+				if info, err = db.GetMessageMutationInfoIncludingDeletedInFolder(ctx, msgID, "acc_sent"); err != nil || info.RemoteMessageID != "email-inbox" || info.CopyID != "" {
+					t.Fatalf("info for the Sent copy = %+v, %v", info, err)
+				}
+				if provider == "gmail" {
+					continue
+				}
+				// Once a sync names the copy, the change goes to it.
+				if _, err := db.UpsertProviderSyncMessages(ctx, []ProviderSyncMessage{{AccountID: "acc", FolderID: "acc_sent", ProviderMessageID: "email-sent", InternetMessageID: "<self@example.com>", Subject: "Plans", DateSent: time.Date(2026, 6, 22, 10, 0, 0, 0, time.UTC), IsRead: true}}); err != nil {
+					t.Fatal(err)
+				}
+				if info, err = db.GetMessageMutationInfoForReplay(ctx, queued[0]); err != nil || info == nil || info.RemoteMessageID != "email-sent" {
+					t.Fatalf("after the sync, %s goes to %+v, %v; want email-sent", change.kind, info, err)
+				}
+				if got := visibleCopies(t, db, "<self@example.com>"); got["acc_inbox"] != "email-inbox" || got["acc_sent"] != "" {
+					t.Fatalf("copies after the sync = %v, want the Inbox one and none in Sent", got)
+				}
+			}
+		})
 	}
 }

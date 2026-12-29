@@ -92,7 +92,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		RawPath: rawPath,
 	}
 
-	msgReader, err := createPartReader(bytes.NewReader(raw))
+	msgReader, err := CreatePartReader(bytes.NewReader(raw))
 	// An unknown charset still leaves a reader that can be used, which
 	// ExtractHTMLBody already relies on.
 	if err != nil && !message.IsUnknownCharset(err) {
@@ -145,6 +145,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	}
 
 	attID := int64(0)
+	var texts textJoiner
 	for {
 		part, err := msgReader.NextPart()
 		if err == io.EOF {
@@ -169,8 +170,6 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 			}
 
 			switch {
-			case ct == "text/plain":
-				parsed.TextBody = string(content)
 			case ct == "text/html":
 				// HTML body selection is handled from the MIME tree below. The
 				// flat mail.Reader traversal cannot distinguish mixed fragments
@@ -192,7 +191,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 					Filename: filename, ContentType: ct, BlobPath: bp, Size: int64(len(content)),
 				})
 			case strings.HasPrefix(ct, "text/"):
-				parsed.TextBody = string(content)
+				texts.add(msgReader.places, content, ct == "text/plain")
 			default:
 				cid := h.Get("Content-Id")
 				cid = strings.Trim(cid, "<>")
@@ -262,6 +261,7 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 		}
 	}
 
+	parsed.TextBody = texts.text()
 	parsed.HTMLBody, err = ExtractHTMLBody(bytes.NewReader(raw))
 	if err != nil {
 		parsed.ParseError = fmt.Errorf("parse HTML body: %w", err)
@@ -281,6 +281,81 @@ func ParseMessage(ctx context.Context, r io.Reader, blobStore *store.BlobStore, 
 	return parsed, nil
 }
 
+// textJoiner puts the text of a message together from its text parts, added in
+// order. Parts that follow each other, such as a letter and the footer of a
+// mailing list, are joined, and of alternative versions one is chosen.
+type textJoiner struct {
+	// groups has the message itself, then the multiparts around the part
+	// added last, from the outermost.
+	groups []textGroup
+}
+
+// textGroup is the text of the message or of one multipart so far.
+type textGroup struct {
+	place partPlace // Of the part added last. The message itself has none.
+	text  []byte
+	plain bool // Whether text has plain text.
+}
+
+// add takes the text of the part at places, which PartReader has after
+// NextPart returned it.
+func (j *textJoiner) add(places []partPlace, text []byte, plain bool) {
+	// The multiparts around this part are those around the last one, up to
+	// the first in which the two are in different places.
+	same := 0
+	for same < len(places) && same+1 < len(j.groups) {
+		same++
+		if j.groups[same].place != places[same-1] {
+			break
+		}
+	}
+	j.leave(same + 1)
+	for len(j.groups) < len(places)+1 {
+		j.groups = append(j.groups, textGroup{})
+	}
+	for i, place := range places {
+		j.groups[i+1].place = place
+	}
+	j.groups[len(places)].put(text, plain)
+}
+
+// leave gives the text of every group after the first n to the one around it.
+func (j *textJoiner) leave(n int) {
+	for len(j.groups) > n {
+		last := j.groups[len(j.groups)-1]
+		j.groups = j.groups[:len(j.groups)-1]
+		j.groups[len(j.groups)-1].put(last.text, last.plain)
+	}
+}
+
+// text returns the text of all parts added.
+func (j *textJoiner) text() string {
+	if len(j.groups) == 0 {
+		return ""
+	}
+	j.leave(1)
+	return string(j.groups[0].text)
+}
+
+// put adds the text of one part. Of alternative versions, plain text goes
+// before other kinds, and then the last, which is the one the sender prefers.
+func (g *textGroup) put(text []byte, plain bool) {
+	switch {
+	case len(bytes.TrimSpace(text)) == 0:
+	case len(g.text) == 0:
+		g.text, g.plain = text, plain
+	case g.place.alternative:
+		if plain || !g.plain {
+			g.text, g.plain = text, plain
+		}
+	default:
+		if g.text[len(g.text)-1] != '\n' {
+			g.text = append(g.text, '\n')
+		}
+		g.text, g.plain = append(g.text, text...), g.plain || plain
+	}
+}
+
 func ExtractHTMLBody(r io.Reader) ([]byte, error) {
 	entity, err := readEntity(r)
 	if err != nil {
@@ -288,12 +363,12 @@ func ExtractHTMLBody(r io.Reader) ([]byte, error) {
 			return nil, fmt.Errorf("parse message: %w", err)
 		}
 	}
-	return extractHTMLFromEntity(entity)
+	return extractHTMLFromEntity(entity, 0)
 }
 
 // extractHTMLFromEntity preserves the order of HTML fragments inside mixed
 // multiparts while selecting one representation from multipart/alternative.
-func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
+func extractHTMLFromEntity(entity *message.Entity, depth int) ([]byte, error) {
 	disposition, _, _ := entity.Header.ContentDisposition()
 	if disposition == "attachment" {
 		return nil, nil
@@ -309,6 +384,9 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 			return nil, fmt.Errorf("read HTML part: %w", err)
 		}
 		return content, nil
+	}
+	if depth >= maxPartDepth {
+		return nil, errPartDepth
 	}
 
 	contentType, _, _ := entity.Header.ContentType()
@@ -329,7 +407,7 @@ func extractHTMLFromEntity(entity *message.Entity) ([]byte, error) {
 				return selected, fmt.Errorf("read MIME part: %w", err)
 			}
 		}
-		body, err := extractHTMLFromEntity(part)
+		body, err := extractHTMLFromEntity(part, depth+1)
 		if len(body) > 0 {
 			if selectAlternative {
 				// MIME alternatives are ordered from least to most preferred.
@@ -389,7 +467,7 @@ func TextFromHTML(raw []byte) string {
 		return ""
 	}
 	var buf strings.Builder
-	appendHTMLText(doc, &buf, false)
+	appendHTMLText(doc, &buf)
 	return strings.TrimSpace(buf.String())
 }
 
@@ -407,19 +485,16 @@ func HasUsefulTextPart(plain string) bool {
 
 // TextForReading returns an escaped, wrapping text body for the reader frame.
 func TextForReading(plain string, rich []byte) []byte {
-	if !HasUsefulTextPart(plain) && len(rich) != 0 {
-		doc, err := xhtml.Parse(bytes.NewReader(rich))
-		if err == nil {
-			var buf strings.Builder
-			appendHTMLText(doc, &buf, true)
-			var lines []string
-			for _, line := range strings.Split(buf.String(), "\n") {
-				if line = strings.TrimSpace(line); line != "" {
-					lines = append(lines, line)
-				}
-			}
-			if len(lines) != 0 {
-				plain = strings.Join(lines, "\n")
+	if len(rich) != 0 {
+		if doc, err := xhtml.Parse(bytes.NewReader(rich)); err == nil {
+			var reader readerText
+			reader.appendNode(doc, false)
+			plainLength := readerTextLength(plain)
+			// A short placeholder or footer can be the only plain alternative.
+			// Require a substantial difference before replacing readable text.
+			if reader.body.Len() != 0 && (!HasUsefulTextPart(plain) ||
+				reader.visible >= 2*plainLength && reader.visible-plainLength >= 32) {
+				plain = reader.body.String()
 			}
 		}
 	}
@@ -428,6 +503,16 @@ func TextForReading(plain string, rich []byte) []byte {
 	}
 	return []byte(`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0">` +
 		linkReaderText(plain) + "</pre>")
+}
+
+func readerTextLength(text string) int {
+	length := 0
+	for _, r := range text {
+		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
+			length++
+		}
+	}
+	return length
 }
 
 func linkReaderText(text string) string {
@@ -488,114 +573,227 @@ func isReaderWebLink(addr string) bool {
 	return err == nil && parsed.Hostname() != "" && parsed.User == nil
 }
 
-func appendReaderTableRow(n *xhtml.Node, buf *strings.Builder) {
+// readerText collapses HTML whitespace across inline elements. A separator is
+// written only when text follows, so block boundaries leave no trailing space.
+type readerText struct {
+	body    strings.Builder
+	leading byte
+	pending byte
+	visible int
+}
+
+func (text *readerText) newLine() {
+	text.pending = '\n'
+}
+
+func (text *readerText) space() {
+	if text.pending == 0 {
+		text.pending = ' '
+	}
+}
+
+func (text *readerText) flushSeparator() {
+	if text.body.Len() == 0 {
+		text.leading = text.pending
+	} else if text.pending != 0 {
+		last := text.body.String()[text.body.Len()-1]
+		if last != '\n' && (text.pending != ' ' || last != ' ' && last != '\t') {
+			text.body.WriteByte(text.pending)
+		}
+	}
+	text.pending = 0
+}
+
+func (text *readerText) write(textPart string) {
+	if textPart != "" {
+		text.flushSeparator()
+		text.body.WriteString(textPart)
+	}
+}
+
+func (text *readerText) appendText(value string, preformatted bool) {
+	if preformatted {
+		text.write(value)
+		text.visible += readerTextLength(value)
+		return
+	}
+	for _, r := range value {
+		if unicode.IsSpace(r) {
+			text.space()
+			continue
+		}
+		text.flushSeparator()
+		text.body.WriteRune(r)
+		if !unicode.Is(unicode.Cf, r) {
+			text.visible++
+		}
+	}
+}
+
+func (text *readerText) appendNode(n *xhtml.Node, preformatted bool) {
+	if n.Type == xhtml.TextNode {
+		text.appendText(n.Data, preformatted)
+		return
+	}
+	block := false
+	if n.Type == xhtml.ElementNode {
+		if shouldSkipPreviewElement(n.Data) || elementHiddenFromPreview(n) {
+			return
+		}
+		switch n.Data {
+		case "br":
+			if preformatted {
+				text.write("\n")
+			} else {
+				text.newLine()
+			}
+			return
+		case "img":
+			alt, _ := htmlAttr(n, "alt")
+			text.appendText(alt, preformatted)
+			return
+		case "tr":
+			if !preformatted && text.appendSimpleRow(n) {
+				return
+			}
+		case "a":
+			if href, _ := htmlAttr(n, "href"); isReaderWebLink(strings.TrimSpace(href)) {
+				text.appendLink(n, strings.TrimSpace(href), preformatted)
+				return
+			}
+		case "pre":
+			preformatted = true
+		}
+		block = isPreviewBlockElement(n.Data)
+		if block {
+			text.newLine()
+		}
+		if n.Data == "li" && !preformatted {
+			text.write("- ")
+		}
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		text.appendNode(child, preformatted)
+	}
+	if block {
+		text.newLine()
+	}
+}
+
+// Layout rows must keep the structure of their descendants. Only a simple
+// data row can be shown as one line of cells separated by vertical bars.
+func readerCellHasBlocks(n *xhtml.Node) bool {
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type != xhtml.ElementNode || shouldSkipPreviewElement(child.Data) || elementHiddenFromPreview(child) {
+			continue
+		}
+		if (child.Data != "br" && isPreviewBlockElement(child.Data)) || readerCellHasBlocks(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func (text *readerText) appendSimpleRow(row *xhtml.Node) bool {
 	var cells []string
+	visible := 0
 	hasText := false
-	for cell := n.FirstChild; cell != nil; cell = cell.NextSibling {
+	for cell := row.FirstChild; cell != nil; cell = cell.NextSibling {
 		if cell.Type != xhtml.ElementNode || (cell.Data != "td" && cell.Data != "th") || elementHiddenFromPreview(cell) {
 			continue
 		}
-		var text strings.Builder
-		appendHTMLText(cell, &text, true)
-		value := strings.Join(strings.Fields(text.String()), " ")
+		if readerCellHasBlocks(cell) {
+			return false
+		}
+		var reader readerText
+		reader.appendNode(cell, false)
+		value := strings.Join(strings.Fields(reader.body.String()), " ")
 		cells = append(cells, value)
+		visible += reader.visible
 		hasText = hasText || value != ""
 	}
 	if hasText {
-		buf.WriteByte('\n')
-		buf.WriteString(strings.Join(cells, " | "))
-		buf.WriteByte('\n')
+		text.newLine()
+		text.write(strings.Join(cells, " | "))
+		text.newLine()
+		text.visible += visible
 	}
+	return true
 }
 
-func appendReaderLink(n *xhtml.Node, buf *strings.Builder) {
-	var label strings.Builder
+func (text *readerText) appendLink(n *xhtml.Node, href string, preformatted bool) {
+	var label readerText
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		appendHTMLText(child, &label, true)
+		label.appendNode(child, preformatted)
 	}
-	text := strings.TrimSpace(label.String())
-	href, _ := htmlAttr(n, "href")
-	href = strings.TrimSpace(href)
-	if !isReaderWebLink(href) {
-		writeHTMLTextToken(buf, text, true)
-		return
+	switch label.leading {
+	case ' ':
+		text.space()
+	case '\n':
+		text.newLine()
 	}
-	if text != href {
-		writeHTMLTextToken(buf, text, true)
+	if label.body.String() != href {
+		text.write(label.body.String())
 	}
-	// Keep the full destination visible, including when the label is a
-	// different address. The angle brackets mark its exact boundaries.
-	buf.WriteString(" <" + href + ">")
+	text.visible += label.visible
+	// Show the exact destination even when the visible label is another URL.
+	// The added address is excluded from the text-length comparison.
+	text.space()
+	text.write("<" + href + ">")
+	switch label.pending {
+	case ' ':
+		text.space()
+	case '\n':
+		text.newLine()
+	}
 }
 
-func appendHTMLText(n *xhtml.Node, buf *strings.Builder, reader bool) {
+func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
 	if n == nil {
 		return
 	}
 
 	if n.Type == xhtml.TextNode {
-		writeHTMLTextToken(buf, n.Data, reader)
+		writeHTMLTextToken(buf, n.Data)
 		return
 	}
 
-	separator := byte(' ')
-	if reader {
-		separator = '\n'
-	}
 	if n.Type == xhtml.ElementNode {
 		name := strings.ToLower(n.Data)
 		if shouldSkipPreviewElement(name) || elementHiddenFromPreview(n) {
 			return
 		}
-		if reader {
-			switch name {
-			case "tr":
-				appendReaderTableRow(n, buf)
-				return
-			case "a":
-				appendReaderLink(n, buf)
-				return
-			}
-		}
 		if name == "br" {
-			buf.WriteByte(separator)
+			buf.WriteByte(' ')
 			return
 		}
 		if name == "img" {
 			alt, _ := htmlAttr(n, "alt")
-			writeHTMLTextToken(buf, alt, reader)
+			writeHTMLTextToken(buf, alt)
 		}
 		if isPreviewBlockElement(name) {
-			buf.WriteByte(separator)
-		}
-		if reader && name == "li" {
-			buf.WriteString("-")
+			buf.WriteByte(' ')
 		}
 	}
 
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		appendHTMLText(c, buf, reader)
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		appendHTMLText(child, buf)
 	}
 
 	if n.Type == xhtml.ElementNode && isPreviewBlockElement(strings.ToLower(n.Data)) {
-		buf.WriteByte(separator)
+		buf.WriteByte(' ')
 	}
 }
 
-func writeHTMLTextToken(buf *strings.Builder, s string, reader bool) {
-	if reader {
-		// The HTML parser has already decoded entities in this text.
-		s = strings.Join(strings.Fields(s), " ")
-	} else {
-		s = normalizePreviewText(s)
-	}
-	if s == "" {
+func writeHTMLTextToken(buf *strings.Builder, value string) {
+	text := normalizePreviewText(value)
+	if text == "" {
 		return
 	}
-	if buf.Len() > 0 && !startsWithPunctuation(s) {
+	if buf.Len() > 0 && !startsWithPunctuation(text) {
 		buf.WriteByte(' ')
 	}
-	buf.WriteString(s)
+	buf.WriteString(text)
 }
 
 func startsWithPunctuation(s string) bool {

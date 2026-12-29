@@ -1076,3 +1076,130 @@ func TestOutlookGraphInlineContentMaterializesProviderAttachment(t *testing.T) {
 		t.Fatal("inline attachment storage path was not persisted")
 	}
 }
+
+// Mail sent to oneself is on Outlook twice, and Gofer shows its Sent copy
+// before Outlook names it. Deleting, moving or marking that copy as spam
+// reaches the message in Sent Items, and the received one stays in the Inbox.
+func TestOutlookChangesToAnUnnamedSentCopyLeaveTheInbox(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(h *Handler, messageID int64) error
+		folder string // where the Sent copy ends up on Outlook
+	}{
+		{"delete", func(h *Handler, id int64) error {
+			return h.db.PermanentlyDeleteMessageAndQueue(context.Background(), id, "acc_sent")
+		}, ""},
+		{"move", func(h *Handler, id int64) error {
+			return h.db.MoveMessageAndQueue(context.Background(), id, "acc_sent", "acc_trash")
+		}, "graph-trash"},
+		{"spam", func(h *Handler, id int64) error {
+			info, err := h.db.GetMessageMutationInfoForFolder(context.Background(), id, "acc_sent")
+			if err != nil {
+				return err
+			}
+			return h.reportOutlookMessageSpam(context.Background(), spamDispositionSpam, id, *info)
+		}, "junkemail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := storage.New(filepath.Join(t.TempDir(), "gofer.db"))
+			if err != nil {
+				t.Fatalf("storage.New() error = %v", err)
+			}
+			t.Cleanup(func() { _ = db.Close() })
+			if _, err := db.Write().ExecContext(ctx, `INSERT OR IGNORE INTO users (id, username, username_normalized, name) VALUES ('default', 'default', 'default', 'Default')`); err != nil {
+				t.Fatalf("insert user: %v", err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `
+				INSERT INTO accounts (id, user_id, provider, provider_account_id, email_address)
+				VALUES ('acc', 'default', ?, 'subject-id', 'user@example.com')`, providers.ProviderOutlook); err != nil {
+				t.Fatalf("insert account: %v", err)
+			}
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{
+				{ID: "acc_inbox", AccountID: "acc", RemoteID: "Inbox", ProviderRemoteID: "graph-inbox", Name: "Inbox", Role: "inbox", Selectable: true},
+				{ID: "acc_sent", AccountID: "acc", RemoteID: "Sent Items", ProviderRemoteID: "graph-sent", Name: "Sent Items", Role: "sent", Selectable: true},
+				{ID: "acc_trash", AccountID: "acc", RemoteID: "Deleted Items", ProviderRemoteID: "graph-trash", Name: "Deleted Items", Role: "trash", Selectable: true},
+			}); err != nil {
+				t.Fatalf("UpsertFolders() error = %v", err)
+			}
+			sentAt := time.Now()
+			if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{AccountID: "acc", FolderID: "acc_sent", MessageID: "<self@example.com>", Subject: "Packing list", FromEmail: "user@example.com", DateSent: sentAt, IsRead: true}}); err != nil {
+				t.Fatalf("UpsertSyncMessages() error = %v", err)
+			}
+			if _, err := db.Write().ExecContext(ctx, `UPDATE message_folder_state SET remote_message_id = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			ids, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{AccountID: "acc", FolderID: "acc_inbox", ProviderMessageID: "graph-received", InternetMessageID: "<self@example.com>", Subject: "Packing list", FromEmail: "user@example.com", DateSent: sentAt}})
+			if err != nil {
+				t.Fatalf("UpsertProviderSyncMessages() error = %v", err)
+			}
+			expires := time.Now().Add(time.Hour)
+			manager := mailauth.New(&mailauth.Config{MicrosoftClient: &oauth2.Config{}}, db, testMailboxCredentialKey)
+			if err := manager.UpsertOAuthAccount(ctx, "acc", providers.OAuthMicrosoft, "subject-id", "graph-token", "refresh-token", "Bearer", &expires,
+				"https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite"); err != nil {
+				t.Fatalf("UpsertOAuthAccount() error = %v", err)
+			}
+
+			// Outlook as it is: each message is in one folder.
+			folderOf := map[string]string{"graph-received": "graph-inbox", "graph-sent-1": "graph-sent"}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				id, action, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/me/messages/"), "/")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/me/messages":
+					top, _ := strconv.Atoi(r.URL.Query().Get("$top"))
+					found := []map[string]string{}
+					for _, id := range []string{"graph-received", "graph-sent-1"} {
+						if folderOf[id] != "" && len(found) < top {
+							found = append(found, map[string]string{"id": id, "internetMessageId": "<self@example.com>", "parentFolderId": folderOf[id]})
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"value": found})
+				case r.Method == http.MethodPost && action == "move":
+					var payload map[string]string
+					_ = json.NewDecoder(r.Body).Decode(&payload)
+					folderOf[id] = payload["destinationId"]
+					_ = json.NewEncoder(w).Encode(map[string]string{"id": id})
+				case r.Method == http.MethodDelete:
+					delete(folderOf, id)
+					w.WriteHeader(http.StatusNoContent)
+				case r.Method == http.MethodPost && r.URL.Path == "/$batch":
+					var batch struct {
+						Requests []struct{ ID, Method, URL string }
+					}
+					_ = json.NewDecoder(r.Body).Decode(&batch)
+					responses := []map[string]any{}
+					for _, request := range batch.Requests {
+						if request.Method == http.MethodDelete {
+							delete(folderOf, strings.TrimPrefix(request.URL, "/me/messages/"))
+						}
+						responses = append(responses, map[string]any{"id": request.ID, "status": http.StatusNoContent})
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"responses": responses})
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+				}
+			}))
+			defer server.Close()
+			previousGraphBase := outlookGraphBaseURL
+			outlookGraphBaseURL = server.URL
+			t.Cleanup(func() { outlookGraphBaseURL = previousGraphBase })
+
+			h := &Handler{db: db, mailboxAuth: manager}
+			if err := tc.change(h, ids["graph-received"]); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			h.runDueMessageMutations(ctx)
+
+			if folderOf["graph-received"] != "graph-inbox" {
+				t.Fatalf("the received copy is in %q on Outlook, want it left in the Inbox", folderOf["graph-received"])
+			}
+			if folderOf["graph-sent-1"] != tc.folder {
+				t.Fatalf("the Sent copy is in %q on Outlook, want %q", folderOf["graph-sent-1"], tc.folder)
+			}
+			var received string
+			if err := db.Read().QueryRow(`SELECT remote_message_id FROM message_folder_state WHERE folder_id = 'acc_inbox' AND is_deleted = 0`).Scan(&received); err != nil || received != "graph-received" {
+				t.Fatalf("id of the Inbox copy = %q, %v; want graph-received", received, err)
+			}
+		})
+	}
+}

@@ -16,10 +16,10 @@ import (
 )
 
 // calDAVResourceEvents is one event resource of a CalDAV calendar as the
-// server expanded it in the sync window.
+// server expanded it in the sync window, with the data that came from.
 type calDAVResourceEvents struct {
-	href, etag string
-	events     []calendar.RemoteEvent
+	href, etag, data string
+	events           []calendar.RemoteEvent
 }
 
 // expandCalDAVChangedSeries replaces the server's expansion of each series
@@ -40,6 +40,7 @@ func expandCalDAVChangedSeries(ctx context.Context, source storage.CalendarSourc
 			}
 		}
 	}
+	budget := newCalendarReadBudget(ctx)
 	for len(series) > 0 {
 		n := min(len(series), 100)
 		var body bytes.Buffer
@@ -85,7 +86,10 @@ func expandCalDAVChangedSeries(ctx context.Context, source storage.CalendarSourc
 			if etag != resources[i].etag {
 				return fmt.Errorf("CalDAV event changed while reading its series")
 			}
-			events, ok, err := expandCalDAVStoredSeries(data, href, etag, start, end, location)
+			events, ok, err := expandCalDAVStoredSeries(budget, data, href, etag, start, end, location)
+			if err := budget.spent(); err != nil {
+				return err
+			}
 			if err != nil {
 				log.Printf("calendar sync %s: expand %s: %v", source.ID, href, err)
 				continue
@@ -100,8 +104,8 @@ func expandCalDAVChangedSeries(ctx context.Context, source storage.CalendarSourc
 
 // expandCalDAVStoredSeries expands a stored series that has dates changed
 // on their own; ok is false for any other event.
-func expandCalDAVStoredSeries(data, href, etag string, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, bool, error) {
-	cal, err := calendarUpdateDecodeICS([]byte(data))
+func expandCalDAVStoredSeries(budget *calendarReadBudget, data, href, etag string, start, end time.Time, location *time.Location) ([]calendar.RemoteEvent, bool, error) {
+	cal, err := calDAVDecodeEvents(data)
 	if err != nil {
 		return nil, false, err
 	}
@@ -120,7 +124,7 @@ func expandCalDAVStoredSeries(data, href, etag string, start, end time.Time, loc
 	if master == nil || len(changed) == 0 || (master.Props.Get(ical.PropRecurrenceRule) == nil && master.Props.Get(ical.PropRecurrenceDates) == nil) {
 		return nil, false, nil
 	}
-	expanded, err := expandCalendarSeries(append([]ical.Event{*master}, changed...), href, etag, start, end, location)
+	expanded, err := expandCalendarSeries(budget, append([]ical.Event{*master}, changed...), href, etag, start, end, location)
 	if err != nil {
 		return nil, false, err
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -46,6 +47,11 @@ type Client struct {
 	// StallTimeout gives up a request that sends or receives nothing for
 	// this long; zero means DefaultStallTimeout.
 	StallTimeout time.Duration
+
+	// MaxRead, when set, is how many bytes the client reads from the server
+	// in all its responses together; past it, reading fails with ErrTooMuch.
+	MaxRead int64
+	read    atomic.Int64
 }
 
 // Session is the JMAP session object (RFC 8620 section 2).

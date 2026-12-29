@@ -266,6 +266,7 @@ templ ComposeToolbar() {
 		}
 		@composeFoldPart("10", composeAllFormats) {
 			@composeToolButton(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-3.5"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
+			@composeMacroMenu("insertComposeMacro")
 		}
 		@composeFoldPart("2", composeMarkdownToo) {
 			@composeToolbarSeparator()
@@ -544,6 +545,56 @@ templ composeTableGrid() {
 	</div>
 }
 
+// composeMacroMenu inserts a macro: a piece of text Gofer keeps up to date
+// until the message goes out, such as the name in From. action is the script
+// that puts the picked one in: a message's, or a signature's.
+templ composeMacroMenu(action string) {
+	@composeMenuTooltip(i18n.T(ctx, "compose.format.macro")) {
+		<div class="contents">
+			@dropdownmenu.DropdownMenu() {
+				@composeMenuButton(i18n.T(ctx, "compose.format.macro"), icon.Braces(icon.Props{Class: "size-3.5"}), dropdownmenu.Trigger(ctx))
+				@dropdownmenu.Content(dropdownmenu.ContentProps{Class: "mobile-sheet min-w-40 normal-case tracking-normal"}) {
+					@composeMacroItems(action)
+				}
+			}
+		</div>
+	}
+}
+
+// composeMacroItems are the macros there are. The original sender's is only
+// for a reply or a forward, so a message's menus leave it out until app.js
+// (_setComposeOriginal) says it is one.
+templ composeMacroItems(action string) {
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.name"), icon.User(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","name"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.address"), icon.Mail(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","address"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.reply_to"), icon.Reply(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","reply_to"]`})
+	@dropdownmenu.Separator()
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.to"), icon.UserRound(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","to"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.cc"), icon.Users(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","cc"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.recipients"), icon.UsersRound(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","recipients"]`})
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.original_sender"), icon.MailOpen(icon.Props{Class: "size-4"}), templ.Attributes{"data-compose-original-item": true, "hidden": action == "insertComposeMacro", "data-on-click": `["` + action + `","$this","original_sender"]`})
+	@dropdownmenu.Separator()
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.subject"), icon.Type(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","subject"]`})
+	@dropdownmenu.Separator()
+	@composeDateMacroItem(action, "date", icon.Calendar(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "date_long", icon.CalendarDays(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "date_time", icon.CalendarClock(icon.Props{Class: "size-4"}))
+	@composeDateMacroItem(action, "time", icon.Clock(icon.Props{Class: "size-4"}))
+	@composeMenuItem(i18n.T(ctx, "js.compose.macro.date_other"), icon.Pencil(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["` + action + `","$this","date+"]`})
+}
+
+// composeDateMacroItem is a macro for a date, with how it looks now, which
+// app.js fills in as the menu opens.
+templ composeDateMacroItem(action, kind string, ic templ.Component) {
+	@dropdownmenu.Item(dropdownmenu.ItemProps{Class: "gap-6", Attributes: templ.Attributes{"data-on-click": `["` + action + `","$this","` + kind + `"]`}}) {
+		<span class="flex shrink-0 items-center gap-2">
+			@ic
+			{ i18n.T(ctx, "js.compose.macro."+kind) }
+		</span>
+		@dropdownmenu.Shortcut(dropdownmenu.ShortcutProps{Class: "min-w-0 truncate tracking-normal", Attributes: templ.Attributes{"data-compose-date-sample": kind}})
+	}
+}
+
 // composeOverflowMenu holds the tools that no longer fit in the toolbar;
 // app.js shows each section as its part folds away.
 templ composeOverflowMenu() {
@@ -615,6 +666,10 @@ templ composeOverflowMenu() {
 						}
 						@composeOverflowSection("10", composeAllFormats) {
 							@composeMenuItem(i18n.T(ctx, "compose.format.signature"), icon.Signature(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["showComposeSignaturePicker","$this"]`})
+							@dropdownmenu.Label(dropdownmenu.LabelProps{Class: "text-xs text-muted-foreground"}) {
+								{ i18n.T(ctx, "compose.format.macro") }
+							}
+							@composeMacroItems("insertComposeMacro")
 						}
 						@composeOverflowSection("2", composeMarkdownToo) {
 							@composeMenuItem(i18n.T(ctx, "compose.format.quote"), icon.Quote(icon.Props{Class: "size-4"}), templ.Attributes{"data-on-click": `["composeExec","$this","formatBlock","blockquote"]`})
@@ -650,6 +705,8 @@ templ ComposeRichEditor() {
 		<textarea name="body" class="hidden" data-compose-plain></textarea>
 		<textarea name="html_body" class="hidden" data-compose-html></textarea>
 		<input type="hidden" name="compose_format" value="html" data-compose-format-field/>
+		// Which pieces of the text are macros, kept with a draft (app.js).
+		<input type="hidden" name="compose_macros" value="" data-compose-macros-field/>
 		<div
 			class="compose-rich-editor min-h-[190px] h-full px-3 py-2 text-sm leading-6 outline-none"
 			contenteditable="true"
@@ -794,6 +851,7 @@ templ composeFromMenuItems(accounts []models.Account, scope string) {
 							"data-identity-email":           identity.Email,
 							"data-identity-mailbox":         identity.SharedMailbox,
 							"data-identity-name":            identity.Name,
+							"data-identity-reply-to":        identity.ReplyTo,
 							"data-on-click":                 onAction("selectComposeAccount", actionElement, scope == "pane"),
 						},
 					}) {

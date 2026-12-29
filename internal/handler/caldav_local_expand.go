@@ -102,8 +102,8 @@ func rememberCalDAVExpandRefused(collection string) {
 // that overlap the window, as the server would have expanded them. A
 // resource with no series, only dates changed on their own (an invitation to
 // some dates of someone else's series), is read date by date.
-func expandCalDAVResource(data, href, etag string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
-	cal, err := calendarUpdateDecodeICS([]byte(data))
+func expandCalDAVResource(budget *calendarReadBudget, data, href, etag string, start, end time.Time, location *time.Location) ([]jmapOccurrence, error) {
+	cal, err := calDAVDecodeEvents(data)
 	if err != nil {
 		return nil, err
 	}
@@ -120,14 +120,14 @@ func expandCalDAVResource(data, href, etag string, start, end time.Time, locatio
 		master = &component
 	}
 	if master != nil {
-		return expandCalendarSeries(append([]ical.Event{*master}, changed...), href, etag, start, end, location)
+		return expandCalendarSeries(budget, append([]ical.Event{*master}, changed...), href, etag, start, end, location)
 	}
 	if len(changed) == 0 {
 		return nil, errCalDAVNoEvents
 	}
 	var out []jmapOccurrence
 	for _, component := range changed {
-		occurrences, err := expandCalendarSeries([]ical.Event{component}, href, etag, start, end, location)
+		occurrences, err := expandCalendarSeries(budget, []ical.Event{component}, href, etag, start, end, location)
 		if err != nil {
 			return nil, err
 		}

@@ -221,12 +221,12 @@ func providerCopyFolderScopesTx(ctx context.Context, tx *sql.Tx, messageID int64
 }
 
 // anyProviderCopyIDSQL is the provider id of one of a row's copies, one still
-// in a folder when there is one. Every copy has the same content, so it is
-// what content is fetched through.
+// in a folder when there is one, and the first copy stored before further ones
+// (see message_copies.go), since content is fetched through it.
 func anyProviderCopyIDSQL(row string) string {
 	return `COALESCE((SELECT any_copy.remote_message_id FROM message_folder_state any_copy
 		WHERE any_copy.message_id = ` + row + `.id AND COALESCE(any_copy.remote_message_id, '') != ''
-		ORDER BY any_copy.is_deleted ASC, any_copy.folder_id LIMIT 1), '')`
+		ORDER BY any_copy.is_deleted ASC, any_copy.is_further_copy ASC, any_copy.folder_id LIMIT 1), '')`
 }
 
 // stateOrAnyProviderCopyIDSQL is the id of a folder state's copy, or of

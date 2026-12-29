@@ -79,18 +79,19 @@ function fixture({view = 'dialog', folder = 'orders', options = senders, initial
     document, GoferSettings, window: {GoferSettings, matchMedia: () => ({matches: phone}), templ: {dialog: {isOpen: () => open, close: noop}}},
     CSS: {escape: String}, URLSearchParams, _composeSignatureCache: {}, _composeActive: false,
     composeDefaultFormat: () => 'html', _composeKnownFormat: String, _composeRootForForm: noop, _composePendingUploads: () => 0,
-    _composeHasDraftContent: form => !!form.fields.to.value, _composeSkipsField: () => false, _syncComposeFormEditor: noop, _setComposeEditorValue: noop,
+    _composeHasDraftContent: form => !!form.fields.to.value, _composeSkipsField: () => false, _syncComposeFormEditor: noop, _setComposeEditorValue: noop, _setComposeOriginal: noop, _composeOriginalFromState: () => null,
     _applyComposeFormat: noop, resetComposeDraftSave: noop, cleanupComposeStagedUploads: noop, deactivateComposeOneTimeFrom: noop,
     hideComposeLinkToolbar: noop, hideComposeTableToolbar: noop, syncComposeInlineImageInputs: noop, syncComposeRemoteImagesNotice: noop,
     renderComposeAttachments: noop, renderComposeRecipientFields: noop, readComposeAttachments: noop, readComposeInlineImages: noop,
     _setComposeDraftButtonState: noop, updateComposeSendState: noop, _updateComposeBtn: noop, _showComposeOptionalFields: noop,
     _markComposeDirty(form) { form.dataset.composeDirty = 'true' }, _setComposeSending: noop,
-    finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
+    finalizeComposeRecipients: () => true, composeHasRecipients: () => true, validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true, readyComposeMacros: () => true, refreshComposeMacros() {},
     composeOneTimeFromError: () => '', syncComposeOneTimeFrom: noop, syncComposeEditor: noop,
     mailListOnlyReaderOpen: () => false, composeOpeningHTML: () => '', focusComposePrefill: noop, applyComposeFullWidthInstant: noop,
     requestAnimationFrame: fn => fn(), openComposeDialog() { open = true }, composeDialogOpen: () => open,
     showSendStatus: (state, error) => errors.push(state === 'sending' ? state : error),
     existingComposeSignature: editor => editor.signature,
+    _rememberComposeQuoteStart: noop,
     insertComposeSignatureWithPlacement(form, sig) {
       signatures.push(sig.id)
       form.editor.signature = {

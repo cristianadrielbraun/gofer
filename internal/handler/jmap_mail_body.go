@@ -11,7 +11,7 @@ import (
 // email. It reports whether the message belongs to a JMAP account at all, so
 // other accounts go on to their own provider or IMAP.
 func (h *Handler) fetchJMAPMessageMIME(ctx context.Context, messageID int64) ([]byte, bool, error) {
-	info, err := h.db.GetMessageMutationInfoInternal(ctx, messageID)
+	info, err := h.db.GetMessageContentInfoInternal(ctx, messageID)
 	if err != nil || info == nil || info.AccountProvider != providers.ProviderJMAP {
 		return nil, false, err
 	}

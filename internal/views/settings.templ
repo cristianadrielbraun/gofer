@@ -288,6 +288,22 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
+					<span id="mail-highlight-unread-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.highlight_unread.title") }</span>
+					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.highlight_unread.description") }</p>
+				</div>
+				<div class="w-full sm:w-44 shrink-0">
+					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
+						@switchcomp.Switch(switchcomp.Props{
+							ID:             "mail-highlight-unread",
+							Name:           "mail_highlight_unread",
+							DefaultChecked: uiSettingGet(uiSettings, "mail_highlight_unread", "false") == "true",
+							Attributes:     templ.Attributes{"aria-labelledby": "mail-highlight-unread-label", "data-ui-setting-switch": "mail_highlight_unread"},
+						})
+					}
+				</div>
+			</div>
+			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.mark_read.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.mark_read.description") }</p>
 				</div>
@@ -700,6 +716,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 						}
 					</div>
 				</div>
+				@attachmentPositionSettingRow(uiSettings)
 			</div>
 			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 				<div>
@@ -2997,7 +3014,7 @@ templ ThemeColorsDialog() {
 						<h4 class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ themeColorGroupName(ctx, group.Label) }</h4>
 						<div class="grid gap-x-4 gap-y-1 sm:grid-cols-2">
 							for _, v := range group.Variables {
-								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name }>
+								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name } data-theme-colors-follows={ themecolors.Follows[v.Name] }>
 									<input id={ "theme-color-" + v.Name } type="color" class="h-8 w-10 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" data-theme-colors-input={ v.Name }/>
 									<div class="min-w-0 flex-1">
 										<label for={ "theme-color-" + v.Name } class="block truncate text-sm text-foreground">{ i18n.T(ctx, "settings.theme.color."+v.Name) }</label>
@@ -3860,12 +3877,17 @@ templ SignatureLibrary(signatures []models.Signature) {
 					@input.Input(input.Props{Name: "name", Type: input.TypeText, Placeholder: i18n.T(ctx, "settings.signatures.name_placeholder"), Attributes: templ.Attributes{"data-signature-name": ""}})
 				</div>
 				<div>
-					<div class="mb-1.5 flex items-center justify-between gap-3">
+					<div class="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
 						<label class="text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "settings.signatures.signature") }</label>
-						<div class="inline-flex shrink-0 rounded-[var(--radius)] border border-border bg-background p-0.5 text-[11px]" data-signature-editor-mode>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-foreground bg-card shadow-sm" data-signature-mode-button="visual">{ i18n.T(ctx, "settings.signatures.rendered") }</button>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="source">HTML</button>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="markdown">{ i18n.T(ctx, "compose.format.markdown") }</button>
+						<div class="ml-auto flex shrink-0 items-center gap-1">
+							<div class="contents" data-signature-macros>
+								@composeMacroMenu("insertSignatureMacro")
+							</div>
+							<div class="inline-flex shrink-0 rounded-[var(--radius)] border border-border bg-background p-0.5 text-[11px]" data-signature-editor-mode>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-foreground bg-card shadow-sm" data-signature-mode-button="visual">{ i18n.T(ctx, "settings.signatures.rendered") }</button>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="source">HTML</button>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="markdown">{ i18n.T(ctx, "compose.format.markdown") }</button>
+							</div>
 						</div>
 					</div>
 					<textarea name="html_body" class="hidden" data-signature-html></textarea>
@@ -3873,6 +3895,7 @@ templ SignatureLibrary(signatures []models.Signature) {
 					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.source_placeholder") } data-signature-source></textarea>
 					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.markdown_placeholder") } aria-label={ i18n.T(ctx, "compose.format.markdown") } data-signature-markdown></textarea>
 					<p class="text-[11px] text-muted-foreground mt-1.5">{ i18n.T(ctx, "settings.signatures.mode_hint") }</p>
+					<p class="text-[11px] text-muted-foreground mt-1.5">{ i18n.T(ctx, "settings.signatures.macro_hint") }</p>
 				</div>
 			</div>
 		</div>
@@ -7764,6 +7787,29 @@ templ scrollbarsSetting(uiSettings map[string]string) {
 					@selectcomp.Item(selectcomp.ItemProps{Value: "show"}) { { i18n.T(ctx, "settings.panes.scrollbars.show") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "scrolling"}) { { i18n.T(ctx, "settings.panes.scrollbars.scrolling") } }
 					@selectcomp.Item(selectcomp.ItemProps{Value: "hide"}) { { i18n.T(ctx, "settings.panes.scrollbars.hide") } }
+				}
+			}
+		</div>
+	</div>
+}
+
+templ attachmentPositionSettingRow(uiSettings map[string]string) {
+	{{ position := attachmentPosition(uiSettings) }}
+	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+		<div class="min-w-0">
+			<h4 id="attachment-position-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.messages.attachment_position.title") }</h4>
+			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.messages.attachment_position.description") }</p>
+		</div>
+		<div class="w-full sm:w-44 shrink-0">
+			@selectcomp.Select(selectcomp.Props{Class: "settings-select", Name: "attachment_position", DefaultValue: position}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{Class: "bg-background", Attributes: templ.Attributes{"aria-labelledby": "attachment-position-label"}}) {
+					@selectcomp.Value(selectcomp.ValueProps{}) {
+						{ i18n.T(ctx, "settings.messages.attachment_position."+position) }
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet settings-select-menu"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: "top"}) { { i18n.T(ctx, "settings.messages.attachment_position.top") } }
+					@selectcomp.Item(selectcomp.ItemProps{Value: "bottom"}) { { i18n.T(ctx, "settings.messages.attachment_position.bottom") } }
 				}
 			}
 		</div>

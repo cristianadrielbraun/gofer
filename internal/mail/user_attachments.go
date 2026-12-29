@@ -121,7 +121,7 @@ func (s *UserIMAP) EnsureAttachment(ctx context.Context, owner string, id int64)
 				if err != nil {
 					return err
 				}
-				providerID, err = resolveUserProviderMutationID(ctx, scope.config.Provider, snapshot.InternetMessageID, request)
+				providerID, err = resolveUserProviderMutationID(ctx, scope.config.Provider, snapshot.InternetMessageID, "", nil, request)
 				if err != nil {
 					return err
 				}

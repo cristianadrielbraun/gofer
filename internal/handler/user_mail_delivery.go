@@ -473,7 +473,7 @@ func (s *userMailDeliveryScope) fileProviderSent(ctx context.Context, send stora
 		if err != nil {
 			return err
 		}
-		if err := db.SetMessageProviderMessageID(ctx, id, providerID); err != nil {
+		if err := db.SetFolderCopyProviderID(ctx, id, folder, providerID); err != nil {
 			return err
 		}
 		if send.DraftID != "" {

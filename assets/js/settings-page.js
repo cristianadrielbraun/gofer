@@ -99,6 +99,11 @@
     if (emailBodyStyle && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('email_body_style', emailBodyStyle.value);
     }
+    var attachmentPosition = e.target.closest('input[name="attachment_position"]');
+    if (attachmentPosition && typeof GoferSettings !== 'undefined') {
+      GoferSettings.set('attachment_position', attachmentPosition.value);
+      GoferSettings.saveNow();
+    }
     var groupConversations = e.target.closest('[data-group-conversations-setting]');
     if (groupConversations && typeof GoferSettings !== 'undefined') {
       GoferSettings.set('group_conversations', groupConversations.checked ? 'true' : 'false');
@@ -427,6 +432,13 @@
     });
   }
 
+  // The color a variable takes until it is changed, such as Unread's Primary.
+  function followedColor(variable) {
+    var root = editorRoot();
+    var row = root && root.querySelector('[data-theme-colors-row="' + variable + '"]');
+    return (row && row.getAttribute('data-theme-colors-follows')) || '';
+  }
+
   // The colors a style ships with. The probe has none of the attributes the
   // saved changes apply to, so it reads the stylesheet alone. The Custom
   // theme's colors change when it is rebuilt, so they are not cached.
@@ -441,7 +453,9 @@
     var styles = getComputedStyle(probe);
     var colors = {};
     variableNames().forEach(function(variable) {
-      colors[variable] = hexColor(styles.getPropertyValue('--' + variable));
+      // No style ships one that follows another: what the probe reads there
+      // is a saved change, inherited from the page.
+      colors[variable] = followedColor(variable) ? '' : hexColor(styles.getPropertyValue('--' + variable));
     });
     probe.remove();
     defaultsCache[cacheKey] = colors;
@@ -465,7 +479,8 @@
     var changes = editing[mode];
     root.querySelectorAll('[data-theme-colors-row]').forEach(function(row) {
       var name = row.getAttribute('data-theme-colors-row');
-      var value = changes[name] || shipped[name] || '#000000';
+      var follows = followedColor(name);
+      var value = changes[name] || shipped[name] || changes[follows] || shipped[follows] || '#000000';
       var input = row.querySelector('[data-theme-colors-input]');
       if (input) input.value = value;
       var label = row.querySelector('[data-theme-colors-value]');

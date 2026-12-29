@@ -23,10 +23,11 @@ func PGPMessage(raw []byte) []byte {
 	if err != nil && !message.IsUnknownCharset(err) {
 		return nil
 	}
-	return pgpMessageFromEntity(entity)
+	return pgpMessageFromEntity(entity, 0)
 }
 
-func pgpMessageFromEntity(entity *message.Entity) []byte {
+// pgpMessageFromEntity leaves out parts more than maxPartDepth deep.
+func pgpMessageFromEntity(entity *message.Entity, depth int) []byte {
 	disposition, _, _ := entity.Header.ContentDisposition()
 	if disposition == "attachment" {
 		return nil
@@ -42,6 +43,9 @@ func pgpMessageFromEntity(entity *message.Entity) []byte {
 			return nil
 		}
 		return armoredPGPMessage(content)
+	}
+	if depth >= maxPartDepth {
+		return nil
 	}
 	if contentType == "multipart/encrypted" && params["protocol"] == "application/pgp-encrypted" {
 		// The first part only holds "Version: 1"; the second is the message.
@@ -64,7 +68,7 @@ func pgpMessageFromEntity(entity *message.Entity) []byte {
 		if err != nil && (part == nil || !message.IsUnknownCharset(err)) {
 			return nil
 		}
-		if found := pgpMessageFromEntity(part); found != nil {
+		if found := pgpMessageFromEntity(part, depth+1); found != nil {
 			return found
 		}
 	}

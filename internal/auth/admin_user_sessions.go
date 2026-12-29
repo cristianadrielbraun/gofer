@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 // ErrAdministratorUserSignOutTargetInvalid: only someone else, active and
@@ -25,14 +26,21 @@ type SignOutAdministratorUserOptions struct {
 }
 
 type SignOutAdministratorUserResult struct {
-	// RevokedSessions is how many sessions ended; none means the person
-	// wasn't signed in anywhere, and nothing was recorded.
+	// RevokedSessions is how many sessions ended.
 	RevokedSessions int64
+	// RevokedAIAccess is how many AI apps and access tokens stopped
+	// working.
+	RevokedAIAccess int64
+	// EndedPushDevices is how many devices stopped getting notifications,
+	// also when their session had run out of time. When all three are zero,
+	// the person wasn't signed in anywhere, and nothing was recorded.
+	EndedPushDevices int64
 }
 
-// SignOutAdministratorUser ends every session another active person has,
-// without changing their credentials, status or auth version: they can sign
-// in again straight away. It records the change when it ended any session.
+// SignOutAdministratorUser ends every session another active person has, and
+// their AI apps and access tokens for the MCP server, without changing their
+// credentials, status or auth version: they can sign in again straight away.
+// It records the change when it ended anything.
 func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutAdministratorUserOptions) (*SignOutAdministratorUserResult, error) {
 	actorUserID := strings.TrimSpace(options.ActorUserID)
 	actorSessionID := strings.TrimSpace(options.ActorSessionID)
@@ -80,6 +88,9 @@ func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutA
 			return ErrAdministratorUserSignOutTargetInvalid
 		}
 
+		if result.EndedPushDevices, err = storage.EndOtherWebPush(ctx, tx, targetUserID, ""); err != nil {
+			return err
+		}
 		// Sessions that expired, or belong to an older auth version, are
 		// over already; only the ones still working count.
 		revoked, err := tx.ExecContext(ctx, `
@@ -96,7 +107,10 @@ func (m *Manager) SignOutAdministratorUser(ctx context.Context, options SignOutA
 		if err != nil {
 			return fmt.Errorf("count administrator sign-out sessions: %w", err)
 		}
-		if result.RevokedSessions == 0 {
+		if result.RevokedAIAccess, err = revokeMCPAccess(ctx, tx, targetUserID, now); err != nil {
+			return err
+		}
+		if result.RevokedSessions == 0 && result.RevokedAIAccess == 0 && result.EndedPushDevices == 0 {
 			return nil
 		}
 

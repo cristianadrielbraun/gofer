@@ -40,6 +40,7 @@ var mcpToolScopes = map[string]string{
 	"search_contacts":               MCPScopeContactsRead,
 	"archive_messages":              MCPScopeMailOrganize,
 	"delete_messages":               MCPScopeMailOrganize,
+	"delete_messages_for_good":      MCPScopeMailOrganize,
 	"empty_folder":                  MCPScopeMailOrganize,
 	"mark_folder_read":              MCPScopeMailOrganize,
 	"mark_messages":                 MCPScopeMailOrganize,

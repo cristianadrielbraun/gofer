@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -108,7 +109,12 @@ func (p mcpMailboxPolicy) mailboxesOf(accountID string) []string {
 
 type mcpPolicyKey struct{}
 
+// withMCPPolicy puts what a token may reach in ctx, for the tools and for the
+// changes storage makes to every copy of a message.
 func withMCPPolicy(ctx context.Context, p mcpMailboxPolicy) context.Context {
+	if p.Limited() {
+		ctx = storage.WithMailboxLimit(ctx, p.mailboxesOf)
+	}
 	return context.WithValue(ctx, mcpPolicyKey{}, p)
 }
 
@@ -137,6 +143,8 @@ func (h *Handler) mcpCheckFolder(ctx context.Context, userID, folderID string) e
 	if !p.Limited() {
 		return nil
 	}
+	// The routes the tools run through ignore space around an ID.
+	folderID = strings.TrimSpace(folderID)
 	if isCombinedFolderID(folderID) {
 		return errors.New("this token is limited to some mailboxes, so it cannot open folders that combine mailboxes: give the folder's own ID (list_folders)")
 	}
@@ -167,51 +175,115 @@ func isCombinedFolderID(folderID string) bool {
 	return false
 }
 
-// mcpCheckMessages refuses messages in a mailbox the token may not reach. A
-// limited token acts on messages one by one, not whole conversations, which
-// can reach into other mailboxes.
-func (h *Handler) mcpCheckMessages(ctx context.Context, userID string, ids []string, thread bool) error {
-	p := mcpPolicy(ctx)
-	if !p.Limited() {
+// mcpReachMessages refuses targets in a mailbox the token may not reach, and
+// points each at the message's copy in one it may, so a message that is in
+// other mailboxes too changes only there. A limited token acts on messages
+// one by one, not whole conversations, which can reach into other mailboxes.
+func (h *Handler) mcpReachMessages(ctx context.Context, userID string, targets []messageBulkTarget) error {
+	if !mcpPolicy(ctx).Limited() {
 		return nil
 	}
-	if thread {
-		return errors.New("this token is limited to some mailboxes, so it acts on messages, not whole conversations: leave thread out")
-	}
-	for _, raw := range ids {
-		id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil || id <= 0 {
-			return fmt.Errorf("%q is not a message ID", raw)
+	for i, target := range targets {
+		if target.Thread {
+			return errors.New("this token is limited to some mailboxes, so it acts on messages, not whole conversations: leave thread out")
 		}
-		if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
+		id, err := strconv.ParseInt(target.ID, 10, 64)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("%q is not a message ID", target.ID)
+		}
+		if targets[i].FolderID, err = h.mcpMessageFolder(ctx, userID, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h *Handler) mcpCheckMessage(ctx context.Context, userID string, id int64) error {
+// mcpMessageFolder is the folder of the copy of a message a limited token
+// may reach, its Inbox before others. A message with no such copy is refused.
+// For a token that reaches every mailbox it is "", any copy.
+func (h *Handler) mcpMessageFolder(ctx context.Context, userID string, id int64) (string, error) {
+	info, err := h.mcpReachableCopy(ctx, userID, id)
+	if err != nil || info == nil {
+		return "", err
+	}
+	return info.FolderID, nil
+}
+
+// mcpReachableCopy is mcpMessageFolder with what is known of the copy, nil
+// for a token that reaches every mailbox.
+func (h *Handler) mcpReachableCopy(ctx context.Context, userID string, id int64) (*storage.MessageMutationInfo, error) {
+	p := mcpPolicy(ctx)
+	if !p.Limited() {
+		return nil, nil
+	}
+	var info *storage.MessageMutationInfo
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		// Every copy of a message is in the same account.
+		found, err := db.GetMessageMutationInfoForUser(ctx, id, userID)
+		if err != nil || found == nil {
+			return err
+		}
+		info, err = db.GetMessageMutationInfoInMailboxesForUser(ctx, id, p.mailboxesOf(found.AccountID), userID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, errMCPNotInMailboxes("message")
+	}
+	return info, nil
+}
+
+// mcpCheckEveryCopy refuses, for a limited token, a change that goes to every
+// copy of a message when one is in a mailbox the token may not reach. applies
+// says for which messages the change is such a one, and why is the reason the
+// refusal gives.
+func (h *Handler) mcpCheckEveryCopy(ctx context.Context, userID string, targets []messageBulkTarget, why string, applies func(storage.MessageMutationInfo) bool) error {
 	p := mcpPolicy(ctx)
 	if !p.Limited() {
 		return nil
 	}
-	var info *storage.MessageMutationInfo
-	var mailbox string
-	err := h.withMCPStore(ctx, func(db *storage.DB) error {
-		var err error
-		if info, err = db.GetMessageMutationInfoForUser(ctx, id, userID); err != nil || info == nil {
+	for _, target := range targets {
+		id, err := strconv.ParseInt(target.ID, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%q is not a message ID", target.ID)
+		}
+		info, err := h.mcpReachableCopy(ctx, userID, id)
+		if err != nil {
 			return err
 		}
-		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if info == nil || !p.AllowsFolder(info.AccountID, mailbox) {
-		return errMCPNotInMailboxes("message")
+		if !applies(*info) {
+			continue
+		}
+		var mailboxes []string
+		err = h.withMCPStore(ctx, func(db *storage.DB) error {
+			var err error
+			mailboxes, err = db.MessageMailboxes(ctx, id)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(mailboxes, func(mailbox string) bool { return !p.AllowsFolder(info.AccountID, mailbox) }) {
+			return fmt.Errorf("message %s is also in a mailbox this token may not reach, so this token can't do this: %s", target.ID, why)
+		}
 	}
 	return nil
+}
+
+// mcpEmail loads a message as it is in folderID, which mcpMessageFolder gave,
+// or for "" in any of its folders.
+func mcpEmail(ctx context.Context, db *storage.DB, id int64, folderID, userID string) (*models.Email, error) {
+	email, err := db.GetEmailByIDForFolderForUser(ctx, strconv.FormatInt(id, 10), folderID, userID)
+	if err != nil || email == nil {
+		return nil, err
+	}
+	// Moved since it was looked up, it would come from another folder.
+	if folderID != "" && email.FolderID != folderID {
+		return nil, errMCPNotInMailboxes("message")
+	}
+	return email, nil
 }
 
 // mcpLimitedConversation counts, for a limited token, the messages of an
@@ -222,47 +294,78 @@ func mcpLimitedConversation(ctx context.Context, db *storage.DB, email models.Em
 	return db.ConversationInMailboxes(ctx, email.AccountID, email.ThreadID, mcpPolicy(ctx).mailboxesOf(email.AccountID))
 }
 
-// mcpCheckSender refuses sending as an address of a mailbox the token may
-// not reach: a shared mailbox's From, or the account's own address, its
-// other identities and any address typed for one message.
-func mcpCheckSender(ctx context.Context, account *models.Account, address string) error {
+// mcpSenders tells which From addresses of an account a token may send as. An
+// address belongs to the shared mailbox whose identity or address it is,
+// turned off or no longer shared too, and else to the account's own mailbox:
+// the account's address, its other identities and any address typed for one
+// message.
+func (h *Handler) mcpSenders(ctx context.Context, account *models.Account) (func(address string) bool, error) {
+	p := mcpPolicy(ctx)
+	if !p.Limited() {
+		return func(string) bool { return true }, nil
+	}
+	var shared []string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		var err error
+		shared, err = db.SharedMailboxAddresses(ctx, account.ID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func(address string) bool {
+		address = strings.TrimSpace(address)
+		for _, identity := range account.Identities {
+			if identity.SharedMailbox != "" && strings.EqualFold(strings.TrimSpace(identity.Email), address) {
+				return p.Allows(mcpIdentityMailboxKey(account.ID, identity))
+			}
+		}
+		for _, mailbox := range shared {
+			if strings.EqualFold(mailbox, address) {
+				return p.Allows(mcpSharedMailboxKey(account.ID, mailbox))
+			}
+		}
+		return p.Allows(mcpOwnMailboxKey(account.ID))
+	}, nil
+}
+
+// mcpUnknownSender is the refusal of a From address: one that no account or
+// identity has and, for a limited token, one of a mailbox it may not reach.
+// It is the same for both, so trying addresses doesn't tell which exist.
+func mcpUnknownSender(in mcpComposeIn) error {
+	switch {
+	case strings.TrimSpace(in.From) == "":
+		return errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
+	case in.AccountID == "":
+		return fmt.Errorf("no account or identity has the address %s (see list_accounts): give account_id to send as it through that account", in.From)
+	}
+	return fmt.Errorf("this token may not send as %s through that account (see list_accounts)", in.From)
+}
+
+// mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in
+// a mailbox it may not reach, or one the account doesn't have. What counts is
+// where the draft is now, not where it was written, and as saving over it or
+// discarding it changes every copy, all of them must be within reach.
+func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) error {
 	p := mcpPolicy(ctx)
 	if !p.Limited() {
 		return nil
 	}
-	key := mcpOwnMailboxKey(account.ID)
-	for _, identity := range account.Identities {
-		if strings.EqualFold(identity.Email, address) {
-			key = mcpIdentityMailboxKey(account.ID, identity)
-			break
-		}
-	}
-	if !p.Allows(key) {
-		return fmt.Errorf("this token may not send as %s: its mailbox is not one it may reach", address)
-	}
-	return nil
-}
-
-// mcpCheckDraft refuses, for a token limited to some mailboxes, a draft in
-// a mailbox it may not reach, or one the account doesn't have.
-func (h *Handler) mcpCheckDraft(ctx context.Context, accountID, draftID string) error {
-	if !mcpPolicy(ctx).Limited() {
-		return nil
-	}
 	var info *storage.DraftProviderInfo
-	var mailbox string
+	var mailboxes []string
 	err := h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error
 		if info, err = db.GetDraftProviderInfoInternal(ctx, accountID, draftID); err != nil || info == nil {
 			return err
 		}
-		mailbox, err = db.FolderSharedMailbox(ctx, info.FolderID)
+		mailboxes, err = db.DraftMailboxes(ctx, accountID, draftID)
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if info == nil || !mcpPolicy(ctx).AllowsFolder(accountID, mailbox) {
+	outside := func(mailbox string) bool { return !p.AllowsFolder(accountID, mailbox) }
+	if len(mailboxes) == 0 || slices.ContainsFunc(mailboxes, outside) {
 		return errMCPNotInMailboxes("draft")
 	}
 	return nil

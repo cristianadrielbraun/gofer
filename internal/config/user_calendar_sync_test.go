@@ -76,10 +76,10 @@ func TestUserCalendarSyncOwnedAtomicWindowAndEviction(t *testing.T) {
 		t.Fatal("eviction/display invalidated claim", err)
 	}
 	next := time.Now().Add(5 * time.Minute)
-	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), next); err != nil {
+	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), storage.CalendarUnread{RemoteIDs: []string{"unread"}, Names: "“Team call”"}, next); err != nil {
 		t.Fatal(err)
 	}
-	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), next); !errors.Is(err, storage.ErrCalendarSyncChanged) {
+	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), storage.CalendarUnread{}, next); !errors.Is(err, storage.ErrCalendarSyncChanged) {
 		t.Fatal("claim replay", err)
 	}
 	for _, owner := range []string{"alice", "bob"} {
@@ -114,13 +114,13 @@ func TestUserCalendarSyncOwnedAtomicWindowAndEviction(t *testing.T) {
 			if missing != 1 || outside != 0 {
 				t.Fatal("window reconciliation", missing, outside)
 			}
-			var state string
+			var state, unread string
 			var scheduled sql.NullString
-			if err := db.Read().QueryRow(`SELECT state,next_attempt_at FROM calendar_sync_state WHERE source_id='same-source'`).Scan(&state, &scheduled); err != nil {
+			if err := db.Read().QueryRow(`SELECT state,last_error,next_attempt_at FROM calendar_sync_state WHERE source_id='same-source'`).Scan(&state, &unread, &scheduled); err != nil {
 				return err
 			}
-			if state != "ok" || !scheduled.Valid {
-				t.Fatal("state not published", state, scheduled)
+			if state != "ok" || unread != "“Team call”" || !scheduled.Valid {
+				t.Fatal("state not published", state, unread, scheduled)
 			}
 			return nil
 		}); err != nil {
@@ -145,7 +145,7 @@ func TestUserCalendarSyncSupersededInvalidAndFailure(t *testing.T) {
 	if err := accounts.FailCalendarSync(t.Context(), c, "old failure", next); !errors.Is(err, storage.ErrCalendarSyncChanged) {
 		t.Fatal("old claim finalized newer work", err)
 	}
-	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), next); !errors.Is(err, storage.ErrCalendarSyncChanged) {
+	if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), storage.CalendarUnread{}, next); !errors.Is(err, storage.ErrCalendarSyncChanged) {
 		t.Fatal("old claim published", err)
 	}
 	if err := accounts.FailCalendarSync(t.Context(), newer, "provider unavailable", next); err != nil {
@@ -159,7 +159,7 @@ func TestUserCalendarSyncSupersededInvalidAndFailure(t *testing.T) {
 		if err := other.ValidateCalendarSync(t.Context(), invalid); err == nil {
 			t.Fatal("invalid claim accepted")
 		}
-		if err := other.PublishCalendarSync(t.Context(), invalid, nil, next); err == nil {
+		if err := other.PublishCalendarSync(t.Context(), invalid, nil, storage.CalendarUnread{}, next); err == nil {
 			t.Fatal("invalid publication accepted")
 		}
 		if err := other.FailCalendarSync(t.Context(), invalid, "failure", next); err == nil {
@@ -214,7 +214,7 @@ func TestUserCalendarSyncWriterWaitRejectsChangedAuthorityAndCache(t *testing.T)
 				var revoked atomic.Bool
 				done := make(chan error, 1)
 				go func() {
-					done <- accounts.PublishCalendarSync(ctx, c, calendarSyncInputs(), time.Now().Add(time.Minute), func() error {
+					done <- accounts.PublishCalendarSync(ctx, c, calendarSyncInputs(), storage.CalendarUnread{}, time.Now().Add(time.Minute), func() error {
 						if revoked.Load() {
 							return errors.New("authorization replaced")
 						}
@@ -305,7 +305,7 @@ func TestUserCalendarSyncAtomicFaultsAndRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			next := time.Now().Add(time.Minute)
-			if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), next); err == nil {
+			if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), storage.CalendarUnread{}, next); err == nil {
 				t.Fatal("fault accepted")
 			}
 			if err := accounts.ValidateCalendarSync(t.Context(), c); err != nil {
@@ -336,7 +336,7 @@ func TestUserCalendarSyncAtomicFaultsAndRetry(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), next); err != nil {
+			if err := accounts.PublishCalendarSync(t.Context(), c, calendarSyncInputs(), storage.CalendarUnread{}, next); err != nil {
 				t.Fatal("retry", err)
 			}
 		})
@@ -370,7 +370,7 @@ func TestUserCalendarSyncCancellationWhileWaitingForWriter(t *testing.T) {
 							t.Error("canceled start returned claim")
 						}
 					case "publish":
-						err = accounts.PublishCalendarSync(ctx, c, calendarSyncInputs(), time.Now().Add(time.Minute))
+						err = accounts.PublishCalendarSync(ctx, c, calendarSyncInputs(), storage.CalendarUnread{}, time.Now().Add(time.Minute))
 					case "fail":
 						err = accounts.FailCalendarSync(ctx, c, "provider error", time.Now().Add(time.Minute))
 					}

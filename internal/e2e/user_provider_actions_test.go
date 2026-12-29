@@ -36,6 +36,7 @@ type providerActionAPI struct {
 	once, releaseOnce              sync.Once
 	rejectOld, throttle, missing   bool
 	lookupCount                    int
+	lookupCopies                   []map[string]string // what a Message-ID lookup finds, instead of lookupCount copies of m1
 	labels                         map[string]map[string]string
 	appliedLabels                  map[string]map[string]bool
 	badLabelCreate                 bool
@@ -226,6 +227,9 @@ func (a *providerActionAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		items := []map[string]string{}
 		for i := 0; i < a.lookupCount; i++ {
 			items = append(items, map[string]string{"id": "m1", "internetMessageId": "<" + owner + "@provider.test>"})
+		}
+		if a.lookupCopies != nil {
+			items = a.lookupCopies
 		}
 		key := "value"
 		if a.provider == "gmail" {
@@ -854,5 +858,74 @@ func TestUserProviderActionsReachEveryCopyInTheFolder(t *testing.T) {
 				t.Fatalf("provider calls = %s, want the second copy marked, moved and deleted: %v", calls, want)
 			}
 		})
+	}
+}
+
+// Gofer files mail it sent in Sent before Outlook names the copy there. When
+// the mail was sent to oneself, a change to that copy looks it up in its
+// folder and leaves the received one alone. Until Outlook shows it there, the
+// change waits.
+func TestUserProviderActionsUnnamedSentCopy(t *testing.T) {
+	received := map[string]string{"id": "m1", "internetMessageId": "<alice@provider.test>", "parentFolderId": "INBOX"}
+	sent := map[string]string{"id": "m-sent", "internetMessageId": "<alice@provider.test>", "parentFolderId": "SENT"}
+	for _, tc := range []struct {
+		name  string
+		found []map[string]string
+		want  bool
+	}{
+		{"both on Outlook", []map[string]string{received, sent}, true},
+		{"only the received one so far", []map[string]string{received}, false},
+		{"none under the Message-ID so far", []map[string]string{}, false},
+	} {
+		for _, action := range []string{"delete", "move"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				f, api := newProviderActionFixture(t, "outlook")
+				api.lookupCopies = tc.found
+				id := f.accounts["alice"].ID
+				if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+					if _, err := db.Write().Exec(`INSERT INTO folders(id,account_id,remote_id,provider_remote_id,name,role) VALUES(?,?,'SENT','SENT','Sent','sent')`, id+"-sent", id); err != nil {
+						return err
+					}
+					if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id,folder_id,is_read,is_deleted) VALUES(1,?,1,0)`, id+"-sent"); err != nil {
+						return err
+					}
+					if action == "move" {
+						return db.MoveMessageAndQueue(t.Context(), 1, id+"-sent", id+"-trash")
+					}
+					return db.PermanentlyDeleteMessageAndQueue(t.Context(), 1, id+"-sent")
+				}); err != nil {
+					t.Fatal(err)
+				}
+				_ = f.imap.Sync(t.Context(), "alice", id)
+				waitUserIMAP(t, func() bool {
+					var finished int
+					_ = f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+						return db.Read().QueryRow(`SELECT count(*) FROM message_mutations WHERE status IN ('applied','failed')`).Scan(&finished)
+					})
+					return finished == 1
+				})
+				var status, failure string
+				if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+					return db.Read().QueryRow(`SELECT status,last_error FROM message_mutations`).Scan(&status, &failure)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				calls := map[string]int{}
+				for _, copyID := range []string{"m1", "m-sent"} {
+					calls[copyID] = api.calls["alice|DELETE|/me/messages/"+copyID] + api.batched["alice|DELETE|/me/messages/"+copyID] + api.calls["alice|POST|/me/messages/"+copyID+"/move"]
+				}
+				if calls["m1"] != 0 {
+					t.Fatalf("the received copy was changed too: %v", api.calls)
+				}
+				if tc.want && (calls["m-sent"] != 1 || status != storage.MessageMutationApplied) {
+					t.Fatalf("Sent copy changed %d times, status %q %q; want once", calls["m-sent"], status, failure)
+				}
+				if !tc.want && (calls["m-sent"] != 0 || status != storage.MessageMutationFailed) {
+					t.Fatalf("Sent copy changed %d times, status %q; want the change to wait", calls["m-sent"], status)
+				}
+			})
+		}
 	}
 }

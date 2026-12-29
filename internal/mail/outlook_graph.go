@@ -2,12 +2,14 @@ package mail
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	netmail "net/mail"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -192,6 +194,9 @@ func (o *SyncOrchestrator) backfillOutlookGraphMessageIDs(ctx context.Context, a
 	if len(candidates) == 0 {
 		return
 	}
+	request := func(method, endpoint string, body, out any) error {
+		return o.outlookJSON(ctx, method, endpoint, token, outlookGraphHeaders(0), body, out)
+	}
 	var resolved, missing, failed int
 	for _, candidate := range candidates {
 		select {
@@ -200,17 +205,18 @@ func (o *SyncOrchestrator) backfillOutlookGraphMessageIDs(ctx context.Context, a
 			return
 		default:
 		}
-		providerID, err := resolveOutlookGraphMessageIDWithRequest(ctx, token, candidate.InternetMessageID, o.outlookJSON)
+		copies, err := FindOutlookCopies(request, outlookGraphBaseURL, candidate.InternetMessageID)
 		if err != nil {
 			failed++
 			log.Printf("outlook graph id backfill %s message=%d: %v", accountID, candidate.MessageID, err)
 			continue
 		}
-		if strings.TrimSpace(providerID) == "" {
+		found, err := OutlookCopyInFolder(copies, candidate.FolderProviderID, nil)
+		if err != nil {
 			missing++
 			continue
 		}
-		if err := o.outlookRepository().SetMessageProviderMessageID(ctx, candidate.MessageID, providerID); err != nil {
+		if err := o.outlookRepository().SetFolderCopyProviderID(ctx, candidate.MessageID, candidate.FolderID, found.ID); err != nil {
 			failed++
 			log.Printf("outlook graph id backfill %s message=%d cache: %v", accountID, candidate.MessageID, err)
 			continue
@@ -220,32 +226,68 @@ func (o *SyncOrchestrator) backfillOutlookGraphMessageIDs(ctx context.Context, a
 	log.Printf("outlook graph id backfill %s: %d resolved, %d missing, %d failed", accountID, resolved, missing, failed)
 }
 
-func resolveOutlookGraphMessageIDByInternetMessageID(ctx context.Context, token, internetMessageID string) (string, error) {
-	return resolveOutlookGraphMessageIDWithRequest(ctx, token, internetMessageID, providerJSON)
+// OutlookCopy is a message Outlook has with a Message-ID. Mail sent to
+// oneself is two of them, the one in Sent Items and the received one.
+type OutlookCopy struct {
+	ID                string `json:"id"`
+	InternetMessageID string `json:"internetMessageId"`
+	ParentFolderID    string `json:"parentFolderId"`
 }
 
-func resolveOutlookGraphMessageIDWithRequest(ctx context.Context, token, internetMessageID string, request graphJSONRequest) (string, error) {
+// ErrOutlookCopyUnclear means that Outlook has the message, but not where a
+// change expects it, so the change can't tell which copy it is for. The next
+// sync of the folder names the copy there.
+var ErrOutlookCopyUnclear = errors.New("Outlook message identity is ambiguous")
+
+// FindOutlookCopies returns the messages Outlook has with a Message-ID,
+// wherever they are.
+func FindOutlookCopies(request ProviderRequest, graphBaseURL, internetMessageID string) ([]OutlookCopy, error) {
 	internetMessageID = strings.TrimSpace(internetMessageID)
 	if internetMessageID == "" {
-		return "", nil
+		return nil, errors.New("message has no internet message id")
 	}
 	values := url.Values{}
 	values.Set("$filter", "internetMessageId eq '"+strings.ReplaceAll(internetMessageID, "'", "''")+"'")
 	values.Set("$select", "id,internetMessageId,parentFolderId")
-	values.Set("$top", "1")
+	values.Set("$top", "10")
 	var response struct {
-		Value []struct {
-			ID string `json:"id"`
-		} `json:"value"`
+		NextLink string        `json:"@odata.nextLink"`
+		Value    []OutlookCopy `json:"value"`
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages?" + values.Encode()
-	if err := request(ctx, http.MethodGet, endpoint, token, outlookGraphHeaders(0), nil, &response); err != nil {
-		return "", err
+	if err := request(http.MethodGet, graphBaseURL+"/me/messages?"+values.Encode(), nil, &response); err != nil {
+		return nil, err
 	}
-	if len(response.Value) == 0 {
-		return "", nil
+	if response.NextLink != "" {
+		return nil, errors.New("Outlook message identity search is incomplete")
 	}
-	return strings.TrimSpace(response.Value[0].ID), nil
+	for i, found := range response.Value {
+		if found.ID = strings.TrimSpace(found.ID); found.ID == "" || (found.InternetMessageID != "" && found.InternetMessageID != internetMessageID) {
+			return nil, ErrOutlookCopyUnclear
+		}
+		response.Value[i] = found
+	}
+	return response.Value, nil
+}
+
+// OutlookCopyInFolder picks the copy in the folder with the Graph id
+// folderID. A copy elsewhere is only picked when it is the only one and not
+// one of others, the ids of the message's other copies: then the message was
+// moved outside Gofer. Anything else is ErrOutlookCopyUnclear, since a change
+// must not reach a copy it isn't for.
+func OutlookCopyInFolder(copies []OutlookCopy, folderID string, others []string) (OutlookCopy, error) {
+	var inFolder []OutlookCopy
+	for _, found := range copies {
+		if folderID != "" && found.ParentFolderID == folderID {
+			inFolder = append(inFolder, found)
+		}
+	}
+	switch {
+	case len(inFolder) == 1:
+		return inFolder[0], nil
+	case len(inFolder) == 0 && len(copies) == 1 && !slices.Contains(others, copies[0].ID):
+		return copies[0], nil
+	}
+	return OutlookCopy{}, ErrOutlookCopyUnclear
 }
 
 func (o *SyncOrchestrator) syncOutlookGraphFolders(ctx context.Context, accountID, token string) ([]outlookGraphFolderSyncTarget, error) {

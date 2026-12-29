@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,75 @@ func TestMoveMessageRollsBackLocalStateWhenQueueFails(t *testing.T) {
 	}
 	if sourceDeleted != 0 || destinationCount != 0 {
 		t.Fatalf("rolled back move source_deleted=%d destination_count=%d", sourceDeleted, destinationCount)
+	}
+}
+
+// addMutationTestMessage puts one more message in folderID of the account the
+// seeds above make.
+func addMutationTestMessage(t *testing.T, db *DB, folderID string, uid uint32) int64 {
+	t.Helper()
+	if err := db.UpsertSyncMessages(t.Context(), []SyncMessage{{AccountID: "acc", FolderID: folderID, RemoteUID: uid, MessageID: "<second@example.com>", Subject: "Second", DateSent: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "acc", "<second@example.com>")
+	if err != nil || id == 0 {
+		t.Fatalf("second message = %d, %v", id, err)
+	}
+	return id
+}
+
+// mutationTestState is the folders that show each message, by message, and how
+// many changes are queued.
+func mutationTestState(t *testing.T, db *DB) string {
+	t.Helper()
+	var state string
+	if err := db.Read().QueryRow(`SELECT COALESCE(GROUP_CONCAT(folder_id), '') || ' ' || (SELECT COUNT(*) FROM message_mutations)
+		FROM (SELECT folder_id FROM message_folder_state WHERE is_deleted = 0 ORDER BY message_id, folder_id)`).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// Moves out of several folders are one change: a message that left its folder
+// meanwhile, or another owner, undoes them all.
+func TestMoveMessageGroupsMovesAllOrNone(t *testing.T) {
+	db, first := seedMoveMutationTest(t, "imap")
+	second := addMutationTestMessage(t, db, "projects", 7)
+	moves := []MessageMove{
+		{MessageIDs: []int64{first}, SourceFolderID: "inbox", DestinationFolderID: "archive"},
+		{MessageIDs: []int64{second}, SourceFolderID: "inbox", DestinationFolderID: "archive"},
+	}
+	if _, err := db.MoveMessageGroupsAndQueueForUser(t.Context(), moves, "default"); !errors.Is(err, sql.ErrNoRows) || mutationTestState(t, db) != "inbox,projects 0" {
+		t.Fatalf("a message in another folder: %v, %s", err, mutationTestState(t, db))
+	}
+	moves[1].SourceFolderID = "projects"
+	for _, owner := range []string{"", "someone-else"} {
+		if _, err := db.MoveMessageGroupsAndQueueForUser(t.Context(), moves, owner); err == nil || mutationTestState(t, db) != "inbox,projects 0" {
+			t.Fatalf("as %q: %v, %s", owner, err, mutationTestState(t, db))
+		}
+	}
+	if _, err := db.MoveMessageGroupsAndQueueForUser(t.Context(), moves, "default"); err != nil || mutationTestState(t, db) != "archive,archive 2" {
+		t.Fatalf("move: %v, %s", err, mutationTestState(t, db))
+	}
+}
+
+// Deletes from several folders are one change too: a message that left Trash
+// meanwhile isn't deleted, and neither are the others.
+func TestPermanentDeleteFromFoldersDeletesAllOrNone(t *testing.T) {
+	db, first := seedDeleteMutationTest(t, "imap")
+	second := addMutationTestMessage(t, db, "inbox", 13)
+	messages := []MessageInFolder{{first, "trash"}, {second, "trash"}}
+	if _, err := db.PermanentlyDeleteFromFoldersAndQueueForUser(t.Context(), messages, "default"); !errors.Is(err, sql.ErrNoRows) || mutationTestState(t, db) != "inbox,trash,inbox 0" {
+		t.Fatalf("a message in another folder: %v, %s", err, mutationTestState(t, db))
+	}
+	messages[1].FolderID = "inbox"
+	for _, owner := range []string{"", "someone-else"} {
+		if _, err := db.PermanentlyDeleteFromFoldersAndQueueForUser(t.Context(), messages, owner); err == nil || mutationTestState(t, db) != "inbox,trash,inbox 0" {
+			t.Fatalf("as %q: %v, %s", owner, err, mutationTestState(t, db))
+		}
+	}
+	if _, err := db.PermanentlyDeleteFromFoldersAndQueueForUser(t.Context(), messages, "default"); err != nil || mutationTestState(t, db) != "inbox 2" {
+		t.Fatalf("delete: %v, %s", err, mutationTestState(t, db))
 	}
 }
 

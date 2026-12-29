@@ -9,14 +9,17 @@ import (
 	"net/http"
 	"net/mail"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -37,10 +40,24 @@ type mcpMoveIn struct {
 	FolderID string `json:"folder_id" jsonschema:"the folder to move to (list_folders), or inbox, archive, spam or trash for that folder of each message's account"`
 }
 
-type mcpDeleteIn struct {
-	mcpMessagesIn
-	Permanent bool `json:"permanent,omitempty" jsonschema:"delete for good instead of moving to Trash; needs confirm"`
-	Confirm   bool `json:"confirm,omitempty" jsonschema:"must be true to delete for good, with permanent or for messages already in Trash: it cannot be undone"`
+type mcpDeleteForGoodIn struct {
+	Messages []mcpNamedMessage `json:"messages" jsonschema:"the messages to delete for good"`
+	Confirm  bool              `json:"confirm,omitempty" jsonschema:"must be true, once the user agreed: it cannot be undone"`
+}
+
+// mcpNamedMessage names a message by its subject as well as its ID, which
+// tells a person asked to approve the call nothing.
+type mcpNamedMessage struct {
+	MessageID string `json:"message_id" jsonschema:"a message ID from list_messages or search_messages"`
+	Subject   string `json:"subject" jsonschema:"that message's subject, as list_messages, search_messages or read_message shows it"`
+}
+
+// mcpMessageFolder is a folder that has a message.
+type mcpMessageFolder struct {
+	MessageID     string `json:"message_id"`
+	FolderID      string `json:"folder_id"`
+	Folder        string `json:"folder"`
+	SharedMailbox string `json:"shared_mailbox,omitempty"`
 }
 
 type mcpSpamIn struct {
@@ -132,12 +149,17 @@ type mcpSendStatusIn struct {
 	Cancel bool   `json:"cancel,omitempty" jsonschema:"stop a message still waiting to be sent, such as a scheduled one"`
 }
 
+// mcpMostMessages is how many messages one call may change.
+const mcpMostMessages = 200
+
+var errMCPTooManyMessages = fmt.Errorf("at most %d messages at a time", mcpMostMessages)
+
 func mcpTargets(in mcpMessagesIn) ([]messageBulkTarget, error) {
 	if len(in.MessageIDs) == 0 {
 		return nil, errors.New("message_ids is required")
 	}
-	if len(in.MessageIDs) > 200 {
-		return nil, errors.New("at most 200 messages at a time")
+	if len(in.MessageIDs) > mcpMostMessages {
+		return nil, errMCPTooManyMessages
 	}
 	targets := make([]messageBulkTarget, 0, len(in.MessageIDs))
 	for _, id := range in.MessageIDs {
@@ -148,28 +170,187 @@ func mcpTargets(in mcpMessagesIn) ([]messageBulkTarget, error) {
 	return targets, nil
 }
 
-// mcpMessagesInTrash names the targets that deleting would remove for good
-// rather than move to Trash: those, or a part of whose conversation, are
-// already in a Trash. They are found as the delete action finds them.
-func (h *Handler) mcpMessagesInTrash(ctx context.Context, targets []messageBulkTarget) ([]string, error) {
-	var resolved []ownedMessageTarget
-	err := h.withMCPMessages(ctx, func(local *Handler) error {
-		var err error
-		resolved, err = local.resolveOwnedMessageTargets(ctx, messageBulkTargets(messageBulkRequest{Targets: targets}), "", false)
-		return err
+// mcpMessageCopies lists the folders that show a message, of the mailboxes
+// the caller may reach. A message in none is an error that doesn't say whether
+// it is somewhere else.
+func mcpMessageCopies(ctx context.Context, db *storage.DB, userID, messageID string) (int64, []storage.MessageCopy, error) {
+	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, nil, fmt.Errorf("%q is not a message ID", messageID)
+	}
+	copies, err := mcpReachableCopies(ctx, db, userID, id)
+	if err == nil && len(copies) == 0 {
+		err = fmt.Errorf("no message with the ID %d", id)
+		if mcpPolicy(ctx).Limited() {
+			err = errMCPNotInMailboxes("message")
+		}
+	}
+	return id, copies, err
+}
+
+func mcpReachableCopies(ctx context.Context, db *storage.DB, userID string, id int64) ([]storage.MessageCopy, error) {
+	copies, err := db.MessageCopiesForUser(ctx, id, userID)
+	return slices.DeleteFunc(copies, func(c storage.MessageCopy) bool {
+		return !mcpPolicy(ctx).AllowsFolder(c.AccountID, c.SharedMailbox)
+	}), err
+}
+
+func mcpInTrash(c storage.MessageCopy) bool { return c.FolderRole == "trash" }
+
+// mcpHasTrash reports whether the mailbox a copy is in has a Trash.
+func mcpHasTrash(ctx context.Context, db *storage.DB, c storage.MessageCopy) (bool, error) {
+	folderID, _, err := db.FolderIDByRoleNear(ctx, c.AccountID, c.FolderID, "trash")
+	var missing *storage.SharedFolderMissingError
+	if errors.As(err, &missing) {
+		return false, nil
+	}
+	return folderID != "", err
+}
+
+// mcpTrashTargets finds what delete_messages moves: of each message the copy
+// in the account's own mailbox, or else in a shared one. It refuses them all
+// when that mailbox's Trash has one already, or when it has no Trash.
+func (h *Handler) mcpTrashTargets(ctx context.Context, userID string, in mcpMessagesIn) ([]messageBulkTarget, error) {
+	var targets []messageBulkTarget
+	var inTrash, noTrash []string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		for _, messageID := range in.MessageIDs {
+			id, copies, err := mcpMessageCopies(ctx, db, userID, messageID)
+			if err != nil {
+				return err
+			}
+			from, target := copies[0], messageBulkTarget{ID: strconv.FormatInt(id, 10), Thread: in.Thread, FolderID: copies[0].FolderID}
+			hasTrash, err := mcpHasTrash(ctx, db, from)
+			if err != nil {
+				return err
+			}
+			switch {
+			case slices.ContainsFunc(copies, func(c storage.MessageCopy) bool { return mcpInTrash(c) && c.SharedMailbox == from.SharedMailbox }):
+				inTrash = append(inTrash, target.ID)
+			case !hasTrash:
+				noTrash = append(noTrash, target.ID)
+			default:
+				targets = append(targets, target)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	named := map[string]bool{}
-	for _, target := range resolved {
-		if len(target.Infos) > 0 && target.Infos[0].FolderRole == "trash" && !named[target.Target.ID] {
-			named[target.Target.ID] = true
-			ids = append(ids, target.Target.ID)
-		}
+	var why []string
+	if len(inTrash) > 0 {
+		why = append(why, "already in Trash: "+strings.Join(inTrash, ", "))
 	}
-	return ids, nil
+	if len(noTrash) > 0 {
+		why = append(why, "in a mailbox that has no Trash: "+strings.Join(noTrash, ", "))
+	}
+	if len(why) > 0 {
+		return nil, fmt.Errorf("nothing was moved: leave out the messages below, or if the user wants them gone for good, use delete_messages_for_good. Messages %s", strings.Join(why, "; "))
+	}
+	return targets, nil
+}
+
+// mcpForGoodTargets finds what delete_messages_for_good deletes: of each
+// message the copy in Trash, or one in a mailbox that has no Trash. It refuses
+// them all when one has another subject, could go to Trash, or would take the
+// message from another folder too.
+func (h *Handler) mcpForGoodTargets(ctx context.Context, userID string, messages []mcpNamedMessage) ([]messageBulkTarget, error) {
+	var targets []messageBulkTarget
+	var misnamed, notInTrash, severalFolders, syncing []string
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		for _, message := range messages {
+			id, copies, err := mcpMessageCopies(ctx, db, userID, message.MessageID)
+			if err != nil {
+				return err
+			}
+			from, target := copies[0], messageBulkTarget{ID: strconv.FormatInt(id, 10)}
+			if mcpShownSubject(message.Subject) != mcpShownSubject(from.Subject) {
+				misnamed = append(misnamed, target.ID)
+				continue
+			}
+			if i := slices.IndexFunc(copies, mcpInTrash); i >= 0 {
+				from = copies[i]
+			} else if hasTrash, err := mcpHasTrash(ctx, db, from); err != nil {
+				return err
+			} else if hasTrash {
+				notInTrash = append(notInTrash, target.ID)
+				continue
+			}
+			if from.OneEmail {
+				folders := []string{from.FolderName}
+				for _, c := range copies {
+					if c.CopyID == from.CopyID && c.FolderID != from.FolderID {
+						folders = append(folders, c.FolderName)
+					}
+				}
+				severalFolders = append(severalFolders, target.ID+" ("+strings.Join(folders, ", ")+")")
+				continue
+			}
+			if from.Unsynced {
+				syncing = append(syncing, target.ID)
+				continue
+			}
+			target.FolderID = from.FolderID
+			targets = append(targets, target)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(misnamed) > 0 {
+		// The right subject isn't given: a token may organize mail without
+		// being allowed to read it.
+		return nil, fmt.Errorf("nothing was deleted: the subject given isn't the message's own. Look it up again for messages %s", strings.Join(misnamed, ", "))
+	}
+	if len(notInTrash) > 0 {
+		return nil, fmt.Errorf("nothing was deleted: use delete_messages, which moves mail to Trash, for the messages not in Trash: %s", strings.Join(notInTrash, ", "))
+	}
+	if len(severalFolders) > 0 {
+		return nil, fmt.Errorf("nothing was deleted: on this mail server each of these messages is one email in several folders, and deleting it for good would take it from all of them. If the user wants that, they can first open each of its other folders in Gofer and move it from there to the first folder named here, then call again. Messages %s", strings.Join(severalFolders, "; "))
+	}
+	if len(syncing) > 0 {
+		return nil, fmt.Errorf("nothing was deleted: try again in a moment, as these messages are still being synced: %s", strings.Join(syncing, ", "))
+	}
+	return targets, nil
+}
+
+// mcpShownSubject is a subject on one line, as clients show it. Some
+// providers' mail without one is saved with i18n.NoSubject, some with nothing.
+func mcpShownSubject(subject string) string {
+	if subject = strings.Join(strings.Fields(subject), " "); subject != "" {
+		return subject
+	}
+	return i18n.NoSubject
+}
+
+// mcpStillIn lists the folders that have the messages of targets.
+func (h *Handler) mcpStillIn(ctx context.Context, userID string, targets []messageBulkTarget) ([]mcpMessageFolder, error) {
+	var folders []mcpMessageFolder
+	err := h.withMCPStore(ctx, func(db *storage.DB) error {
+		for _, target := range messageBulkTargets(messageBulkRequest{Targets: targets}) {
+			id, err := strconv.ParseInt(target.ID, 10, 64)
+			if err != nil {
+				return err
+			}
+			copies, err := mcpReachableCopies(ctx, db, userID, id)
+			if err != nil {
+				return err
+			}
+			for _, c := range copies {
+				folders = append(folders, mcpMessageFolder{MessageID: target.ID, FolderID: c.FolderID, Folder: c.FolderName, SharedMailbox: c.SharedMailbox})
+			}
+		}
+		return nil
+	})
+	return folders, err
+}
+
+// mcpDelete runs the delete action on messages found in the folders targets
+// name: all of them, or none when one has left its folder since.
+func (h *Handler) mcpDelete(ctx context.Context, targets []messageBulkTarget, forGood bool) (mcpChangeOut, error) {
+	return h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: forGood, AllOrNone: true})
 }
 
 // mcpChange runs one of the message actions of the web app's selection bar.
@@ -202,7 +383,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Read == nil && in.Starred == nil {
@@ -245,7 +426,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if strings.TrimSpace(in.FolderID) == "" {
@@ -269,7 +450,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.Unarchive {
@@ -280,34 +461,59 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			return nil, out, err
 		})
 
-	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Delete messages", Annotations: destructive,
-		Description: "Move messages to Trash. Deleting also calls off a send still waiting on the message, and the result says how many sends were canceled (sends_canceled), were already being sent and could not be called back (sends_sending), or were canceled but may have gone out earlier (sends_uncertain). Deleting for good, with permanent or for messages already in Trash, cannot be undone and needs confirm: true once the user agreed."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages", Title: "Move messages to Trash", Annotations: organize,
+		Description: "Move messages to Trash, all of them or none: it refuses when one is already in Trash or its mailbox has no Trash. Only delete_messages_for_good deletes those. Of a message in several folders only one copy moves, the Inbox's first. With thread, the conversation's messages in the same folder go too. It also calls off a send still waiting on the message, and the result says how many sends were canceled (sends_canceled), were already being sent and could not be called back (sends_sending), or were canceled but may have gone out earlier (sends_uncertain)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpMessagesIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			targets, err := mcpTargets(in.mcpMessagesIn)
+			targets, err := mcpTargets(in)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if in.Permanent && !in.Confirm {
-				return nil, mcpChangeOut{}, errors.New("deleting for good cannot be undone: ask the user, then call again with confirm: true")
+			targets, err = h.mcpTrashTargets(ctx, userID, in)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			out, err := h.mcpDelete(ctx, targets, false)
+			return nil, out, err
+		})
+
+	mcp.AddTool(server, &mcp.Tool{Name: "delete_messages_for_good", Title: "Delete messages for good", Annotations: destructive,
+		Description: "Delete messages that are in Trash, or in a mailbox that has no Trash, for good; use delete_messages for any other. It cannot be undone and needs confirm: true once the user agreed. Give each message's subject with its ID: a wrong one refuses the whole call. Only the copy in Trash goes, except on Gmail, where the message goes from every folder: still_in in the result names the folders that still have the message, so tell the user. It calls off sends still waiting on the messages, counted in the result as delete_messages does."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteForGoodIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if len(in.Messages) == 0 {
+				return nil, mcpChangeOut{}, errors.New("messages is required")
+			}
+			if len(in.Messages) > mcpMostMessages {
+				return nil, mcpChangeOut{}, errMCPTooManyMessages
 			}
 			if !in.Confirm {
-				inTrash, err := h.mcpMessagesInTrash(ctx, targets)
-				if err != nil {
-					return nil, mcpChangeOut{}, err
-				}
-				if len(inTrash) > 0 {
-					return nil, mcpChangeOut{}, fmt.Errorf("messages %s are already in Trash, so deleting them is for good and cannot be undone: ask the user, then call again with confirm: true", strings.Join(inTrash, ", "))
-				}
+				return nil, mcpChangeOut{}, errors.New("deleting for good cannot be undone: ask the user, then call again with confirm: true")
 			}
-			out, err := h.mcpChange(ctx, "/api/messages/delete", messageBulkRequest{Targets: targets, ForGood: in.Permanent, Permanent: in.Permanent})
-			return nil, out, err
+			targets, err := h.mcpForGoodTargets(ctx, userID, in.Messages)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			out, err := h.mcpDelete(ctx, targets, true)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			// The messages are gone by now, so this can't fail the call.
+			if folders, err := h.mcpStillIn(ctx, userID, targets); err != nil {
+				out.Result["still_in_error"] = "the messages were deleted, but Gofer could not check which other folders still have them"
+			} else if len(folders) > 0 {
+				out.Result["still_in"] = folders
+			}
+			return nil, out, nil
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "mark_spam", Title: "Mark as spam", Annotations: organize,
@@ -321,7 +527,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			// A JMAP server learns from a keyword Gofer sets on every copy.
+			if err := h.mcpCheckEveryCopy(ctx, userID, targets, "marking spam tells the mail server about every copy of a message. Move it to the Spam folder instead", func(info storage.MessageMutationInfo) bool {
+				return info.AccountProvider == providers.ProviderJMAP
+			}); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if in.NotSpam {
@@ -343,11 +555,14 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckMessages(ctx, userID, in.MessageIDs, in.Thread); err != nil {
+			if err := h.mcpReachMessages(ctx, userID, targets); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if strings.TrimSpace(in.Tag) == "" {
 				return nil, mcpChangeOut{}, errors.New("tag is required")
+			}
+			if err := h.mcpCheckEveryCopy(ctx, userID, targets, "a tag goes on every copy of a message", func(storage.MessageMutationInfo) bool { return true }); err != nil {
+				return nil, mcpChangeOut{}, err
 			}
 			if in.Remove {
 				out, err := h.mcpChange(ctx, "/api/messages/unlabel", messageBulkRequest{Targets: targets, Label: in.Tag})
@@ -419,9 +634,17 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpSendOut{}, err
 			}
+			allows, err := h.mcpSenders(ctx, account)
+			if err != nil {
+				return nil, mcpSendOut{}, err
+			}
+			// To a limited token, an address of a mailbox it may not reach is
+			// anyone's: it isn't told apart by a different answer.
 			own := map[string]bool{}
 			for _, address := range append(ownAddresses(account, identities), from.CatchAll...) {
-				own[address] = true
+				if allows(address) {
+					own[address] = true
+				}
 			}
 			to, cc := mcpReplyRecipients(original, own, in.ReplyAll)
 			// Checked before anything is uploaded or queued, drafts included:
@@ -503,7 +726,11 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 				if err != nil {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
-				if mcpCheckSender(ctx, &accounts[0], send.EnvelopeFrom) != nil {
+				allows, err := h.mcpSenders(ctx, &accounts[0])
+				if err != nil {
+					return nil, mcpChangeOut{}, err
+				}
+				if !allows(send.EnvelopeFrom) {
 					return nil, mcpChangeOut{}, errors.New("no message being sent with that ID")
 				}
 			}
@@ -531,7 +758,7 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 
 func mcpFormatAddress(c models.Contact) string {
 	if strings.TrimSpace(c.Name) == "" || strings.EqualFold(c.Name, c.Email) {
-		return c.Email
+		return message.QuoteAddress(c.Email)
 	}
 	return (&mail.Address{Name: c.Name, Address: c.Email}).String()
 }
@@ -579,7 +806,8 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	}
 	// A token limited to some mailboxes may not even make Gofer download
 	// a message of another.
-	if err := h.mcpCheckMessage(ctx, userID, id); err != nil {
+	folderID, err := h.mcpMessageFolder(ctx, userID, id)
+	if err != nil {
 		return nil, nil, replySender{}, err
 	}
 	if err := h.mcpFetchBody(ctx, userID, id); err != nil {
@@ -591,7 +819,7 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	folderMailbox := ""
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
 		var err error
-		if email, err = db.GetEmailByIDForUser(ctx, strconv.FormatInt(id, 10), userID); err != nil || email == nil {
+		if email, err = mcpEmail(ctx, db, id, folderID, userID); err != nil || email == nil {
 			return err
 		}
 		if strings.TrimSpace(email.TextBody) == "" || email.TextBody == email.Preview {
@@ -624,7 +852,18 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 		return nil, nil, replySender{}, errors.New("the message's account is not available")
 	}
 	account := &accounts[0]
-	return email, account, replyFrom(account, identities, email, folderMailbox, domains), nil
+	allows, err := h.mcpSenders(ctx, account)
+	if err != nil {
+		return nil, nil, replySender{}, err
+	}
+	// The addresses of mailboxes out of reach are not the token's to answer
+	// from, also when the message was sent to one of them as well.
+	identities = slices.DeleteFunc(identities, func(identity models.Identity) bool { return !allows(identity.Email) })
+	from := replyFrom(account, identities, email, folderMailbox, domains)
+	if from.Address != "" && !allows(from.Address) {
+		from.Address = ""
+	}
+	return email, account, from, nil
 }
 
 // mcpReplyFrom sends a reply or forward as from says, unless the caller
@@ -683,7 +922,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 		// account comes first: the caller says which account's server
 		// sends it.
 		if from != "" {
-			return mcpSendOut{}, fmt.Errorf("no account or identity has the address %s (see list_accounts): give account_id to send as it through that account", in.From)
+			return mcpSendOut{}, mcpUnknownSender(in)
 		}
 		account = &accounts[0]
 	}
@@ -698,11 +937,19 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			}
 		}
 		if account == nil {
-			return mcpSendOut{}, errors.New("say which address to send from (from): this token may send only as its shared mailboxes")
+			return mcpSendOut{}, mcpUnknownSender(in)
 		}
 	}
 	if len(views.SendingAccounts([]models.Account{*account})) == 0 {
 		return mcpSendOut{}, fmt.Errorf("the account %s has no address to send from (see list_accounts)", account.Name)
+	}
+	allows, err := h.mcpSenders(ctx, account)
+	if err != nil {
+		return mcpSendOut{}, err
+	}
+	// Before anything else is said about the address.
+	if from != "" && !allows(from) {
+		return mcpSendOut{}, mcpUnknownSender(in)
 	}
 	form.Set("account_id", account.ID)
 	sender := account.Email
@@ -724,7 +971,7 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			form.Set("from_email", in.From)
 			form.Set("from_name", in.FromName)
 		}
-		sender = in.From
+		sender = strings.TrimSpace(in.From)
 	}
 	for key, values := range extra {
 		if key == "identity_id" && form.Get("identity_id") == "" && form.Get("from_email") == "" {
@@ -740,8 +987,8 @@ func (h *Handler) mcpCompose(ctx context.Context, userID string, in mcpComposeIn
 			form[key] = append(form[key], values...)
 		}
 	}
-	if err := mcpCheckSender(ctx, account, sender); err != nil {
-		return mcpSendOut{}, err
+	if !allows(sender) {
+		return mcpSendOut{}, mcpUnknownSender(in)
 	}
 	// Sending or saving over a draft changes it too, so a limited token may
 	// do it only to a draft of a mailbox it may reach.

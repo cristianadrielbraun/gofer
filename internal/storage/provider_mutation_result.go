@@ -42,7 +42,10 @@ func (db *DB) CompleteProviderMutation(ctx context.Context, m MessageMutation, s
 	if matches != 1 {
 		return ErrMessageMutationSuperseded
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=? AND m.account_id=? AND `+providerCopyOfRowSQL("m")+` AND COALESCE(m.internet_message_id,'')=? AND a.provider=? AND a.provider_account_id=? AND a.auth_method='oauth2' AND COALESCE(a.is_deleting,0)=0`, m.MessageID, m.AccountID, originalID, originalID, originalInternetID, m.ProviderType, subject).Scan(&matches); err != nil {
+	// A copy without an id was looked up for this change, and is still the
+	// same one while it has none. Another copy of the message can have one.
+	const unnamedCopy = `(?='' AND EXISTS (SELECT 1 FROM message_folder_state own WHERE own.message_id=m.id AND own.folder_id=? AND COALESCE(own.remote_message_id,'')=''))`
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM messages m JOIN accounts a ON a.id=m.account_id WHERE m.id=? AND m.account_id=? AND (`+providerCopyOfRowSQL("m")+` OR `+unnamedCopy+`) AND COALESCE(m.internet_message_id,'')=? AND a.provider=? AND a.provider_account_id=? AND a.auth_method='oauth2' AND COALESCE(a.is_deleting,0)=0`, m.MessageID, m.AccountID, originalID, originalID, originalID, m.FolderID, originalInternetID, m.ProviderType, subject).Scan(&matches); err != nil {
 		return err
 	}
 	if matches != 1 {

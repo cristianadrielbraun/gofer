@@ -234,6 +234,8 @@ func securityEventDetail(ctx context.Context, reason auth.AuthEventReason, succe
 		return i18n.T(ctx, "security.event.detail.system_initialization")
 	case auth.AuthEventReasonMethodNotAllowed:
 		return i18n.T(ctx, "security.event.detail.method_not_allowed")
+	case auth.AuthEventReasonPasskeyRequired:
+		return i18n.T(ctx, "security.event.detail.passkey_required")
 	default:
 		if success {
 			return i18n.T(ctx, "security.event.detail.completed")

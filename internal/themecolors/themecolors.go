@@ -49,6 +49,7 @@ var Groups = []Group{
 		{"primary", "Primary", "Main buttons, links and selection"},
 		{"primary-foreground", "Text on primary", ""},
 		{"ring", "Focus ring", "Outline around the focused control"},
+		{"unread", "Unread", "Unread messages in the mail list"},
 	}},
 	{"Secondary", []Variable{
 		{"secondary", "Secondary", "Secondary buttons and chips"},
@@ -94,6 +95,11 @@ var Groups = []Group{
 		{"brass", "Detail", "Small decorative details"},
 	}},
 }
+
+// Follows names the color a variable takes until it is changed. No style
+// defines such a variable, so it keeps following when the other one changes
+// (see --color-unread in input.css).
+var Follows = map[string]string{"unread": "primary"}
 
 var known = func() map[string]bool {
 	names := map[string]bool{}

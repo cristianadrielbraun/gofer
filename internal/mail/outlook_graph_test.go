@@ -689,6 +689,62 @@ func TestSyncOutlookGraphFolderKeepsSentCopyOfMailSentToOneself(t *testing.T) {
 	}
 }
 
+// Gofer files mail it sent in Sent before Outlook names the copy there, and a
+// sync first looks such ids up by the Message-ID. Mail sent to oneself is on
+// Outlook twice with one Message-ID: the Sent copy takes the id of the one in
+// Sent Items, whichever Outlook lists first.
+func TestOutlookGraphIDLookupKeepsToTheFolder(t *testing.T) {
+	sent := map[string]string{"id": "graph-sent", "internetMessageId": "<self@example.com>", "parentFolderId": "folder-sent"}
+	received := map[string]string{"id": "graph-received", "internetMessageId": "<self@example.com>", "parentFolderId": "folder-inbox"}
+	moved := map[string]string{"id": "graph-moved", "internetMessageId": "<self@example.com>", "parentFolderId": "folder-projects"}
+	for _, tc := range []struct {
+		name  string
+		found []map[string]string
+		want  string
+	}{
+		{"received copy listed first", []map[string]string{received, sent}, "graph-sent"},
+		{"sent copy listed first", []map[string]string{sent, received}, "graph-sent"},
+		{"only copy, moved outside Gofer", []map[string]string{moved}, "graph-moved"},
+		{"two copies elsewhere", []map[string]string{received, moved}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := newLabelSyncTestDB(t)
+			seedOutlookGraphFolder(t, ctx, db)
+			if err := db.UpsertFolders(ctx, []storage.UpsertFolderInput{{
+				ID: "acc_sent", AccountID: "acc", RemoteID: "Sent Items", ProviderRemoteID: "folder-sent", Name: "Sent Items", Role: "sent", Selectable: true,
+			}}); err != nil {
+				t.Fatalf("UpsertFolders() error = %v", err)
+			}
+			if err := db.UpsertSyncMessages(ctx, []storage.SyncMessage{{
+				AccountID: "acc", FolderID: "acc_sent", MessageID: "<self@example.com>", Subject: "Packing list", FromEmail: "user@example.com", DateSent: time.Now(), IsRead: true,
+			}}); err != nil {
+				t.Fatalf("UpsertSyncMessages() error = %v", err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/me/messages" {
+					t.Errorf("unexpected Graph request %s %s", r.Method, r.URL.String())
+				}
+				top, _ := strconv.Atoi(r.URL.Query().Get("$top"))
+				_ = json.NewEncoder(w).Encode(map[string]any{"value": tc.found[:min(top, len(tc.found))]})
+			}))
+			defer server.Close()
+			previousBaseURL := outlookGraphBaseURL
+			outlookGraphBaseURL = server.URL
+			t.Cleanup(func() { outlookGraphBaseURL = previousBaseURL })
+
+			NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{}).backfillOutlookGraphMessageIDs(ctx, "acc", "graph-token", 250)
+			var got string
+			if err := db.Read().QueryRowContext(ctx, `SELECT COALESCE(remote_message_id, '') FROM message_folder_state WHERE folder_id = 'acc_sent'`).Scan(&got); err != nil {
+				t.Fatalf("query id: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("id of the Sent copy = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSyncOutlookGraphFolderDoesNotPruneOrCheckpointBeforeDeltaLink(t *testing.T) {
 	ctx := context.Background()
 	db := newLabelSyncTestDB(t)

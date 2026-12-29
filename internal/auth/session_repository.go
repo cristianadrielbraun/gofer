@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/policy"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
 var ErrSessionNotActive = errors.New("session is not active")
@@ -441,6 +442,9 @@ func (m *Manager) RevokeOtherSessions(ctx context.Context, userID, currentSessio
 	if err != nil {
 		return 0, err
 	}
+	if _, err := storage.EndOtherWebPush(ctx, tx, userID, currentSessionID); err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -582,6 +586,9 @@ func (m *Manager) RotateSession(ctx context.Context, currentToken, userAgent str
 		); err != nil {
 			return err
 		}
+		if err := storage.KeepWebPushForSession(ctx, tx, current.ID, id); err != nil {
+			return err
+		}
 		rotated = &Session{
 			ID:                   id,
 			UserID:               current.UserID,
@@ -609,7 +616,15 @@ func (m *Manager) RotateSession(ctx context.Context, currentToken, userAgent str
 func (m *Manager) CleanupExpiredSessions(ctx context.Context) error {
 	now := m.clock.Now().UTC()
 	revokedBefore := now.Add(-sessionRevokedRetention)
-	_, err := m.db.Write().ExecContext(ctx, `
+	tx, err := m.db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := storage.DeleteEndedWebPush(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM sessions
 		WHERE id IN (
 			SELECT id FROM sessions
@@ -617,8 +632,10 @@ func (m *Manager) CleanupExpiredSessions(ctx context.Context) error {
 			   OR (revoked_at IS NOT NULL AND revoked_at <= ?)
 			ORDER BY COALESCE(revoked_at, idle_expires_at, absolute_expires_at), id
 			LIMIT ?
-		)`, now, now, revokedBefore, sessionCleanupBatchSize)
-	return err
+		)`, now, now, revokedBefore, sessionCleanupBatchSize); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nullableSessionTime(value *time.Time) any {

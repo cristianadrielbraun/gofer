@@ -131,6 +131,16 @@ func TestAdminAPIChangesPeople(t *testing.T) {
 	if response, body := apiSend(t, stack, http.MethodPost, "/users/alex.rowe/sign-out", token, ""); response.Code != http.StatusOK || body["changed"] != false || body["sessions_ended"] != float64(0) {
 		t.Fatalf("sign out someone with no sessions = %d %v", response.Code, body)
 	}
+	var alex string
+	if err := db.Read().QueryRowContext(t.Context(), `SELECT id FROM users WHERE username = 'alex.rowe'`).Scan(&alex); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.CreateMCPToken(t.Context(), storage.MCPTokenInput{UserID: alex, Name: "Laptop", Scopes: []string{"mail.read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if response, body := apiSend(t, stack, http.MethodPost, "/users/alex.rowe/sign-out", token, ""); response.Code != http.StatusOK || body["changed"] != true || body["sessions_ended"] != float64(0) {
+		t.Fatalf("sign out someone with only an AI access token = %d %v", response.Code, body)
+	}
 
 	response, body = apiSend(t, stack, http.MethodPost, "/users/alex.rowe/require-password-change", token, "")
 	password, _ := body["data"].(map[string]any)["password"].(map[string]any)

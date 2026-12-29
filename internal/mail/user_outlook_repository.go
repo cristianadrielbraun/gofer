@@ -17,6 +17,7 @@ import (
 type outlookSyncRepository interface {
 	gmailSyncRepository
 	ListProviderMessageIDBackfillCandidates(ctx context.Context, accountID string, limit int) ([]storage.ProviderMessageIDBackfillCandidate, error)
+	SetFolderCopyProviderID(ctx context.Context, messageID int64, folderID, providerMessageID string) error
 	HasProviderFolderMessagesMissingSender(ctx context.Context, accountID, folderID string) (bool, error)
 	KnownProviderFolderCopies(ctx context.Context, accountID, folderID string, providerMessageIDs []string) (map[string]bool, error)
 	StartProviderFolderBaseline(ctx context.Context, folderID string) error
@@ -57,6 +58,12 @@ func (o *SyncOrchestrator) setOutlookFolderError(ctx context.Context, folderID s
 func (r *userIMAPScope) SaveLabelSyncCursor(ctx context.Context, accountID, providerType, scope, cursor string) error {
 	return r.call(ctx, func(db *storage.DB) error {
 		return db.SaveLabelSyncCursor(ctx, accountID, providerType, scope, cursor)
+	})
+}
+
+func (r *userIMAPScope) SetFolderCopyProviderID(ctx context.Context, messageID int64, folderID, providerMessageID string) error {
+	return r.call(ctx, func(db *storage.DB) error {
+		return db.SetFolderCopyProviderID(ctx, messageID, folderID, providerMessageID)
 	})
 }
 

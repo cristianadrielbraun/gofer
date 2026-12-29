@@ -70,6 +70,9 @@ func (m *Manager) authenticateOIDCIdentity(ctx context.Context, claims *OIDCIDTo
 	if errors.Is(err, ErrSignInMethodNotAllowed) {
 		return nil, nil, federatedLoginError(FederatedLoginFailureMethodNotAllowed)
 	}
+	if errors.Is(err, ErrPasskeySignInRequired) {
+		return nil, nil, federatedLoginError(FederatedLoginFailurePasskeyRequired)
+	}
 	if err != nil {
 		return nil, nil, federatedLoginError(FederatedLoginFailurePolicyCompletion)
 	}

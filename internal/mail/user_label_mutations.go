@@ -185,7 +185,7 @@ func (s *UserIMAP) applyUserLabelMutation(ctx context.Context, scope *userIMAPSc
 			return err
 		}
 		if resolvedID == "" {
-			resolvedID, err = resolveUserProviderMutationID(ctx, scope.config.Provider, info.InternetMessageID, request)
+			resolvedID, err = resolveUserProviderMutationID(ctx, scope.config.Provider, info.InternetMessageID, "", nil, request)
 			if err != nil {
 				return err
 			}

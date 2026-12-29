@@ -355,7 +355,7 @@ func TestSessionRevocationCommitsExactTargetAndPrintsSecretFreeCount(t *testing.
 	if code := Run(t.Context(), args, databasePath, &stdout, &stderr); code != 0 {
 		t.Fatalf("Run(sessions revoke) code = %d stderr=%q", code, stderr.String())
 	}
-	expected := "user_id: \"disabled-user\"\nrevoked_sessions: 1\n"
+	expected := "user_id: \"disabled-user\"\nrevoked_sessions: 1\nrevoked_ai_access: 0\n"
 	if stdout.String() != expected || stderr.Len() != 0 {
 		t.Fatalf("session revocation output = stdout:%q stderr:%q", stdout.String(), stderr.String())
 	}

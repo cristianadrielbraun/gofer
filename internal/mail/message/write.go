@@ -8,10 +8,12 @@ import (
 	"mime"
 	"net/mail"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	gomessage "github.com/emersion/go-message"
 	gomail "github.com/emersion/go-message/mail"
@@ -507,13 +509,52 @@ func FormatAddress(name, address string) string {
 	if address == "" {
 		return ""
 	}
-	if name == "" || strings.EqualFold(name, address) {
+	named := name != "" && !strings.EqualFold(name, address)
+	address = QuoteAddress(address)
+	if !named {
 		return address
 	}
 	if strings.ContainsAny(name, `()<>[]:;@\,."`) {
 		name = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(name) + `"`
 	}
 	return name + " <" + address + ">"
+}
+
+// QuoteAddress writes an address the way an address list and an SMTP command
+// need it. Parsing an address drops the quotes around the part before the
+// "@", and without them "ana, sam"@example.com reads as two addresses. They
+// are put back when that part needs them, and an address that has them is
+// left as it is. So are one without an "@" and one with a control character,
+// which no address may have.
+func QuoteAddress(address string) string {
+	at := strings.LastIndex(address, "@")
+	if at <= 0 || strings.ContainsFunc(address, unicode.IsControl) || quotedLocalPart.MatchString(address[:at]) {
+		return address
+	}
+	quoted := (&mail.Address{Address: address}).String()
+	return strings.TrimSuffix(strings.TrimPrefix(quoted, "<"), ">")
+}
+
+// quotedLocalPart matches what stands before the "@" when it is one quoted
+// string already.
+var quotedLocalPart = regexp.MustCompile(`^"(?:[^"\\]|\\.)*"$`)
+
+// EnvelopeAddress writes an address for the envelope of a message, such as
+// SMTP's RCPT TO, which holds it between "<" and ">". It is quoted as
+// QuoteAddress does, except when only its dots ask for it: some providers
+// have addresses such as "alex..field@example.com" and know them without
+// quotes. An address that could end the brackets early, and so name someone
+// else or add to the command, is an error.
+func EnvelopeAddress(address string) (string, error) {
+	quoted := address
+	at := max(strings.LastIndex(address, "@"), 0)
+	if undotted := strings.ReplaceAll(address[:at], ".", "") + address[at:]; QuoteAddress(undotted) != undotted {
+		quoted = QuoteAddress(address)
+	}
+	if strings.ContainsFunc(quoted, unicode.IsControl) || strings.ContainsAny(quoted[strings.LastIndex(quoted, "@")+1:], " <>") {
+		return "", fmt.Errorf("mail can't be sent with the address %q", address)
+	}
+	return quoted, nil
 }
 
 // ParseDraftAddressList reads the addresses of a draft, which may still hold

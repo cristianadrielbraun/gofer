@@ -373,22 +373,30 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 		}
 		return
 	}
-	replyErr := w.h.runUserCalendarReplyFollowups(ctx, job.owner, job.account)
+	replyErr := calendarStep("calendar replies", func() error {
+		return w.h.runUserCalendarReplyFollowups(ctx, job.owner, job.account)
+	})
 	w.report(ctx, "finish accepted replies", replyErr)
 	if ctx.Err() != nil {
 		return
 	}
-	cleanupErr := w.h.runUserCalendarMeetingCleanup(ctx, job.owner, job.account)
+	cleanupErr := calendarStep("calendar meeting cleanup", func() error {
+		return w.h.runUserCalendarMeetingCleanup(ctx, job.owner, job.account)
+	})
 	w.report(ctx, "clean temporary meetings", cleanupErr)
 	if ctx.Err() != nil {
 		return
 	}
-	incomingErr := w.h.runUserCalendarIncoming(ctx, job.owner, job.account)
+	incomingErr := calendarStep("calendar incoming replies", func() error {
+		return w.h.runUserCalendarIncoming(ctx, job.owner, job.account)
+	})
 	w.report(ctx, "apply verified guest replies", incomingErr)
 	if ctx.Err() != nil {
 		return
 	}
-	invitationErr := w.h.runUserCalendarInvitations(ctx, job.owner, job.account)
+	invitationErr := calendarStep("calendar invitations from email", func() error {
+		return w.h.runUserCalendarInvitations(ctx, job.owner, job.account)
+	})
 	w.report(ctx, "add invitations from email", invitationErr)
 	if ctx.Err() != nil {
 		return
@@ -405,7 +413,9 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 	online := w.h.userIMAP.OwnerOnline(job.owner)
 	var checkErr error
 	if online && !forced {
-		checkErr = w.h.checkUserCalendarChanges(ctx, job.owner, job.account, start, end)
+		checkErr = calendarStep("calendar check", func() error {
+			return w.h.checkUserCalendarChanges(ctx, job.owner, job.account, start, end)
+		})
 		w.report(ctx, "check for changes", checkErr)
 		if ctx.Err() != nil {
 			return
@@ -415,7 +425,10 @@ func (w *userCalendarWorkers) process(parent context.Context, job userCalendarJo
 	if !errors.Is(syncErr, errCalendarAccountNotConfigured) {
 		w.report(ctx, "refresh account", syncErr)
 		if w.h.userAccountHasProviderCalendar(ctx, job.owner, job.account) && w.h.calendarListDue(job.account, time.Now(), calendarSourceGone(checkErr) || calendarSourceGone(syncErr)) {
-			_, listErr := w.h.runUserCalendarDiscovery(ctx, job.owner, job.account, nil, nil, true)
+			listErr := calendarStep("calendar list", func() error {
+				_, err := w.h.runUserCalendarDiscovery(ctx, job.owner, job.account, nil, nil, true)
+				return err
+			})
 			w.report(ctx, "refresh calendar list", listErr)
 		}
 	}
