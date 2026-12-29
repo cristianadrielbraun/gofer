@@ -83,7 +83,7 @@ func adminAuditSentence(ctx context.Context, record audit.Record) string {
 	case "user.session_signed_out":
 		agent, _ := record.Metadata["user_agent"].(string)
 		args = append(args, "client", ClientLabel(ctx, agent))
-	case "user.mail_login_on", "user.mail_login_off":
+	case "user.mail_login_on", "user.mail_login_off", "user.invited_with_mail", "invitation.mail_account":
 		args = append(args, "address", fmt.Sprint(record.Metadata["address"]), "server", fmt.Sprint(record.Metadata["server"]))
 	case "security.mail_login_server_added", "security.mail_login_server_changed", "security.mail_login_server_removed":
 		args = append(args, "server", fmt.Sprint(record.Metadata["server"]))

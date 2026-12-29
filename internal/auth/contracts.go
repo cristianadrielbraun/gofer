@@ -184,6 +184,12 @@ const (
 	// AuthEventReasonMailAccountChanged: the login account is gone, or isn't
 	// on the server or under the username it was turned on for.
 	AuthEventReasonMailAccountChanged AuthEventReason = "mail_account_changed"
+	// AuthEventReasonMailServerNotApproved: they were set up with their mail
+	// account, and no mail server is approved for its address now.
+	AuthEventReasonMailServerNotApproved AuthEventReason = "mail_server_not_approved"
+	// AuthEventReasonMailAccountNotAllowed: the allowed mail lists refuse the
+	// mail account they were set up with.
+	AuthEventReasonMailAccountNotAllowed AuthEventReason = "mail_account_not_allowed"
 )
 
 type SecurityTransition string

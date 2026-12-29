@@ -288,6 +288,74 @@ document.addEventListener('change', function(event) {
   })
 })
 
+// How an invited person joins: the mail account's fields and notes show for
+// the mail account, and a link's for a link. The address shows the mail server
+// approved for its domain, and suggests the Gofer username while nobody has
+// typed another.
+;(function () {
+  function show(element, shown) {
+    if (element) element.hidden = !shown
+  }
+
+  function domainOf(address) {
+    return address.slice(address.lastIndexOf('@') + 1).trim().toLowerCase()
+  }
+
+  // While the address is being typed its domain is still incomplete, so only
+  // a finished one is said to have no server.
+  function showServer(form, input, finished) {
+    var domain = input.value.indexOf('@') < 0 ? '' : domainOf(input.value)
+    var approved = false
+    form.querySelectorAll('[data-admin-invitation-mail-server]').forEach(function (line) {
+      var matches = domain !== '' && line.getAttribute('data-admin-invitation-mail-server') === domain
+      show(line, matches)
+      if (matches) approved = true
+    })
+    show(form.querySelector('[data-admin-invitation-no-mail-server]'), finished && domain !== '' && !approved)
+    show(form.querySelector('[data-admin-invitation-mail-domains]'), !approved)
+  }
+
+  function suggestUsername(form, input) {
+    var username = form.querySelector('[data-admin-invitation-username]')
+    if (!username) return
+    var suggested = username.getAttribute('data-admin-invitation-suggested') || ''
+    if (username.value !== '' && username.value !== suggested) return
+    var at = input.value.lastIndexOf('@')
+    var name = (at < 0 ? input.value : input.value.slice(0, at)).trim().toLowerCase().split('+')[0]
+    // Only what the username may contain (see the text below its field).
+    name = name.replace(/[^a-z0-9._-]/g, '').slice(0, 32).replace(/^[._-]+|[._-]+$/g, '')
+    username.value = name
+    username.setAttribute('data-admin-invitation-suggested', name)
+  }
+
+  document.addEventListener('change', function (event) {
+    var control = event.target
+    if (!control || !control.matches) return
+    var form = control.closest('form')
+    if (!form) return
+    if (control.matches('[data-admin-invitation-join]')) {
+      form.querySelectorAll('[data-admin-invitation-join-when]').forEach(function (part) {
+        show(part, part.getAttribute('data-admin-invitation-join-when') === control.value)
+      })
+      form.querySelector('[data-admin-invitation-address]').required = control.value === 'mail'
+    } else if (control.matches('[data-admin-invitation-address]')) {
+      showServer(form, control, true)
+    }
+  })
+
+  document.addEventListener('input', function (event) {
+    var input = event.target
+    if (!input || !input.matches || !input.matches('[data-admin-invitation-address]')) return
+    var form = input.closest('form')
+    if (!form) return
+    // What was wrong is about the address that was sent.
+    show(form.querySelector('[data-admin-invitation-address-error]'), false)
+    input.removeAttribute('aria-invalid')
+    showServer(form, input, false)
+    suggestUsername(form, input)
+  })
+})()
+
 // An administrator's role fields offer groups only for a role that can be
 // limited to some: the others always cover everyone.
 document.addEventListener('change', function(event) {

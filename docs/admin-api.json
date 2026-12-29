@@ -2067,7 +2067,8 @@
                     "enum": [
                       "active",
                       "expired",
-                      "revoked"
+                      "revoked",
+                      "mail"
                     ]
                   },
                   "expires_at": {
@@ -2210,7 +2211,8 @@
                     "enum": [
                       "active",
                       "expired",
-                      "revoked"
+                      "revoked",
+                      "mail"
                     ]
                   },
                   "expires_at": {

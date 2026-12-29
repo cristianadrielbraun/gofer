@@ -83,13 +83,14 @@ func (m *Manager) MailLoginAccount(ctx context.Context, userID, accountID string
 }
 
 // MailLoginAddressTaken reports whether address already signs someone other
-// than userID in.
+// than userID in, or will once they first sign in with it.
 func (m *Manager) MailLoginAddressTaken(ctx context.Context, userID, address string) (bool, error) {
 	return mailLoginAddressTaken(ctx, m.db.Read(), userID, address)
 }
 
 func mailLoginAddressTaken(ctx context.Context, queryer authenticationPolicyQueryer, userID, address string) (taken bool, err error) {
-	if err := queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins WHERE address_normalized = ? AND user_id <> ?)`,
+	if err := queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins WHERE address_normalized = ?1 AND user_id <> ?2)
+			OR EXISTS(SELECT 1 FROM mail_login_setups WHERE address_normalized = ?1 AND user_id <> ?2)`,
 		normalizeLoginIdentifier(address), userID).Scan(&taken); err != nil {
 		return false, fmt.Errorf("check whose login account has the address: %w", err)
 	}
@@ -104,12 +105,12 @@ func (m *Manager) MailLoginAllowed(ctx context.Context, userID string) (bool, er
 }
 
 // AnyMailLogin reports whether anyone on this server signs in with a mail
-// account.
+// account, or was set up to.
 func (m *Manager) AnyMailLogin(ctx context.Context) (any bool, err error) {
 	if !m.HasMailLogin() {
 		return false, nil
 	}
-	if err := m.db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins)`).Scan(&any); err != nil {
+	if err := m.db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins) OR EXISTS(SELECT 1 FROM mail_login_setups)`).Scan(&any); err != nil {
 		return false, fmt.Errorf("check for login accounts: %w", err)
 	}
 	return any, nil
@@ -220,17 +221,13 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO mail_logins (user_id, account_id, address, address_normalized, provider, username,
-				imap_host, imap_port, imap_tls_mode, jmap_session_url, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(user_id) DO UPDATE SET account_id = excluded.account_id, address = excluded.address,
-				address_normalized = excluded.address_normalized, provider = excluded.provider, username = excluded.username,
-				imap_host = excluded.imap_host, imap_port = excluded.imap_port, imap_tls_mode = excluded.imap_tls_mode,
-				jmap_session_url = excluded.jmap_session_url, created_at = excluded.created_at, last_used_at = NULL`,
-			login.UserID, login.AccountID, login.Address, normalizeLoginIdentifier(login.Address), login.Provider, login.Username,
-			login.IMAPHost, login.IMAPPort, login.IMAPTLSMode, login.JMAPSessionURL, now); err != nil {
-			return fmt.Errorf("turn the login account on: %w", err)
+		if err := saveMailLogin(ctx, tx, login, now); err != nil {
+			return err
+		}
+		// Someone whose first sign-in with another mail account didn't finish
+		// has this one now.
+		if _, err := removeMailLoginSetup(ctx, tx, login.UserID); err != nil {
+			return err
 		}
 		if previous != nil && previous.AccountID != login.AccountID {
 			if change.EndedSessions, err = endMailLoginSessions(ctx, tx, login.UserID, "", options.ActorUserID, now); err != nil {
@@ -243,6 +240,23 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 		return nil, err
 	}
 	return change, nil
+}
+
+// saveMailLogin makes login its owner's login account, in place of any other.
+func saveMailLogin(ctx context.Context, tx *sql.Tx, login MailLogin, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO mail_logins (user_id, account_id, address, address_normalized, provider, username,
+			imap_host, imap_port, imap_tls_mode, jmap_session_url, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET account_id = excluded.account_id, address = excluded.address,
+			address_normalized = excluded.address_normalized, provider = excluded.provider, username = excluded.username,
+			imap_host = excluded.imap_host, imap_port = excluded.imap_port, imap_tls_mode = excluded.imap_tls_mode,
+			jmap_session_url = excluded.jmap_session_url, created_at = excluded.created_at, last_used_at = NULL`,
+		login.UserID, login.AccountID, login.Address, normalizeLoginIdentifier(login.Address), login.Provider, login.Username,
+		login.IMAPHost, login.IMAPPort, login.IMAPTLSMode, login.JMAPSessionURL, now); err != nil {
+		return fmt.Errorf("turn the login account on: %w", err)
+	}
+	return nil
 }
 
 // ClearAdministratorUserMailLogin turns someone's login account off and

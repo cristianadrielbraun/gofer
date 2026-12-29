@@ -214,7 +214,11 @@ type ApprovedMailLoginServer struct {
 	MailLoginServer
 	// People is how many people sign in with an address of the domain,
 	// wherever their login account is.
-	People    int
+	People int
+	// Waiting is how many people were set up with an address of the domain
+	// and haven't signed in with it yet. They need the server: without one
+	// approved, they can't.
+	Waiting   int
 	UpdatedAt time.Time
 }
 
@@ -233,7 +237,8 @@ func (m *Manager) ListMailLoginServers(ctx context.Context, actorUserID, actorSe
 	}
 	rows, err := m.db.Read().QueryContext(ctx, `
 		SELECT `+mailLoginServerColumns+`, updated_at,
-			(SELECT COUNT(*) FROM mail_logins WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain)
+			(SELECT COUNT(*) FROM mail_logins WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain),
+			(SELECT COUNT(*) FROM mail_login_setups WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain)
 		FROM mail_login_servers ORDER BY domain`)
 	if err != nil {
 		return nil, fmt.Errorf("list the mail servers people sign in with: %w", err)
@@ -242,8 +247,26 @@ func (m *Manager) ListMailLoginServers(ctx context.Context, actorUserID, actorSe
 	var servers []ApprovedMailLoginServer
 	for rows.Next() {
 		var server ApprovedMailLoginServer
-		if err := rows.Scan(append(server.scanInto(), &server.UpdatedAt, &server.People)...); err != nil {
+		if err := rows.Scan(append(server.scanInto(), &server.UpdatedAt, &server.People, &server.Waiting)...); err != nil {
 			return nil, fmt.Errorf("read a mail server people sign in with: %w", err)
+		}
+		servers = append(servers, server)
+	}
+	return servers, rows.Err()
+}
+
+// MailLoginServers are the approved mail servers by domain.
+func (m *Manager) MailLoginServers(ctx context.Context) ([]MailLoginServer, error) {
+	rows, err := m.db.Read().QueryContext(ctx, `SELECT `+mailLoginServerColumns+` FROM mail_login_servers ORDER BY domain`)
+	if err != nil {
+		return nil, fmt.Errorf("list the approved mail servers: %w", err)
+	}
+	defer rows.Close()
+	var servers []MailLoginServer
+	for rows.Next() {
+		var server MailLoginServer
+		if err := rows.Scan(server.scanInto()...); err != nil {
+			return nil, fmt.Errorf("read an approved mail server: %w", err)
 		}
 		servers = append(servers, server)
 	}

@@ -69,6 +69,15 @@ type MailLoginAccounts interface {
 	// login says is ErrMailLoginAccountChanged. Any other error means the
 	// server gave no answer.
 	CheckMailLogin(ctx context.Context, login MailLogin, password string) error
+	// CheckNewMailLogin asks login's server whether password is right for the
+	// address, and returns the mailbox as it answered, with no AccountID. A
+	// refused password is ErrMailLoginRejected, and any other error means the
+	// server gave no answer.
+	CheckNewMailLogin(ctx context.Context, login NewMailLogin, password string) (MailLogin, error)
+	// CreateMailLoginAccount adds the mailbox CheckNewMailLogin found to the
+	// person's accounts, with password, and starts its sync. When they have
+	// it already it's that account.
+	CreateMailLoginAccount(ctx context.Context, login NewMailLogin, found MailLogin, password string) (MailLogin, error)
 	// SaveMailLoginPassword keeps password, which login's server has just
 	// accepted, as the account's own when it has another one saved.
 	SaveMailLoginPassword(ctx context.Context, login MailLogin, password string) error
@@ -157,15 +166,12 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	if err := m.requireMailLoginAttempt(ctx, buckets); err != nil {
 		return nil, err
 	}
-	login, status, err := m.findMailLogin(ctx, address)
+	userID, err := m.mailLoginOwner(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	if login == nil || options.Password == "" {
+	if userID == "" || options.Password == "" {
 		return nil, m.rejectMailLogin(ctx, buckets, "", AuthEventReasonInvalidCredentials)
-	}
-	if !status.AllowsAuthentication() {
-		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonUserInactive)
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, mailLoginTimeout)
@@ -174,11 +180,54 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	// reach the mail server before the first wrong one counts.
 	done, err := m.takeMailLoginTurn(checkCtx, address)
 	if err != nil {
-		return nil, m.failMailLogin(ctx, login, fmt.Errorf("wait for other sign-ins with this address: %w", err))
+		return nil, m.failMailLogin(ctx, userID, "", fmt.Errorf("wait for other sign-ins with this address: %w", err))
 	}
 	defer done()
 	if err := m.requireMailLoginAttempt(ctx, buckets); err != nil {
 		return nil, err
+	}
+	attempt := mailLoginAttempt{accounts: accounts, options: options, address: address, buckets: buckets, checkCtx: checkCtx}
+	// Read once it's this one's turn: the one before may have been the
+	// person's first.
+	login, status, err := m.findMailLogin(ctx, address)
+	if err != nil {
+		return nil, err
+	}
+	if login == nil {
+		return m.firstMailLogin(ctx, attempt)
+	}
+	return m.knownMailLogin(ctx, attempt, login, status)
+}
+
+// mailLoginAttempt is a sign-in with a mail account whose turn it is.
+type mailLoginAttempt struct {
+	accounts MailLoginAccounts
+	options  MailLoginOptions
+	// address is options.Address, normalized.
+	address string
+	buckets []loginThrottleBucket
+	// checkCtx is how long the mail server has.
+	checkCtx context.Context
+}
+
+// mailLoginOwner is whose login account has the normalized address, or who
+// was set up with it, "" when nobody.
+func (m *Manager) mailLoginOwner(ctx context.Context, address string) (userID string, err error) {
+	err = m.db.Read().QueryRowContext(ctx, `
+		SELECT user_id FROM mail_logins WHERE address_normalized = ?1
+		UNION SELECT user_id FROM mail_login_setups WHERE address_normalized = ?1 LIMIT 1`, address).Scan(&userID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("look up whose mail account the address is: %w", err)
+	}
+	return userID, nil
+}
+
+// knownMailLogin signs login's owner in once their mail server has taken the
+// password.
+func (m *Manager) knownMailLogin(ctx context.Context, attempt mailLoginAttempt, login *MailLogin, status UserStatus) (*PrimaryAuthenticationResult, error) {
+	accounts, options, address, buckets, checkCtx := attempt.accounts, attempt.options, attempt.address, attempt.buckets, attempt.checkCtx
+	if !status.AllowsAuthentication() {
+		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonUserInactive)
 	}
 	// The account may have moved to the mail server approved for the
 	// address, and then its password goes there.
@@ -197,7 +246,7 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 		log.Printf("auth: mail account sign-in of user %s refused: account %s: %v", login.UserID, login.AccountID, err)
 		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonMailAccountChanged)
 	default:
-		return nil, m.failMailLogin(ctx, login, err)
+		return nil, m.failMailLogin(ctx, login.UserID, login.AccountID, err)
 	}
 
 	result, err := m.completeFederatedPrimaryAuthenticationWithTransition(
@@ -284,6 +333,12 @@ func (m *Manager) useMailLogin(ctx context.Context, tx *sql.Tx, login, current M
 	if !current.SameServer(login) {
 		log.Printf("auth: the login account of user %s moved from %s to %s, approved for its address", login.UserID, login.Server(), current.Server())
 	}
+	return m.clearMailLoginThrottle(ctx, tx, address)
+}
+
+// clearMailLoginThrottle forgets the wrong passwords tried for the normalized
+// address.
+func (m *Manager) clearMailLoginThrottle(ctx context.Context, tx *sql.Tx, address string) error {
 	hash, err := m.authenticationThrottleBucketHash(mailLoginThrottleAction, loginThrottleBucketIdentifier, address)
 	if err != nil {
 		return err
@@ -309,10 +364,11 @@ func (m *Manager) rejectMailLogin(ctx context.Context, buckets []loginThrottleBu
 
 // failMailLogin records a sign-in the mail server gave no answer for. It
 // isn't counted, so an outage doesn't lock anyone out once it's over.
-func (m *Manager) failMailLogin(ctx context.Context, login *MailLogin, cause error) error {
-	log.Printf("auth: mail account sign-in of user %s: account %s: no answer from the mail server: %v", login.UserID, login.AccountID, cause)
+// accountID is "" before the person has the account.
+func (m *Manager) failMailLogin(ctx context.Context, userID, accountID string, cause error) error {
+	log.Printf("auth: mail account sign-in of user %s: account %q: no answer from the mail server: %v", userID, accountID, cause)
 	if err := m.runSecurityTransition(ctx, SecurityTransitionLoginThrottle, func(tx *sql.Tx) error {
-		return m.appendTransitionEvent(ctx, tx, "", login.UserID, "", AuthEventLoginFailed, false,
+		return m.appendTransitionEvent(ctx, tx, "", userID, "", AuthEventLoginFailed, false,
 			AuthEventReasonMailServerUnavailable, transitionEventMetadata{Method: AuthenticationMethodMailPassword})
 	}); err != nil {
 		return fmt.Errorf("record unanswered mail account login: %w", err)

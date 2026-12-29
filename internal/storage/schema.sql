@@ -1049,6 +1049,37 @@ CREATE TABLE IF NOT EXISTS mail_login_servers (
     )
 );
 
+-- The people an administrator set up with their mail account who haven't signed
+-- in with it yet (internal/storage/mail_login_setups.go).
+CREATE TABLE IF NOT EXISTS mail_login_setups (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    address TEXT NOT NULL CHECK (instr(address, '@') > 1),
+    address_normalized TEXT NOT NULL UNIQUE CHECK (address_normalized = lower(trim(address_normalized)) AND instr(address_normalized, '@') > 1),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TRIGGER IF NOT EXISTS users_management_mail_login_setup_update
+BEFORE UPDATE OF user_type ON users
+WHEN NEW.user_type = 'management'
+ AND EXISTS (SELECT 1 FROM mail_login_setups WHERE user_id = NEW.id)
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_login_setups_management_owner_insert
+BEFORE INSERT ON mail_login_setups
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
+END;
+
+CREATE TRIGGER IF NOT EXISTS mail_login_setups_management_owner_update
+BEFORE UPDATE OF user_id ON mail_login_setups
+WHEN EXISTS (SELECT 1 FROM users WHERE id = NEW.user_id AND user_type != 'webmail')
+BEGIN
+    SELECT RAISE(ABORT, 'management user cannot be set up with a mail account');
+END;
+
 CREATE TABLE IF NOT EXISTS password_credentials (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     password_hash TEXT NOT NULL CHECK (password_hash <> ''),
@@ -2474,4 +2505,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (177);
+INSERT OR REPLACE INTO schema_version (version) VALUES (178);

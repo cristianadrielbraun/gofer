@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 177
+	return version >= 105 && version <= 178
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -626,6 +626,9 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if name == "mail_login_servers" && version < 177 {
 				continue // Added empty by migrateV176ToV177.
+			}
+			if name == "mail_login_setups" && version < 178 {
+				continue // Added empty by migrateV177ToV178.
 			}
 			if (name == "directory_groups" || name == "directory_group_members" || name == "admin_revisions") && version < 150 {
 				continue // Added empty by migrateV149ToV150.

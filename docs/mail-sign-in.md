@@ -2,8 +2,9 @@
 
 On a server with several users (managed mode), a person can sign in to Gofer
 with the address and password of one of their mail accounts, besides their
-Gofer username and password. An administrator chooses the account. It's off
-until then, and people keep all the accounts they have.
+Gofer username and password. An administrator chooses the account, or sets up
+a new person with one. It's off until then, and people keep all the accounts
+they have.
 
 ## Turn it on
 
@@ -52,6 +53,29 @@ An account counts as being on the approved server when the server, port and
 encryption are the same, and its username is the one that belongs to the
 address. Someone else's mailbox on the same server doesn't count.
 
+### Set someone up with their mail account
+
+Once a server is approved, you can invite people without sending them a link:
+
+1. In **Users**, choose **Invite user**.
+2. Set **How they join** to **Their mail account** and enter their address.
+   The dialog shows which server will check the password.
+3. Tell them where to sign in. They use the address and its password.
+
+The first time they sign in, Gofer adds the mail account for them, with the
+approved server's settings, and starts syncing it. Contacts and calendars
+aren't added. They can add those, and more accounts, in their settings.
+
+Until then the person shows as **Waiting for first sign-in**. That doesn't
+expire. In their menu, **Change how they join** corrects the address or gives
+them an invitation link instead, and **Revoke invitation** ends it.
+
+Anyone who has the address's password can be the first to sign in, so check
+the address before you send it. Their policies still count: when sign-in
+methods leave out **Mail account**, or the allowed mail lists don't include the
+address, the dialog says so. Administrators are always invited with a link,
+since they have no mail in Gofer.
+
 ### Move to another mail server
 
 1. Change the approved server of the domain. Nobody is signed out, and people
@@ -61,7 +85,8 @@ address. Someone else's mailbox on the same server doesn't count.
 
 If you remove an approved server, people who already sign in with an account
 on it still can. Anyone who moved their account to it but hasn't signed in
-since needs it turned on again.
+since needs it turned on again, and anyone still waiting for their first
+sign-in can't sign in until the domain has an approved server again.
 
 ## What happens at sign-in
 

@@ -37,6 +37,16 @@ func (s *Service) InviteUser(ctx context.Context, actor Actor, name, username, g
 	})
 }
 
+// InviteUserWithMailAccount creates a pending person who joins by signing in
+// with their mail account: address and its password, on the mail server
+// approved for its domain.
+func (s *Service) InviteUserWithMailAccount(ctx context.Context, actor Actor, name, username, groupID, address string) (*auth.AdministratorUserInvitation, error) {
+	return s.auth.CreateAdministratorUserInvitation(ctx, auth.CreateAdministratorUserInvitationOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Name: name, Username: username, GroupID: groupID,
+		WithMailAccount: true, MailAddress: address,
+	})
+}
+
 // InviteAdministrator creates a pending administrator, with role over the
 // people in groupIDs or everyone when there are none, and the invitation
 // they join with on the administrator sign-up.
@@ -65,6 +75,14 @@ func (s *Service) RevokeInvitation(ctx context.Context, actor Actor, reference s
 func (s *Service) RotateInvitation(ctx context.Context, actor Actor, reference string) (*auth.AdministratorUserInvitation, error) {
 	return s.auth.RotateAdministratorUserInvitation(ctx, auth.RotateAdministratorUserInvitationOptions{
 		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, ActionReference: reference,
+	})
+}
+
+// ChangeInvitationToMailAccount has the pending person that reference names
+// join by signing in with address, in place of the link or address they had.
+func (s *Service) ChangeInvitationToMailAccount(ctx context.Context, actor Actor, reference, address string) (*auth.AdministratorUserInvitation, error) {
+	return s.auth.InvitePendingUserWithMailAccount(ctx, auth.InviteWithMailAccountOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, ActionReference: reference, Address: address,
 	})
 }
 

@@ -45,7 +45,7 @@ func (h *Handler) registerAdminMailServerRoutes(adminRoute adminRouteFunc) {
 func adminMailServerRows(ctx context.Context, servers []auth.ApprovedMailLoginServer) *views.AdminMailServersData {
 	data := &views.AdminMailServersData{}
 	for _, server := range servers {
-		row := views.AdminMailServerRow{Domain: server.Domain, People: server.People, Username: server.Username("alex@" + server.Domain)}
+		row := views.AdminMailServerRow{Domain: server.Domain, People: server.People, Waiting: server.Waiting, Username: server.Username("alex@" + server.Domain)}
 		if server.Provider == providers.ProviderJMAP {
 			row.Servers = []views.AdminUserMailboxServer{{Service: "JMAP", Address: server.JMAPSessionURL}}
 			row.Unencrypted = strings.HasPrefix(server.JMAPSessionURL, "http://")
@@ -108,7 +108,7 @@ func (h *Handler) adminMailServerDialog(w http.ResponseWriter, r *http.Request, 
 		found := false
 		for _, server := range servers {
 			if server.Domain == dialog.Domain {
-				found, dialog.People, dialog.Form = true, server.People, adminMailServerForm(server.MailLoginServer)
+				found, dialog.People, dialog.Waiting, dialog.Form = true, server.People, server.Waiting, adminMailServerForm(server.MailLoginServer)
 			}
 		}
 		if !found {

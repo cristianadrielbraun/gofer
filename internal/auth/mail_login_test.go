@@ -29,6 +29,27 @@ type fakeMailLoginAccounts struct {
 	savedPassword string
 	// readErr is why the accounts can't be read.
 	readErr error
+	// created are the accounts added at a first sign-in, and createErr why
+	// they can't be.
+	created   []string
+	createErr error
+}
+
+func (f *fakeMailLoginAccounts) CheckNewMailLogin(ctx context.Context, login NewMailLogin, password string) (MailLogin, error) {
+	found := MailLogin{UserID: login.UserID, Address: login.Address, Provider: login.Server.Provider, Username: login.Server.Username(login.Address),
+		IMAPHost: login.Server.IMAPHost, IMAPPort: login.Server.IMAPPort, IMAPTLSMode: login.Server.IMAPTLSMode, JMAPSessionURL: login.Server.JMAPSessionURL}
+	return found, f.CheckMailLogin(ctx, found, password)
+}
+
+func (f *fakeMailLoginAccounts) CreateMailLoginAccount(_ context.Context, login NewMailLogin, found MailLogin, _ string) (MailLogin, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return MailLogin{}, f.createErr
+	}
+	f.created = append(f.created, login.Name+" "+found.Username+"@"+found.IMAPHost)
+	found.AccountID = login.UserID + "-new"
+	return found, nil
 }
 
 func (f *fakeMailLoginAccounts) CheckMailLogin(_ context.Context, login MailLogin, password string) error {

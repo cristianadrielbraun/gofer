@@ -106,21 +106,21 @@ func (m *Manager) offeredSignInMethods() signInMethodSet {
 
 // usableSignInMethods are the ways each of ids has to sign in, among those
 // the server offers, whatever their policies allow: a password, a passkey,
-// a linked Google, Microsoft or organization identity, a login account. Someone invited who
-// hasn't accepted yet has what their invitation can set up: a password,
-// or Google.
+// a linked Google, Microsoft or organization identity, a login account.
+// Someone invited who hasn't accepted yet has what their invitation can set
+// up: a password, or Google. Someone set up with their mail account has that.
 func (m *Manager) usableSignInMethods(ctx context.Context, tx *sql.Tx, ids []string) (map[string]signInMethodSet, error) {
 	offered := m.offeredSignInMethods()
 	usable := make(map[string]signInMethodSet, len(ids))
 	err := inPeopleBatches(ids, func(placeholders string, args []any) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT u.id, u.status = 'pending',
+			SELECT u.id, u.status = 'pending' AND NOT EXISTS(SELECT 1 FROM mail_login_setups s WHERE s.user_id = u.id),
 				EXISTS(SELECT 1 FROM password_credentials p WHERE p.user_id = u.id),
 				EXISTS(SELECT 1 FROM webauthn_credentials w WHERE w.user_id = u.id AND w.revoked_at IS NULL),
 				EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = ?),
 				EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = ?),
 				EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = ?),
-				EXISTS(SELECT 1 FROM mail_logins l WHERE l.user_id = u.id)
+				EXISTS(SELECT 1 FROM mail_logins l WHERE l.user_id = u.id) OR EXISTS(SELECT 1 FROM mail_login_setups s WHERE s.user_id = u.id)
 			FROM users u WHERE u.id IN (`+placeholders+`)`,
 			append([]any{googleIdentityProvider, microsoftIdentityProvider, oidcIdentityProvider}, args...)...)
 		if err != nil {
@@ -129,8 +129,8 @@ func (m *Manager) usableSignInMethods(ctx context.Context, tx *sql.Tx, ids []str
 		defer rows.Close()
 		for rows.Next() {
 			var id string
-			var pending, password, passkey, google, microsoft, oidc, mail bool
-			if err := rows.Scan(&id, &pending, &password, &passkey, &google, &microsoft, &oidc, &mail); err != nil {
+			var invited, password, passkey, google, microsoft, oidc, mail bool
+			if err := rows.Scan(&id, &invited, &password, &passkey, &google, &microsoft, &oidc, &mail); err != nil {
 				return err
 			}
 			var set signInMethodSet
@@ -138,8 +138,8 @@ func (m *Manager) usableSignInMethods(ctx context.Context, tx *sql.Tx, ids []str
 				yes bool
 				bit signInMethodSet
 			}{
-				{password || pending, signInWithPassword}, {passkey, signInWithPasskey},
-				{google || pending, signInWithGoogle}, {microsoft, signInWithMicrosoft}, {oidc, signInWithOIDC},
+				{password || invited, signInWithPassword}, {passkey, signInWithPasskey},
+				{google || invited, signInWithGoogle}, {microsoft, signInWithMicrosoft}, {oidc, signInWithOIDC},
 				{mail, signInWithMail},
 			} {
 				if has.yes {

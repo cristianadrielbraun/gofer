@@ -63,12 +63,20 @@ type CreateAdministratorUserInvitationOptions struct {
 	// none.
 	Role         authz.Role
 	RoleGroupIDs []string
+	// WithMailAccount, for a mail user, has them join by signing in with
+	// their mail account: MailAddress and its password, on the mail server
+	// approved for its domain. They get no token then.
+	WithMailAccount bool
+	MailAddress     string
 }
 
+// AdministratorUserInvitation is someone invited, who joins with Token or, when
+// MailAddress is set, by signing in with that address.
 type AdministratorUserInvitation struct {
-	User  AdministratorUserSummary
-	Name  string
-	Token EnrollmentToken
+	User        AdministratorUserSummary
+	Name        string
+	Token       EnrollmentToken
+	MailAddress string
 }
 
 type RotateAdministratorUserInvitationOptions struct {
@@ -89,7 +97,9 @@ type administratorUserInvitationTarget struct {
 
 // CreateAdministratorUserInvitation creates an ordinary pending Gofer user
 // and its first enrollment token in one security transition. The raw token is
-// returned only from this call; SQLite stores only its SHA-256 hash.
+// returned only from this call; SQLite stores only its SHA-256 hash. With
+// options.WithMailAccount the person gets no token, and signs in with their mail
+// account instead; that waits for them for as long as it takes.
 func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options CreateAdministratorUserInvitationOptions) (*AdministratorUserInvitation, error) {
 	actorUserID := strings.TrimSpace(options.ActorUserID)
 	actorSessionID := strings.TrimSpace(options.ActorSessionID)
@@ -100,10 +110,27 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 		return nil, ErrRecentStepUpRequired
 	}
 
+	address, addressProblem := "", ""
+	if options.WithMailAccount {
+		address, addressProblem = cleanMailSetupAddress(options.MailAddress)
+	}
 	invitation, err := m.newUserInvitation(options.Name, options.Username, options.Lifetime, actorUserID)
+	if addressProblem != "" {
+		// Every field that isn't right is shown at once.
+		invalid := &AdministratorUserInvitationValidationError{}
+		if err != nil && !errors.As(err, &invalid) {
+			return nil, err
+		}
+		if invalid.Fields == nil {
+			invalid.Fields = map[string]string{}
+		}
+		invalid.Fields["address"] = addressProblem
+		return nil, invalid
+	}
 	if err != nil {
 		return nil, err
 	}
+	invitation.withoutToken = options.WithMailAccount
 	eventID, err := m.tokens.ID()
 	if err != nil {
 		return nil, fmt.Errorf("generate invitation event ID: %w", err)
@@ -131,6 +158,14 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 				return err
 			}
 			changes["groups"] = audit.Change{To: []string{group.Name}}
+		}
+		if options.WithMailAccount {
+			// Their group's policies count, so it comes after joining it.
+			login, err := m.setUpMailLogin(ctx, tx, invitation.result.User.ID, address, now)
+			if err != nil {
+				return err
+			}
+			return m.recordMailLoginSetup(ctx, tx, actorUserID, actorSessionID, "user.invited_with_mail", login, changes)
 		}
 
 		metadata, err := enrollmentTokenEventJSON(invitation.result.Token.ID, invitation.result.Token.Purpose, 0)
@@ -160,6 +195,9 @@ func (m *Manager) CreateAdministratorUserInvitation(ctx context.Context, options
 	})
 	if err != nil {
 		return nil, err
+	}
+	if options.WithMailAccount {
+		invitation.result.Token, invitation.result.MailAddress = EnrollmentToken{}, address
 	}
 	return invitation.result, nil
 }
@@ -286,6 +324,9 @@ type preparedUserInvitation struct {
 	// administrator makes the pending person an administrator, whom only
 	// the administrator sign-up accepts.
 	administrator bool
+	// withoutToken leaves the token out: the person joins with their mail
+	// account.
+	withoutToken bool
 }
 
 // newUserInvitation validates the invited user's details and generates the
@@ -370,6 +411,9 @@ func insertUserInvitation(ctx context.Context, tx *sql.Tx, invitation *preparedU
 		if err := assignAdministratorRole(ctx, tx, result.User.ID, authz.RoleSuperAdmin, result.Token.CreatedBy, result.Token.CreatedAt); err != nil {
 			return err
 		}
+	}
+	if invitation.withoutToken {
+		return nil
 	}
 	var createdBy any
 	if result.Token.CreatedBy != "" {
@@ -495,7 +539,8 @@ func (m *Manager) administratorUserInvitationTarget(
 
 // RevokeAdministratorUserInvitation invalidates every currently redeemable
 // enrollment invitation for one pending standard user selected through an
-// opaque reference bound to the exact administrator session.
+// opaque reference bound to the exact administrator session. Someone set up
+// with their mail account can't sign in with it any more.
 func (m *Manager) RevokeAdministratorUserInvitation(
 	ctx context.Context, actorUserID, actorSessionID, actionReference string,
 ) error {
@@ -528,6 +573,18 @@ func (m *Manager) RevokeAdministratorUserInvitation(
 			if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.AdminsManage, now); err != nil {
 				return err
 			}
+		}
+		if waiting, err := removeMailLoginSetup(ctx, tx, target.ID); err != nil {
+			return err
+		} else if waiting {
+			if err := m.appendTransitionEvent(ctx, tx, actorUserID, target.ID, actorSessionID, AuthEventEnrollmentRevoked, true,
+				AuthEventReasonAdministratorAction, transitionEventMetadata{Method: AuthenticationMethodMailPassword}); err != nil {
+				return err
+			}
+			return m.auditAdministratorChange(ctx, tx, actorUserID, actorSessionID, audit.Event{
+				Action: "invitation.revoked",
+				Target: audit.Target{Kind: auditTargetUser, ID: target.ID, Label: target.Username},
+			})
 		}
 		var tokenID string
 		if err := tx.QueryRowContext(ctx, `
@@ -588,7 +645,8 @@ func (m *Manager) RevokeAdministratorUserInvitation(
 
 // RotateAdministratorUserInvitation revokes every prior unused invitation and
 // creates one replacement. The raw replacement token is returned exactly once;
-// only its SHA-256 hash is persisted.
+// only its SHA-256 hash is persisted. Someone set up with their mail account
+// joins with the token instead.
 func (m *Manager) RotateAdministratorUserInvitation(
 	ctx context.Context, options RotateAdministratorUserInvitationOptions,
 ) (*AdministratorUserInvitation, error) {
@@ -644,6 +702,11 @@ func (m *Manager) RotateAdministratorUserInvitation(
 			  AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`, target.ID, now,
 		).Scan(&working); err != nil {
 			return fmt.Errorf("check working administrator invitations: %w", err)
+		}
+		if waiting, err := removeMailLoginSetup(ctx, tx, target.ID); err != nil {
+			return err
+		} else if waiting {
+			working++
 		}
 		replaced, err := tx.ExecContext(ctx, `
 			UPDATE user_enrollment_tokens SET revoked_at = ?

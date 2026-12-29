@@ -13,6 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -103,6 +104,99 @@ func currentMailLogin(login auth.MailLogin, cfg *models.AccountConfig) (auth.Mai
 	return current, nil
 }
 
+// newMailLoginContext is ctx for connecting as userID's accounts do: held to
+// their mail lists and security exceptions, through the proxy a new account of
+// theirs starts with.
+func (a mailLoginAccounts) newMailLoginContext(ctx context.Context, userID string) (context.Context, error) {
+	return a.h.proxyChoiceContext(withMailAllowlistOwner(ctx, userID), userID, "")
+}
+
+// CheckNewMailLogin signs in to the approved server as adding the account by
+// hand does. The person needs no account, nor to be active.
+func (a mailLoginAccounts) CheckNewMailLogin(ctx context.Context, login auth.NewMailLogin, password string) (auth.MailLogin, error) {
+	server := login.Server
+	found := auth.MailLogin{UserID: login.UserID, Address: login.Address, Provider: server.Provider, Username: server.Username(login.Address)}
+	ctx, err := a.newMailLoginContext(ctx, login.UserID)
+	if err != nil {
+		return auth.MailLogin{}, err
+	}
+	if server.Provider == providers.ProviderJMAP {
+		found.JMAPSessionURL, _, err = mail.DiscoverJMAPSession(ctx, []string{server.JMAPSessionURL}, found.Username, password, a.h.jmapEndpointPolicy)
+		return found, jmapMailLoginError(err)
+	}
+	cfg := &models.AccountConfig{
+		Provider: server.Provider, AuthMethod: "plain", Username: found.Username,
+		IMAPHost: server.IMAPHost, IMAPPort: server.IMAPPort, IMAPTLSMode: server.IMAPTLSMode, Proxy: netguard.ProxyFrom(ctx),
+	}
+	if err := a.h.prepareNewAccountTransport(ctx, "imap", cfg, server.IMAPTLSMode); err != nil {
+		return auth.MailLogin{}, err
+	}
+	found.IMAPHost, found.IMAPPort, found.IMAPTLSMode = cfg.IMAPHost, cfg.IMAPPort, cfg.IMAPTLSMode
+	return found, imapMailLoginError(ctx, imap.TestConnection(ctx, cfg, password))
+}
+
+// jmapMailLoginError is err, as auth.ErrMailLoginRejected when a JMAP server
+// refused the password.
+func jmapMailLoginError(err error) error {
+	if errors.Is(err, mail.ErrJMAPLoginRejected) || errors.Is(err, mail.ErrJMAPTokenRejected) {
+		return fmt.Errorf("%w: %w", auth.ErrMailLoginRejected, err)
+	}
+	return err
+}
+
+// imapMailLoginError is err, as auth.ErrMailLoginRejected when an IMAP server
+// refused the password. A login the server limits, or doesn't answer in time,
+// says nothing about the password.
+func imapMailLoginError(ctx context.Context, err error) error {
+	if errors.Is(err, imap.ErrLoginRefused) && !errors.Is(err, imap.ErrLoginRateLimited) && ctx.Err() == nil {
+		return fmt.Errorf("%w: %w", auth.ErrMailLoginRejected, err)
+	}
+	return err
+}
+
+// CreateMailLoginAccount adds the account as the person would by hand, with
+// only its mail: contacts and calendars stay theirs to add. An account a
+// first sign-in left behind, or that they had, is taken as it is.
+func (a mailLoginAccounts) CreateMailLoginAccount(ctx context.Context, login auth.NewMailLogin, found auth.MailLogin, password string) (auth.MailLogin, error) {
+	ctx, err := a.newMailLoginContext(ctx, login.UserID)
+	if err != nil {
+		return auth.MailLogin{}, err
+	}
+	req := &models.CreateAccountRequest{
+		Provider: found.Provider, AuthMethod: "plain", DisplayName: login.Address, SenderName: login.Name, EmailAddress: login.Address,
+		Username: found.Username, Password: password, JMAPSessionURL: found.JMAPSessionURL,
+	}
+	if found.Provider == providers.ProviderIMAP {
+		req.IMAPHost, req.IMAPPort, req.IMAPTLSMode = found.IMAPHost, found.IMAPPort, found.IMAPTLSMode
+		req.SMTPHost, req.SMTPPort, req.SMTPTLSMode = login.Server.SMTPHost, login.Server.SMTPPort, login.Server.SMTPTLSMode
+	}
+	var accountID string
+	if err := a.h.userAccounts.WithUser(ctx, login.UserID, func(local *config.AccountStore, _ *storage.DB) error {
+		accountID, _, err = local.ConnectedMailbox(ctx, login.UserID, req)
+		return err
+	}); err != nil {
+		return auth.MailLogin{}, err
+	}
+	if accountID == "" {
+		account, err := a.h.userAccounts.CreateAccount(ctx, login.UserID, req)
+		if err != nil {
+			return auth.MailLogin{}, err
+		}
+		accountID = account.ID
+	} else if err := a.h.userStorage.CompleteAccountCreation(ctx, login.UserID, accountID, nil); err != nil {
+		// Gofer may have stopped while it was being added.
+		return auth.MailLogin{}, err
+	}
+	// They sign in either way: an account whose sync didn't start gets it
+	// with the next start of Gofer, or when it's changed.
+	if err := a.h.userStorage.WithAccountActivityForUser(ctx, login.UserID, accountID, func() error {
+		return a.h.userAccountHooks.Created(ctx, accountID)
+	}); err != nil {
+		log.Printf("routed account %s created at a first sign-in but worker start failed: %v", accountID, err)
+	}
+	return a.CurrentMailLogin(ctx, auth.MailLogin{UserID: login.UserID, AccountID: accountID, Address: login.Address})
+}
+
 // CheckSavedMailLogin tries the account's saved password.
 func (a mailLoginAccounts) CheckSavedMailLogin(ctx context.Context, login auth.MailLogin) error {
 	var password string
@@ -129,21 +223,10 @@ func (a mailLoginAccounts) CheckMailLogin(ctx context.Context, login auth.MailLo
 	}); err != nil {
 		return err
 	}
-	var err error
 	if cfg.Provider == providers.ProviderJMAP {
-		err = mail.TestJMAPLogin(ctx, cfg, password)
-		if errors.Is(err, mail.ErrJMAPLoginRejected) || errors.Is(err, mail.ErrJMAPTokenRejected) {
-			return fmt.Errorf("%w: %w", auth.ErrMailLoginRejected, err)
-		}
-		return err
+		return jmapMailLoginError(mail.TestJMAPLogin(ctx, cfg, password))
 	}
-	err = imap.TestConnection(ctx, cfg, password)
-	// A login the server limits, or doesn't answer in time, says nothing
-	// about the password.
-	if errors.Is(err, imap.ErrLoginRefused) && !errors.Is(err, imap.ErrLoginRateLimited) && ctx.Err() == nil {
-		return fmt.Errorf("%w: %w", auth.ErrMailLoginRejected, err)
-	}
-	return err
+	return imapMailLoginError(ctx, imap.TestConnection(ctx, cfg, password))
 }
 
 // SaveMailLoginPassword saves password and starts the account's sync again

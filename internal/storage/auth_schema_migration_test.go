@@ -20,6 +20,7 @@ var authenticationSchemaTables = []string{
 	"auth_throttle",
 	"mail_logins",
 	"mail_login_servers",
+	"mail_login_setups",
 	"password_credentials",
 	"recovery_codes",
 	"sessions",

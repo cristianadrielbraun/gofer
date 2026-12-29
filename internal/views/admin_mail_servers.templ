@@ -53,7 +53,10 @@ type AdminMailServerRow struct {
 	Servers     []AdminUserMailboxServer
 	Username    string
 	Unencrypted bool
-	People      int
+	// People sign in with an address of the domain, and Waiting were set up
+	// with one and haven't signed in yet.
+	People  int
+	Waiting int
 }
 
 // AdminMailServerForm are a mail server's fields as they were typed.
@@ -104,8 +107,10 @@ type AdminMailServerDialogData struct {
 	// Refusal says why the policies don't let people use the server.
 	Refusal    string
 	PolicyHref string
-	// People is how many sign in with an address of the domain.
-	People int
+	// People is how many sign in with an address of the domain, and Waiting
+	// how many were set up with one and haven't signed in yet.
+	People  int
+	Waiting int
 }
 
 // Path is the dialog's own address, where its form is sent too.
@@ -137,6 +142,9 @@ templ adminMailServers(data AdminMailServersData) {
 								}
 								<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mail_servers.username_row", "username", server.Username) }</p>
 								<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.people", server.People, "count", i18n.Number(ctx, server.People)) }</p>
+								if server.Waiting > 0 {
+									<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.waiting", server.Waiting, "count", i18n.Number(ctx, server.Waiting)) }</p>
+								}
 								if server.Unencrypted {
 									<p class="mt-1 text-xs text-destructive">{ i18n.T(ctx, "admin.user.mail_sign_in.unencrypted") }</p>
 								}
@@ -204,6 +212,9 @@ templ AdminMailServerDialog(d AdminMailServerDialogData, verification ...AdminSe
 				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
 				if d.Action == AdminMailServerRemove {
 					<p class="px-6 text-sm text-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.remove_people", d.People, "count", i18n.Number(ctx, d.People)) }</p>
+					if d.Waiting > 0 {
+						<p class="px-6 pt-2 text-sm text-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.remove_waiting", d.Waiting, "count", i18n.Number(ctx, d.Waiting)) }</p>
+					}
 				} else {
 					@dataDialogScroll("space-y-4 pb-1") {
 						if d.Refusal != "" {
@@ -215,6 +226,9 @@ templ AdminMailServerDialog(d AdminMailServerDialogData, verification ...AdminSe
 						@AdminMailServerFields(d.Form)
 						if d.Action == AdminMailServerEdit && d.People > 0 {
 							<p class="text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.edit_people", d.People, "count", i18n.Number(ctx, d.People)) }</p>
+						}
+						if d.Action == AdminMailServerEdit && d.Waiting > 0 {
+							<p class="text-xs text-muted-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.edit_waiting", d.Waiting, "count", i18n.Number(ctx, d.Waiting)) }</p>
 						}
 					}
 				}

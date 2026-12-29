@@ -89,6 +89,8 @@ func TestEveryRecordedActionHasASentence(t *testing.T) {
 		{Event: audit.Event{Action: "invitation.revoked"}},
 		{Event: audit.Event{Action: "invitation.rotated"}},
 		{Event: audit.Event{Action: "invitation.issued"}},
+		{Event: audit.Event{Action: "user.invited_with_mail", Metadata: map[string]any{"address": "dana@example.com", "server": "imap.example.com:993 · TLS"}}},
+		{Event: audit.Event{Action: "invitation.mail_account", Metadata: map[string]any{"address": "dana@example.com", "server": "imap.example.com:993 · TLS"}}},
 		{Event: audit.Event{Action: "user.disabled"}},
 		{Event: audit.Event{Action: "user.enabled"}},
 		{Event: audit.Event{Action: "user.mfa_required"}},

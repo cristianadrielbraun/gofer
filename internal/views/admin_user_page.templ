@@ -333,6 +333,7 @@ templ adminUserOverviewTab(data AdminUserPageData) {
 					@adminBadge(adminUserInvitationTone(data.User.InvitationState)) {
 						{ adminUserInvitationStateLabel(ctx, data.User.InvitationState) }
 					}
+					@adminUserMailSetup(data.User)
 					if data.User.InvitationExpiresAt != nil {
 						<p class="mt-1 text-xs text-muted-foreground">
 							if data.User.InvitationState == "active" {
