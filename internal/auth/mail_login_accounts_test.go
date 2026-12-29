@@ -346,6 +346,61 @@ func TestLoginAccountCountsAsAWayInWhileItWorks(t *testing.T) {
 	}
 }
 
+// Deleting the account someone signs in with ends signing in with it, unless
+// that would lock them out.
+func TestOwnLoginAccountEndsWithItsAccount(t *testing.T) {
+	manager, accounts, _ := newMailLoginAccounts(t)
+	signIn := func() *Session {
+		t.Helper()
+		result, err := mailSignIn(t, manager, "ines@example.com", mailLoginTestPassword)
+		if err != nil || result.Session == nil {
+			t.Fatalf("sign-in = %+v, %v", result, err)
+		}
+		return result.Session
+	}
+	current, elsewhere := signIn(), signIn()
+	if err := manager.RemoveOwnMailLogin(t.Context(), "ines", "ines-mail", current.ID); !errors.Is(err, ErrLastAuthenticator) {
+		t.Fatalf("remove her only way in = %v", err)
+	}
+	if err := manager.RemoveOwnMailLogin(t.Context(), "ines", "ines-club", current.ID); err != nil {
+		t.Fatalf("remove another account = %v", err)
+	}
+	insertPolicyTestPasskey(t, manager, "ines", manager.clock.Now())
+	// An account that can't be read may still sign her in.
+	accounts.readErr = errors.New("database is busy")
+	if err := manager.RemoveOwnMailLogin(t.Context(), "ines", "ines-mail", current.ID); err == nil {
+		t.Fatal("an account that can't be read was removed")
+	}
+	accounts.readErr = nil
+	if mailLoginAddress(t, manager, "ines") == "" || !sessionWorks(t, manager, elsewhere) {
+		t.Fatal("a refused removal changed something")
+	}
+	if err := manager.RemoveOwnMailLogin(t.Context(), "ines", "ines-mail", current.ID); err != nil {
+		t.Fatal(err)
+	}
+	if address := mailLoginAddress(t, manager, "ines"); address != "" || !sessionWorks(t, manager, current) || sessionWorks(t, manager, elsewhere) {
+		t.Fatalf("after removing: address %q, this session %t, the other %t", address, sessionWorks(t, manager, current), sessionWorks(t, manager, elsewhere))
+	}
+	var events int
+	if err := manager.db.Read().QueryRow(`SELECT COUNT(*) FROM auth_events WHERE event_type = 'mail_login_off' AND subject_user_id = 'ines' AND actor_user_id = 'ines'`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("events = %d, %v", events, err)
+	}
+}
+
+// One that no longer signs her in is no reason to keep the account.
+func TestChangedLoginAccountCanBeDeleted(t *testing.T) {
+	manager, accounts, _ := newMailLoginAccounts(t)
+	moved := accounts.accounts["ines ines-mail"]
+	moved.IMAPHost = "elsewhere.example.net"
+	accounts.accounts["ines ines-mail"] = moved
+	if err := manager.RemoveOwnMailLogin(t.Context(), "ines", "ines-mail", ""); err != nil {
+		t.Fatal(err)
+	}
+	if address := mailLoginAddress(t, manager, "ines"); address != "" {
+		t.Fatalf("login account left = %q", address)
+	}
+}
+
 func TestPasswordResetIsAskedForByLoginAddress(t *testing.T) {
 	manager, _, _ := newMailLoginAccounts(t)
 	for index, identifier := range []string{" INES@example.com ", "pavel@example.com"} {

@@ -52,7 +52,10 @@ type Account struct {
 	ReconnectPending bool
 	// ReconnectNeeds are the logins it still waits for: "mail", "contacts",
 	// "calendar", or "signin" for Gmail and Outlook.
-	ReconnectNeeds      []string
+	ReconnectNeeds []string
+	// MailLogin is set on the account the person signs in to Gofer with, for
+	// their account settings.
+	MailLogin           AccountMailLogin
 	ContactAddressBooks []ContactAddressBook
 	CalendarSources     []AccountCalendarSource
 	// OtherCalendarSources are the account's calendars that aren't synced,

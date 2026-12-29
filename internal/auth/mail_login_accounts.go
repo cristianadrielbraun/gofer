@@ -387,3 +387,45 @@ func (m *Manager) canSpareMailLogin(ctx context.Context, tx *sql.Tx, userID stri
 	}
 	return usable[userID]&allowed&^signInWithMail != 0, nil
 }
+
+// RemoveOwnMailLogin turns userID's login account off because they are
+// deleting accountID, and signs out their other sessions that began with it.
+// Another account, or none, changes nothing. It's ErrLastAuthenticator when
+// they would have no other way to sign in, unless the account was changed and
+// no longer signs them in as it is.
+func (m *Manager) RemoveOwnMailLogin(ctx context.Context, userID, accountID, sessionID string) error {
+	login, err := m.MailLoginOf(ctx, userID)
+	if err != nil || login == nil || login.AccountID != accountID {
+		return err
+	}
+	// One that can't be read may be their only way in, so it stays.
+	err = m.CheckMailLoginUnchanged(ctx, login.MailLogin)
+	works := !errors.Is(err, ErrMailLoginAccountChanged)
+	if err != nil && works {
+		return err
+	}
+	now := m.clock.Now().UTC()
+	return m.runSecurityTransition(ctx, SecurityTransitionIdentityChange, func(tx *sql.Tx) error {
+		if works {
+			spare, err := m.canSpareMailLogin(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if !spare {
+				return ErrLastAuthenticator
+			}
+		}
+		removed, err := tx.ExecContext(ctx, `DELETE FROM mail_logins WHERE user_id = ? AND account_id = ?`, userID, accountID)
+		if err != nil {
+			return fmt.Errorf("turn the login account off: %w", err)
+		}
+		if rows, err := removed.RowsAffected(); err != nil || rows == 0 {
+			return err
+		}
+		if _, err := endMailLoginSessions(ctx, tx, userID, sessionID, userID, now); err != nil {
+			return err
+		}
+		return m.appendTransitionEvent(ctx, tx, userID, userID, sessionID, AuthEventMailLoginOff, true,
+			AuthEventReasonUserAction, transitionEventMetadata{Method: AuthenticationMethodMailPassword})
+	})
+}

@@ -177,3 +177,122 @@ func sameMailLogin(login auth.MailLogin, cfg *models.AccountConfig) error {
 	}
 	return nil
 }
+
+// ownMailLogin is the account a person signs in to Gofer with, for their own
+// settings. It's empty when they have none, or their policies don't let them
+// use it.
+type ownMailLogin struct {
+	accountID string
+	models.AccountMailLogin
+}
+
+// ownMailLogin leaves out what it can't read: the settings work without it,
+// and deleting or changing the account checks again.
+func (h *Handler) ownMailLogin(ctx context.Context, owner string) ownMailLogin {
+	if h.auth == nil || !h.auth.HasMailLogin() {
+		return ownMailLogin{}
+	}
+	found, err := h.readOwnMailLogin(ctx, owner)
+	if err != nil {
+		log.Printf("read the login account of %s for their settings: %v", owner, err)
+		return ownMailLogin{}
+	}
+	return found
+}
+
+func (h *Handler) readOwnMailLogin(ctx context.Context, owner string) (ownMailLogin, error) {
+	login, err := h.auth.MailLoginOf(ctx, owner)
+	if err != nil || login == nil {
+		return ownMailLogin{}, err
+	}
+	if allowed, err := h.auth.MailLoginAllowed(ctx, owner); err != nil || !allowed {
+		return ownMailLogin{}, err
+	}
+	found := ownMailLogin{accountID: login.AccountID, AccountMailLogin: models.AccountMailLogin{Address: login.Address}}
+	err = h.auth.CheckMailLoginUnchanged(ctx, login.MailLogin)
+	if errors.Is(err, auth.ErrMailLoginAccountChanged) {
+		found.Changed = true
+		return found, nil
+	}
+	if err != nil {
+		return ownMailLogin{}, err
+	}
+	spare, err := h.auth.CanSpareMailLogin(ctx, owner)
+	found.OnlyWay = !spare
+	return found, err
+}
+
+// mark says on the login account, if it's among accounts, that it is one.
+func (login ownMailLogin) mark(accounts []models.Account) {
+	for i := range accounts {
+		if login.accountID != "" && accounts[i].ID == login.accountID {
+			accounts[i].MailLogin = login.AccountMailLogin
+		}
+	}
+}
+
+// checkOwnMailLoginChange is auth.ErrLastAuthenticator when what req changes
+// would end the owner's only way to sign in: the login account's server or
+// username. A new password or address changes nothing about signing in.
+func (h *Handler) checkOwnMailLoginChange(ctx context.Context, owner, accountID string, req *models.CreateAccountRequest) error {
+	if h.auth == nil || !h.auth.HasMailLogin() {
+		return nil
+	}
+	login, err := h.auth.MailLoginOf(ctx, owner)
+	if err != nil || login == nil || login.AccountID != accountID {
+		return err
+	}
+	var cfg *models.AccountConfig
+	if err := (mailLoginAccounts{h}).withAccount(ctx, owner, accountID, func(local *config.AccountStore) error {
+		var err error
+		cfg, err = local.GetSettingsConfig(ctx, accountID)
+		return err
+	}); errors.Is(err, auth.ErrMailLoginAccountChanged) {
+		// It's gone, which saving the change says.
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if sameMailLogin(login.MailLogin, cfg) != nil {
+		// It doesn't sign them in as it is.
+		return nil
+	}
+	changed := *cfg
+	if req.Username != "" {
+		changed.Username = req.Username
+	}
+	if req.JMAPSessionURL != "" {
+		changed.JMAPSessionURL = req.JMAPSessionURL
+	}
+	if req.IMAPHost != "" {
+		changed.IMAPHost = req.IMAPHost
+	}
+	if req.IMAPPort != 0 {
+		changed.IMAPPort = req.IMAPPort
+	}
+	if req.IMAPTLSMode != "" {
+		changed.IMAPTLSMode = strings.ToLower(strings.TrimSpace(req.IMAPTLSMode))
+	}
+	if sameMailLogin(login.MailLogin, &changed) == nil {
+		return nil
+	}
+	if spare, err := h.auth.CanSpareMailLogin(ctx, owner); err != nil {
+		return err
+	} else if !spare {
+		return auth.ErrLastAuthenticator
+	}
+	return nil
+}
+
+// removeOwnMailLogin ends signing in with an account its owner is deleting.
+// It's auth.ErrLastAuthenticator when they have no other way in.
+func (h *Handler) removeOwnMailLogin(ctx context.Context, owner, accountID string) error {
+	if h.auth == nil || !h.auth.HasMailLogin() {
+		return nil
+	}
+	sessionID := ""
+	if session := auth.GetCurrentSession(ctx); session != nil {
+		sessionID = session.ID
+	}
+	return h.auth.RemoveOwnMailLogin(ctx, owner, accountID, sessionID)
+}

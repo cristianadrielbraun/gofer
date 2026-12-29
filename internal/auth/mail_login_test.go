@@ -27,6 +27,8 @@ type fakeMailLoginAccounts struct {
 	// savedPassword the one Gofer has for all of them.
 	accounts      map[string]MailLogin
 	savedPassword string
+	// readErr is why the accounts can't be read.
+	readErr error
 }
 
 func (f *fakeMailLoginAccounts) CheckMailLogin(_ context.Context, login MailLogin, password string) error {
@@ -54,6 +56,9 @@ func (f *fakeMailLoginAccounts) ReadMailLogin(_ context.Context, userID, account
 }
 
 func (f *fakeMailLoginAccounts) SameMailLogin(_ context.Context, login MailLogin) error {
+	if f.readErr != nil {
+		return f.readErr
+	}
 	if f.accounts[login.UserID+" "+login.AccountID] != login {
 		return ErrMailLoginAccountChanged
 	}

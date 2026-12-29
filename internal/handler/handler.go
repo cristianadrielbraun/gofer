@@ -4432,6 +4432,11 @@ func (h *Handler) renderPasswordSecurityTab(w http.ResponseWriter, r *http.Reque
 		OIDCLoginAvailable:      !managementSurface && h.auth.HasOIDCLogin(),
 		OIDCLoginName:           h.auth.OIDCLoginName(),
 	}
+	if !managementSurface {
+		if login := h.ownMailLogin(ctx, user.ID); !login.Changed {
+			data.LoginMailAddress = login.Address
+		}
+	}
 	if data.PasswordMinimum, err = h.auth.PasswordMinimumLength(ctx, user.ID); err != nil {
 		log.Printf("read the password minimum for security settings: %v", err)
 		http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)

@@ -2158,6 +2158,9 @@ templ SettingsAccountCard(account models.Account) {
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
 							</p>
 						}
+						if account.MailLogin.Address != "" && !account.IsDeleting {
+							@accountMailLoginNote(account.MailLogin)
+						}
 						if account.SyncPaused && !account.IsDeleting {
 							<p class="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-account-sync-paused={ account.ID }>
 								@icon.Pause(icon.Props{Class: "size-3.5 shrink-0"})
@@ -2301,6 +2304,16 @@ templ SettingsAccountCard(account models.Account) {
 						<p class="text-xs text-muted-foreground truncate">{ accountAddressIn(ctx, account) }</p>
 					</div>
 				</div>
+				if account.MailLogin.Address != "" && !account.MailLogin.Changed {
+					<p class="flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-100/50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-account-delete-mail-login>
+						@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+						if account.MailLogin.OnlyWay {
+							<span>{ i18n.T(ctx, "settings.account.mail_sign_in.delete_only_way") }</span>
+						} else {
+							<span class="min-w-0 break-words">{ i18n.T(ctx, "settings.account.mail_sign_in.delete", "address", account.MailLogin.Address) }</span>
+						}
+					</p>
+				}
 				@dialog.Footer() {
 					<button { dialog.Close(ctx)... }
 						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors"
@@ -2309,8 +2322,9 @@ templ SettingsAccountCard(account models.Account) {
 					</button>
 					<button
 						type="button"
+						disabled?={ account.MailLogin.OnlyWay }
 						data-account-delete-submit
-						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors"
+						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors disabled:pointer-events-none disabled:opacity-50"
 						hx-delete={ fmt.Sprintf("/api/accounts/%s", account.ID) }
 						hx-swap="none"
 						data-delete-account-action="true"
@@ -2323,6 +2337,22 @@ templ SettingsAccountCard(account models.Account) {
 			}
 		}
 	</div>
+}
+
+// accountMailLoginNote says on an account's card that it signs the person in
+// to Gofer, or did until it was changed.
+templ accountMailLoginNote(login models.AccountMailLogin) {
+	if login.Changed {
+		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-account-mail-login="changed">
+			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+			<span>{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }</span>
+		</p>
+	} else {
+		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-muted-foreground" data-account-mail-login="works">
+			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+			<span class="min-w-0 break-words">{ i18n.T(ctx, "settings.account.mail_sign_in.works", "address", login.Address) }</span>
+		</p>
+	}
 }
 
 const accountReconnectButtonClass = "inline-flex h-[30px] items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
@@ -5246,6 +5276,16 @@ templ EditAccountDialog(data models.EditAccountData) {
 						<div class="w-1/6 shrink-0 px-1" data-wizard-step="1">
 							<div class="account-wizard-panel">
 							<div class="account-wizard-scroll" data-wizard-service-content="email">
+							if data.MailLogin.Address != "" && !data.MailLogin.Changed {
+								<p class="mb-4 flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-100/50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-edit-account-mail-login>
+									@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+									if data.MailLogin.OnlyWay {
+										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit_only_way") }</span>
+									} else {
+										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit") }</span>
+									}
+								</p>
+							}
 							if accountEditUsesProviderAPI(data.Provider) {
 								@ProviderAPIMailPanel(data.Provider)
 							} else if editAccountIsICloud(data) {

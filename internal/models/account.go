@@ -51,6 +51,20 @@ type ConnectionTestResult struct {
 	Warning string `json:"warning,omitempty"`
 }
 
+// AccountMailLogin is what an account that signs its owner in to Gofer is to
+// them. The zero value is an account that doesn't.
+type AccountMailLogin struct {
+	// Address is what they sign in with, which stays when the account's own
+	// address changes.
+	Address string
+	// Changed is set when the account's server or username is no longer the
+	// one it was turned on with, so it doesn't sign them in any more.
+	Changed bool
+	// OnlyWay is set when they have no other way to sign in, so the account
+	// can't be deleted.
+	OnlyWay bool
+}
+
 type EditAccountData struct {
 	AccountID         string
 	Provider          string
@@ -91,10 +105,12 @@ type EditAccountData struct {
 	// ReconnectCalendars are the calendars the profile had selected, which
 	// come back on with it.
 	ReconnectCalendars []string
-	Signatures         []Signature
-	SignatureSettings  AccountSignatureSettings
-	ContactSync        ContactSyncConfig
-	CalendarSync       CalendarSyncConfig
+	// MailLogin is set on the account the person signs in to Gofer with.
+	MailLogin         AccountMailLogin
+	Signatures        []Signature
+	SignatureSettings AccountSignatureSettings
+	ContactSync       ContactSyncConfig
+	CalendarSync      CalendarSyncConfig
 }
 
 type CreateAccountRequest struct {

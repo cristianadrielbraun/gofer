@@ -340,3 +340,92 @@ func TestUserMailLoginIsTurnedOnWithTheSavedPassword(t *testing.T) {
 		t.Fatalf("alice's account for bob = %v", err)
 	}
 }
+
+// In her own settings, alice sees that the account signs her in, and can't
+// delete or move it while that is her only way in.
+func TestUserMailLoginInHerOwnSettings(t *testing.T) {
+	f := newUserStorageFixtureMode(t, true)
+	server := newRoutedIMAPServer(t)
+	f.useIMAPServer(t, server)
+	id := f.accounts["alice"].ID
+	path := "/api/accounts/" + id
+	host, port, _ := net.SplitHostPort(server.listener.Addr().String())
+	form := func(change ...string) string {
+		values := url.Values{"provider": {"imap"}, "email_address": {"alice@example.com"}, "display_name": {"alice"}, "auth_method": {"plain"},
+			"imap_host": {host}, "imap_port": {port}, "imap_tls_mode": {"plaintext"}, "username": {"alice"},
+			"smtp_host": {"smtp.example.com"}, "smtp_port": {"465"}, "smtp_tls_mode": {"tls"}}
+		for i := 0; i < len(change); i += 2 {
+			values.Set(change[i], change[i+1])
+		}
+		return values.Encode()
+	}
+	see := func(name, page string, want, never []string) {
+		t.Helper()
+		response := f.request("alice", http.MethodGet, page, "")
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s: %s = %d %s", name, page, response.Code, response.Body)
+		}
+		for _, text := range want {
+			if !strings.Contains(response.Body.String(), text) {
+				t.Errorf("%s: %s lacks %q", name, page, text)
+			}
+		}
+		for _, text := range never {
+			if strings.Contains(response.Body.String(), text) {
+				t.Errorf("%s: %s has %q", name, page, text)
+			}
+		}
+	}
+	// The Security page opens for someone who just verified who they are.
+	if verified, err := f.auth.RecordSessionStepUp(t.Context(), "alice", f.sessions["alice"].ID, auth.AuthenticationMethodPassword); err != nil || !verified {
+		t.Fatalf("verify = %t, %v", verified, err)
+	}
+	marks := []string{"data-account-mail-login=", "data-account-delete-mail-login", "data-edit-account-mail-login", "data-local-login-mail"}
+	for _, page := range []string{"/settings/accounts", path + "/edit", "/settings/security"} {
+		see("no login account", page, nil, marks)
+	}
+
+	f.makeLoginAccount(t, "Alice.Login@example.com")
+	see("only way in", "/settings/accounts", []string{`data-account-mail-login="works"`, "Alice.Login@example.com", "your only way to sign in to Gofer, so you can&#39;t delete it yet"}, nil)
+	see("only way in", path+"/edit", []string{"encryption and username can&#39;t change yet"}, nil)
+	see("only way in", "/settings/security", []string{"data-local-login-mail", "Alice.Login@example.com"}, nil)
+	for name, body := range map[string]string{
+		"username": form("username", "someone"), "port": form("imap_port", "1"), "encryption": form("imap_tls_mode", "starttls"),
+		"server": form("imap_host", "elsewhere.example.com", "imap_port", "993", "imap_tls_mode", "tls", "password", "another"),
+	} {
+		if response := f.request("alice", http.MethodPost, path+"/edit", body); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "your only way to sign in") {
+			t.Fatalf("change the %s = %d %s", name, response.Code, response.Body)
+		}
+	}
+	if response := f.request("alice", http.MethodPost, path+"/edit", form("email_address", "alice.new@example.com", "display_name", "Alice", "password", "new-password")); response.Code != http.StatusOK {
+		t.Fatalf("change what doesn't matter = %d %s", response.Code, response.Body)
+	}
+	if !f.auth.MailLoginWorks(t.Context(), "alice") || f.aliceMailPassword(t) != "new-password" {
+		t.Fatal("a new password or address ended signing in")
+	}
+	if response := f.request("alice", http.MethodDelete, path, ""); response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "your only way to sign in") {
+		t.Fatalf("delete her only way in = %d %s", response.Code, response.Body)
+	}
+	if state, err := f.routing.AccountStateForUser(t.Context(), "alice", id); err != nil || state != storage.AccountActive {
+		t.Fatalf("account = %s, %v", state, err)
+	}
+
+	// With a Gofer password too, she may, and is told what ends.
+	if _, err := f.system.Write().ExecContext(t.Context(), `INSERT INTO password_credentials (user_id, password_hash, created_at, changed_at) VALUES ('alice', 'hash', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+	see("another way in", "/settings/accounts", []string{`data-account-mail-login="works"`, "no longer be able to sign in to Gofer with Alice.Login@example.com"}, []string{"your only way"})
+	see("another way in", path+"/edit", []string{"until an administrator turns it on again"}, []string{"your only way"})
+	if response := f.request("alice", http.MethodPost, path+"/edit", form("username", "someone")); response.Code != http.StatusOK {
+		t.Fatalf("change the username = %d %s", response.Code, response.Body)
+	}
+	see("changed", "/settings/accounts", []string{`data-account-mail-login="changed"`}, []string{"data-account-delete-mail-login"})
+	see("changed", path+"/edit", nil, marks)
+	see("changed", "/settings/security", nil, marks)
+	if response := f.request("alice", http.MethodDelete, path, ""); response.Code != http.StatusAccepted {
+		t.Fatalf("delete = %d %s", response.Code, response.Body)
+	}
+	if login, err := f.auth.MailLoginOf(t.Context(), "alice"); err != nil || login != nil {
+		t.Fatalf("login account left = %+v, %v", login, err)
+	}
+}

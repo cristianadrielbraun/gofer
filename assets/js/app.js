@@ -8964,7 +8964,8 @@ document.addEventListener("DOMContentLoaded", function () {
         showGoferToast({
           id: deletionToastId(accountId),
           title: goferT("js.accounts.delete_failed_title"),
-          description: goferT("js.accounts.delete_failed"),
+          // A refusal says why, and trying again wouldn't help.
+          description: (evt.detail.xhr.status === 409 && evt.detail.xhr.responseText.trim()) || goferT("js.accounts.delete_failed"),
           variant: "error",
           icon: "error",
           position: "bottom-right",
