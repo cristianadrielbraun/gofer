@@ -3,8 +3,9 @@
 On a server with several users (managed mode), a person can sign in to Gofer
 with the address and password of one of their mail accounts, besides their
 Gofer username and password. An administrator chooses the account, or sets up
-a new person with one. It's off until then, and people keep all the accounts
-they have.
+a new person with one, and people can choose their own when an administrator
+has approved its mail server. It's off until then, and people keep all the
+accounts they have.
 
 ## Turn it on
 
@@ -33,6 +34,27 @@ sign in, give them a reset token.
 The policy setting for sign-in methods has **Mail account** as one of the
 ways, so you can also leave it out for a group.
 
+### Let people turn it on themselves
+
+Once the server of an address is approved (see below), a person with a mail
+account there can choose it without an administrator:
+
+1. In **Settings > Accounts**, open the account's three-dot menu.
+2. Choose **Use to sign in**, check the server the password will be sent to,
+   and confirm.
+
+**Stop using to sign in** in the same menu turns it off again, unless it's
+their only way to sign in. Both ask them to verify it's them if they haven't
+in the last few minutes.
+
+The menu doesn't offer it for an account on any other server, because an
+address signs in only one person: without an approved server, anyone could
+take someone else's address with a mail server of their own.
+
+After an administrator turns it off, the person can turn it on again. To
+prevent that, leave **Mail account** out of the sign-in methods in their
+policy.
+
 ## Approve a mail server
 
 **Security > Sign-in** has a card with the mail servers people sign in with,
@@ -45,8 +67,9 @@ what it finds before you save it.
 A domain covers only itself, so `team.example.com` needs a server of its own
 besides `example.com`.
 
-Approving a server signs nobody in, and doesn't let anyone use a server their
-policy refuses. Gofer doesn't save a server that no policy lets anyone use, and
+Approving a server signs nobody in by itself, but lets people with a mail
+account on it turn that on. It doesn't let anyone use a server their policy
+refuses. Gofer doesn't save a server that no policy lets anyone use, and
 says which setting is in the way.
 
 An account counts as being on the approved server when the server, port and
@@ -95,7 +118,8 @@ Gofer asks the account's own mail server whether the password is right. It
 uses only the server the account was turned on for, or the one approved for
 the address. When the account's server, port, encryption or username changes
 to anything else, it no longer signs anyone in until an administrator turns it
-on again.
+on again, or the person does when that's the approved server for the address
+the account has now.
 
 - **A changed mail password** works right away. Gofer saves the new one for
   the account, so its mail keeps syncing. If sending uses a password of its

@@ -23,7 +23,7 @@ var (
 	// ErrMailLoginAddressTaken means the address already signs someone else
 	// in.
 	ErrMailLoginAddressTaken = errors.New("the address already signs someone else in")
-	// ErrMailLoginStale means the account isn't as the administrator was
+	// ErrMailLoginStale means the account isn't as whoever turns it on was
 	// shown it.
 	ErrMailLoginStale = errors.New("the account was changed since it was shown")
 	// ErrMailLoginTargetInvalid means the person can't have a login account:
@@ -34,6 +34,9 @@ var (
 	ErrMailLoginServerUnavailable = errors.New("the account's mail server couldn't be asked")
 	// ErrMailLoginOff means the person has no login account to turn off.
 	ErrMailLoginOff = errors.New("this person has no login account")
+	// ErrMailLoginNotApproved means someone can't turn their own account on:
+	// it isn't their address's mailbox on the server approved for it.
+	ErrMailLoginNotApproved = errors.New("the account isn't on the mail server approved for its address")
 )
 
 // Reference names login as it is, server and username included, so a change
@@ -175,23 +178,112 @@ func (m *Manager) MailLoginWorks(ctx context.Context, userID string) bool {
 // goes to the account's server, so whoever turns it on decides where the
 // password of anyone who types that address goes, not only this person's.
 func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options AdministratorMailLoginOptions) (*MailLoginChange, error) {
+	now := m.clock.Now().UTC()
+	return m.turnMailLoginOn(ctx, mailLoginTurnOn{
+		userID: options.TargetUserID, accountID: options.AccountID, reference: options.Reference, by: options.ActorUserID, now: now,
+		allowed: func(tx *sql.Tx, login *MailLogin) error {
+			return requireMailLoginChange(ctx, tx, options, now, true, login)
+		},
+		record: func(tx *sql.Tx, login MailLogin, ended int64) error {
+			return m.recordAdministratorMailLogin(ctx, tx, options, AuthEventMailLoginOn, "user.mail_login_on", login, ended)
+		},
+	})
+}
+
+// TurnOnOwnMailLogin makes one of the signed-in person's mail accounts their
+// login account, in place of the one they have, with the refusals of
+// SetAdministratorUserMailLogin. reference is the account as they were shown
+// it (MailLogin.Reference).
+//
+// They must have verified it's them recently (ErrRecentStepUpRequired), and
+// the account has to be on the server approved for its address
+// (ErrMailLoginNotApproved): an address signs in only one person, so without
+// that anyone could take someone else's with a mail server of their own. The
+// session they do it in stays, whatever it began with.
+func (m *Manager) TurnOnOwnMailLogin(ctx context.Context, sessionToken, accountID, reference string) (*MailLoginChange, error) {
+	now := m.clock.Now().UTC()
+	session, err := m.requireOwnMailLoginChange(ctx, sessionToken, now)
+	if err != nil {
+		return nil, err
+	}
+	return m.turnMailLoginOn(ctx, mailLoginTurnOn{
+		userID: session.UserID, accountID: accountID, reference: reference, by: session.UserID, keepSessionID: session.ID, now: now,
+		allowed: func(tx *sql.Tx, login *MailLogin) error {
+			if _, err := m.currentSecuritySession(ctx, tx, sessionToken, now, true); err != nil {
+				return err
+			}
+			if err := requireMailLoginPerson(ctx, tx, session.UserID, true); err != nil || login == nil {
+				return err
+			}
+			if approved, err := mailLoginApproved(ctx, tx, *login); err != nil {
+				return err
+			} else if !approved {
+				return ErrMailLoginNotApproved
+			}
+			return nil
+		},
+		record: func(tx *sql.Tx, login MailLogin, _ int64) error {
+			return m.recordOwnMailLogin(ctx, tx, login.UserID, session.ID, AuthEventMailLoginOn)
+		},
+	})
+}
+
+// requireOwnMailLoginChange returns the session of someone who verified it's
+// them recently, for changing their own login account.
+func (m *Manager) requireOwnMailLoginChange(ctx context.Context, sessionToken string, now time.Time) (*Session, error) {
+	tx, err := m.db.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("check who changes their login account: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return m.currentSecuritySession(ctx, tx, sessionToken, now, true)
+}
+
+// mailLoginTurnOn is one of userID's accounts about to become their login
+// account.
+type mailLoginTurnOn struct {
+	userID, accountID string
+	// reference is the account as it was shown (MailLogin.Reference).
+	reference string
+	// by is who turns it on. keepSessionID is a session of the person's that
+	// stays when a replaced login account's sessions end, "" for none.
+	by, keepSessionID string
+	now               time.Time
+	// allowed checks that by may do it, with a nil login before the account
+	// was read. It's asked before the saved password is tried and again as
+	// part of the change.
+	allowed func(tx *sql.Tx, login *MailLogin) error
+	// record writes it to the activity. ended is how many sessions ended.
+	record func(tx *sql.Tx, login MailLogin, ended int64) error
+}
+
+// turnMailLoginOn makes an account its owner's login account after trying the
+// password saved for it.
+func (m *Manager) turnMailLoginOn(ctx context.Context, change mailLoginTurnOn) (*MailLoginChange, error) {
 	accounts := m.mailLogin.accounts.Load()
 	if accounts == nil {
 		return nil, ErrMailLoginAccountUnsuitable
 	}
-	now := m.clock.Now().UTC()
-	if err := m.requireMailLoginChange(ctx, options, now, true, nil); err != nil {
+	allowed := func(login *MailLogin) error {
+		tx, err := m.db.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("begin login account permission check: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		return change.allowed(tx, login)
+	}
+	if err := allowed(nil); err != nil {
 		return nil, err
 	}
-	login, err := (*accounts).ReadMailLogin(ctx, options.TargetUserID, options.AccountID)
+	login, err := (*accounts).ReadMailLogin(ctx, change.userID, change.accountID)
 	if err != nil {
 		return nil, err
 	}
-	if login.Reference() != options.Reference {
+	if login.Reference() != change.reference {
 		return nil, ErrMailLoginStale
 	}
 	// Whoever may not turn it on doesn't get to try passwords either.
-	if err := m.requireMailLoginChange(ctx, options, now, true, &login); err != nil {
+	if err := allowed(&login); err != nil {
 		return nil, err
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, mailLoginTimeout)
@@ -204,9 +296,9 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 		return nil, fmt.Errorf("%w: %w", ErrMailLoginServerUnavailable, err)
 	}
 
-	change := &MailLoginChange{Address: login.Address}
+	result := &MailLoginChange{Address: login.Address}
 	err = m.runSecurityTransition(ctx, SecurityTransitionIdentityChange, func(tx *sql.Tx) error {
-		if err := requireMailLoginChange(ctx, tx, options, now, true, &login); err != nil {
+		if err := change.allowed(tx, &login); err != nil {
 			return err
 		}
 		if err := m.requireSignInMethod(ctx, tx, login.UserID, 0, AuthenticationMethodMailPassword); err != nil {
@@ -221,7 +313,7 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 		if err != nil {
 			return err
 		}
-		if err := saveMailLogin(ctx, tx, login, now); err != nil {
+		if err := saveMailLogin(ctx, tx, login, change.now); err != nil {
 			return err
 		}
 		// Someone whose first sign-in with another mail account didn't finish
@@ -230,16 +322,16 @@ func (m *Manager) SetAdministratorUserMailLogin(ctx context.Context, options Adm
 			return err
 		}
 		if previous != nil && previous.AccountID != login.AccountID {
-			if change.EndedSessions, err = endMailLoginSessions(ctx, tx, login.UserID, "", options.ActorUserID, now); err != nil {
+			if result.EndedSessions, err = endMailLoginSessions(ctx, tx, login.UserID, change.keepSessionID, change.by, change.now); err != nil {
 				return err
 			}
 		}
-		return m.recordAdministratorMailLogin(ctx, tx, options, AuthEventMailLoginOn, "user.mail_login_on", login, change.EndedSessions)
+		return change.record(tx, login, result.EndedSessions)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return change, nil
+	return result, nil
 }
 
 // saveMailLogin makes login its owner's login account, in place of any other.
@@ -292,20 +384,11 @@ func (m *Manager) ClearAdministratorUserMailLogin(ctx context.Context, options A
 	return change, nil
 }
 
-func (m *Manager) requireMailLoginChange(ctx context.Context, options AdministratorMailLoginOptions, now time.Time, on bool, login *MailLogin) error {
-	tx, err := m.db.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return fmt.Errorf("begin login account permission check: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	return requireMailLoginChange(ctx, tx, options, now, on, login)
-}
-
 // requireMailLoginChange checks that the administrator may turn the target's
-// login account on or off, and that the target can have one: a mail user who
-// isn't being deleted, and is active when it's turned on. login is the
-// account to turn on, nil while it hasn't been read: it decides whether the
-// permission to change mail security is needed.
+// login account on or off, and that the target can have one
+// (requireMailLoginPerson). login is the account to turn on, nil while it
+// hasn't been read: it decides whether the permission to change mail security
+// is needed.
 func requireMailLoginChange(ctx context.Context, tx *sql.Tx, options AdministratorMailLoginOptions, now time.Time, on bool, login *MailLogin) error {
 	if strings.TrimSpace(options.ActorUserID) == "" {
 		return ErrAdministratorRequired
@@ -328,10 +411,17 @@ func requireMailLoginChange(ctx context.Context, tx *sql.Tx, options Administrat
 	if err := requirePersonInScope(ctx, tx, options.ActorUserID, options.TargetUserID, ErrMailLoginTargetInvalid); err != nil {
 		return err
 	}
+	return requireMailLoginPerson(ctx, tx, options.TargetUserID, on)
+}
+
+// requireMailLoginPerson is ErrMailLoginTargetInvalid unless userID can have
+// a login account turned on, or off: a mail user who isn't being deleted, and
+// is active when it's turned on.
+func requireMailLoginPerson(ctx context.Context, tx *sql.Tx, userID string, on bool) error {
 	var suitable bool
 	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND user_type = 'webmail' AND is_admin = 0 AND deletion_pending = 0
-			AND (status = 'active' OR (? AND status = 'disabled')))`, options.TargetUserID, !on,
+			AND (status = 'active' OR (? AND status = 'disabled')))`, userID, !on,
 	).Scan(&suitable); err != nil {
 		return fmt.Errorf("check who the login account is for: %w", err)
 	}
@@ -351,6 +441,13 @@ func (m *Manager) recordAdministratorMailLogin(ctx context.Context, tx *sql.Tx, 
 		Target:   audit.Target{Kind: auditTargetUser, ID: login.UserID},
 		Metadata: map[string]any{"address": login.Address, "server": login.Server(), "revoked_sessions": ended},
 	})
+}
+
+// recordOwnMailLogin puts what someone did with their own login account in
+// their activity.
+func (m *Manager) recordOwnMailLogin(ctx context.Context, tx *sql.Tx, userID, sessionID string, kind AuthEventType) error {
+	return m.appendTransitionEvent(ctx, tx, userID, userID, sessionID, kind, true,
+		AuthEventReasonUserAction, transitionEventMetadata{Method: AuthenticationMethodMailPassword})
 }
 
 // endMailLoginSessions signs out userID's working sessions that began with a
@@ -453,9 +550,40 @@ func (m *Manager) canSpareMailLogin(ctx context.Context, tx *sql.Tx, userID stri
 // they would have no other way to sign in, unless the account was changed and
 // no longer signs them in as it is.
 func (m *Manager) RemoveOwnMailLogin(ctx context.Context, userID, accountID, sessionID string) error {
-	login, err := m.MailLoginOf(ctx, userID)
-	if err != nil || login == nil || login.AccountID != accountID {
+	err := m.removeOwnMailLogin(ctx, userID, accountID, sessionID, nil)
+	if errors.Is(err, ErrMailLoginOff) {
+		return nil
+	}
+	return err
+}
+
+// TurnOffOwnMailLogin stops the signed-in person signing in with accountID,
+// which stays as a mail account, and signs out their other sessions that
+// began with it. They must have verified it's them recently
+// (ErrRecentStepUpRequired). It's ErrMailLoginOff when it isn't their login
+// account, and ErrLastAuthenticator as for RemoveOwnMailLogin.
+func (m *Manager) TurnOffOwnMailLogin(ctx context.Context, sessionToken, accountID string) error {
+	now := m.clock.Now().UTC()
+	session, err := m.requireOwnMailLoginChange(ctx, sessionToken, now)
+	if err != nil {
 		return err
+	}
+	return m.removeOwnMailLogin(ctx, session.UserID, accountID, session.ID, func(tx *sql.Tx) error {
+		_, err := m.currentSecuritySession(ctx, tx, sessionToken, now, true)
+		return err
+	})
+}
+
+// removeOwnMailLogin is RemoveOwnMailLogin, with ErrMailLoginOff when
+// accountID isn't userID's login account. allowed, when given, is checked as
+// part of the change.
+func (m *Manager) removeOwnMailLogin(ctx context.Context, userID, accountID, sessionID string, allowed func(*sql.Tx) error) error {
+	login, err := m.MailLoginOf(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if login == nil || login.AccountID != accountID {
+		return ErrMailLoginOff
 	}
 	// One that can't be read may be their only way in, so it stays.
 	err = m.CheckMailLoginUnchanged(ctx, login.MailLogin)
@@ -465,6 +593,11 @@ func (m *Manager) RemoveOwnMailLogin(ctx context.Context, userID, accountID, ses
 	}
 	now := m.clock.Now().UTC()
 	return m.runSecurityTransition(ctx, SecurityTransitionIdentityChange, func(tx *sql.Tx) error {
+		if allowed != nil {
+			if err := allowed(tx); err != nil {
+				return err
+			}
+		}
 		if works {
 			spare, err := m.canSpareMailLogin(ctx, tx, userID)
 			if err != nil {
@@ -478,13 +611,14 @@ func (m *Manager) RemoveOwnMailLogin(ctx context.Context, userID, accountID, ses
 		if err != nil {
 			return fmt.Errorf("turn the login account off: %w", err)
 		}
-		if rows, err := removed.RowsAffected(); err != nil || rows == 0 {
-			return err
+		if rows, err := removed.RowsAffected(); err != nil {
+			return fmt.Errorf("turn the login account off: %w", err)
+		} else if rows == 0 {
+			return ErrMailLoginOff
 		}
 		if _, err := endMailLoginSessions(ctx, tx, userID, sessionID, userID, now); err != nil {
 			return err
 		}
-		return m.appendTransitionEvent(ctx, tx, userID, userID, sessionID, AuthEventMailLoginOff, true,
-			AuthEventReasonUserAction, transitionEventMetadata{Method: AuthenticationMethodMailPassword})
+		return m.recordOwnMailLogin(ctx, tx, userID, sessionID, AuthEventMailLoginOff)
 	})
 }

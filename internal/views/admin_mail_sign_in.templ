@@ -78,6 +78,10 @@ type AdminMailSignInDialogData struct {
 	AccountID string
 	// OnlyWay: turning it off leaves them no way to sign in.
 	OnlyWay bool
+	// CanTurnOnAgain: their address has an approved server and their
+	// policies let them sign in with a mail account, so they could turn it
+	// on again themselves.
+	CanTurnOnAgain bool
 }
 
 // Path is the dialog's own address, where its form is sent too.
@@ -200,6 +204,9 @@ templ AdminMailSignInDialog(d AdminMailSignInDialogData, verification ...AdminSe
 					@adminMailSignInWarning() {
 						<p data-admin-mail-sign-in-only-way>{ i18n.T(ctx, "admin.user.mail_sign_in.only_way") }</p>
 					}
+				}
+				if d.CanTurnOnAgain {
+					<p class="text-sm text-muted-foreground" data-admin-mail-sign-in-again>{ i18n.T(ctx, "admin.user.mail_sign_in.off_again") }</p>
 				}
 			} else if d.Refusal != "" {
 				<div role="alert" class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-mail-sign-in-refusal>

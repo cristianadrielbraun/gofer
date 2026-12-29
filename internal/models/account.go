@@ -51,8 +51,9 @@ type ConnectionTestResult struct {
 	Warning string `json:"warning,omitempty"`
 }
 
-// AccountMailLogin is what an account that signs its owner in to Gofer is to
-// them. The zero value is an account that doesn't.
+// AccountMailLogin is what an account that signs its owner in to Gofer, or
+// could, is to them. The zero value is an account that doesn't and that they
+// can't choose for it.
 type AccountMailLogin struct {
 	// Address is what they sign in with, which stays when the account's own
 	// address changes.
@@ -66,6 +67,10 @@ type AccountMailLogin struct {
 	// ApprovedServer is where the account can move and go on signing them
 	// in, when it isn't there: the server approved for its address.
 	ApprovedServer string
+	// Offered is set when they can start signing in with the account, or do
+	// so again after it was changed: it's on the server approved for its
+	// address.
+	Offered bool
 }
 
 type EditAccountData struct {

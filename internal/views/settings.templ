@@ -2346,7 +2346,11 @@ templ accountMailLoginNote(login models.AccountMailLogin) {
 		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-account-mail-login="changed">
 			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
 			<span class="min-w-0 break-words">
-				{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }
+				if login.Offered {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.changed_again") }
+				} else {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }
+				}
 				if login.ApprovedServer != "" {
 					{ i18n.T(ctx, "settings.account.mail_sign_in.approved_server", "server", login.ApprovedServer) }
 				}
@@ -2769,6 +2773,7 @@ templ SettingsAccountActionsMenu(account models.Account) {
 							{ i18n.T(ctx, "settings.account.keep_content") }
 						}
 					}
+					@accountMailSignInItems(account)
 				}
 				if accountOpensSharedMailboxes(account) {
 					@dropdownmenu.Item(dropdownmenu.ItemProps{

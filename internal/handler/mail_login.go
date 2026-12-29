@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
@@ -271,11 +272,14 @@ func sameMailLogin(login auth.MailLogin, cfg *models.AccountConfig) error {
 }
 
 // ownMailLogin is the account a person signs in to Gofer with, for their own
-// settings. It's empty when they have none, or their policies don't let them
-// use it.
+// settings, and the accounts they could choose for it. It's empty when their
+// policies don't let them sign in with one.
 type ownMailLogin struct {
+	// accountID is "" when they have none.
 	accountID string
 	models.AccountMailLogin
+	// offered are the accounts on the servers approved for their addresses.
+	offered []string
 }
 
 // ownMailLogin leaves out what it can't read: the settings work without it,
@@ -293,14 +297,18 @@ func (h *Handler) ownMailLogin(ctx context.Context, owner string) ownMailLogin {
 }
 
 func (h *Handler) readOwnMailLogin(ctx context.Context, owner string) (ownMailLogin, error) {
-	login, err := h.auth.MailLoginOf(ctx, owner)
-	if err != nil || login == nil {
-		return ownMailLogin{}, err
-	}
 	if allowed, err := h.auth.MailLoginAllowed(ctx, owner); err != nil || !allowed {
 		return ownMailLogin{}, err
 	}
-	found := ownMailLogin{accountID: login.AccountID, AccountMailLogin: models.AccountMailLogin{Address: login.Address}}
+	offered, err := h.offeredMailLogins(ctx, owner)
+	if err != nil {
+		return ownMailLogin{}, err
+	}
+	login, err := h.auth.MailLoginOf(ctx, owner)
+	if err != nil || login == nil {
+		return ownMailLogin{offered: offered}, err
+	}
+	found := ownMailLogin{accountID: login.AccountID, AccountMailLogin: models.AccountMailLogin{Address: login.Address}, offered: offered}
 	accounts := mailLoginAccounts{h}
 	if current, err := accounts.CurrentMailLogin(ctx, login.MailLogin); err == nil {
 		approved, err := h.auth.MailLoginServerFor(ctx, login.Address)
@@ -329,12 +337,44 @@ func (h *Handler) readOwnMailLogin(ctx context.Context, owner string) (ownMailLo
 	return found, nil
 }
 
-// mark says on the login account, if it's among accounts, that it is one.
+// offeredMailLogins are the accounts owner can choose to sign in with, by
+// what is saved about them: no mail server is asked.
+func (h *Handler) offeredMailLogins(ctx context.Context, owner string) ([]string, error) {
+	servers, err := h.auth.MailLoginServers(ctx)
+	if err != nil || len(servers) == 0 {
+		return nil, err
+	}
+	var mailboxes []storage.AdminMailbox
+	if err := h.userAccounts.WithUser(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
+		var err error
+		mailboxes, err = db.ListAdminMailboxes(ctx, owner)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("list the accounts they could sign in with: %w", err)
+	}
+	var offered []string
+	for _, mailbox := range mailboxes {
+		login, err := adminMailboxLogin(auth.MailLogin{UserID: owner, AccountID: mailbox.ID, Address: strings.TrimSpace(mailbox.Email)}, mailbox)
+		if err != nil || !mailbox.SavedPassword {
+			// It can't sign anyone in.
+			continue
+		}
+		if slices.ContainsFunc(servers, func(server auth.MailLoginServer) bool { return server.Has(login) }) {
+			offered = append(offered, mailbox.ID)
+		}
+	}
+	return offered, nil
+}
+
+// mark says on accounts which one is the login account, and which ones could
+// be. One that signs them in already isn't offered again.
 func (login ownMailLogin) mark(accounts []models.Account) {
 	for i := range accounts {
-		if login.accountID != "" && accounts[i].ID == login.accountID {
+		isLogin := login.accountID != "" && accounts[i].ID == login.accountID
+		if isLogin {
 			accounts[i].MailLogin = login.AccountMailLogin
 		}
+		accounts[i].MailLogin.Offered = (!isLogin || login.Changed) && slices.Contains(login.offered, accounts[i].ID)
 	}
 }
 

@@ -93,7 +93,16 @@ func TestAdminTurnsMailSignInOff(t *testing.T) {
 	wantInPage(t, "Sign-in methods tab", f.request("/admin/users/alice/sign-in").Body.String(),
 		[]string{`data-admin-user-mail-sign-in="works"`, "imap.example.com:993", "Stop using to sign in"}, nil)
 	dialog := f.request(path + "?list=" + url.QueryEscape("/admin/users/alice/sign-in")).Body.String()
-	wantInPage(t, "dialog", dialog, []string{"data-admin-mail-sign-in-only-way", `name="list" value="/admin/users/alice/sign-in"`}, nil)
+	wantInPage(t, "dialog", dialog, []string{"data-admin-mail-sign-in-only-way", `name="list" value="/admin/users/alice/sign-in"`}, []string{"data-admin-mail-sign-in-again"})
+	// With an approved server for her address she could turn it on again.
+	if _, err := f.system.Write().Exec(`INSERT INTO mail_login_servers (domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, username_format)
+		VALUES ('example.com', 'imap', 'imap.example.com', 993, 'tls', 'smtp.example.com', 465, 'tls', 'local')`); err != nil {
+		t.Fatal(err)
+	}
+	wantInPage(t, "dialog with an approved server", f.request(path).Body.String(), []string{"data-admin-mail-sign-in-again", "leave Mail account out"}, nil)
+	if _, err := f.system.Write().Exec(`DELETE FROM mail_login_servers`); err != nil {
+		t.Fatal(err)
+	}
 
 	// The account changed: it no longer signs her in, and can be turned on
 	// again as it is now.

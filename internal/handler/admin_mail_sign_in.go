@@ -196,6 +196,17 @@ func (h *Handler) adminMailSignInDialog(w http.ResponseWriter, r *http.Request, 
 			return nil, false
 		}
 		dialog.OnlyWay = !spare
+		allowed, err := h.auth.MailLoginAllowed(ctx, detail.ID)
+		if err != nil {
+			h.adminMailSignInUnreadable(w, r, userID, err)
+			return nil, false
+		}
+		approved, err := h.auth.MailLoginServerFor(ctx, detail.MailLogin.Address)
+		if err != nil {
+			h.adminMailSignInUnreadable(w, r, userID, err)
+			return nil, false
+		}
+		dialog.CanTurnOnAgain = allowed && approved != nil
 		return dialog, true
 	}
 
