@@ -33,6 +33,19 @@ type fakeMailLoginAccounts struct {
 	// they can't be.
 	created   []string
 	createErr error
+	// owner has the mailbox of whoever is new, and ownerErr is why that can't
+	// be found out. addresses are of every person's mail accounts.
+	owner     string
+	ownerErr  error
+	addresses []string
+}
+
+func (f *fakeMailLoginAccounts) MailboxOwner(context.Context, MailLogin) (string, error) {
+	return f.owner, f.ownerErr
+}
+
+func (f *fakeMailLoginAccounts) MailAddresses(context.Context, string) ([]string, error) {
+	return f.addresses, nil
 }
 
 func (f *fakeMailLoginAccounts) CheckNewMailLogin(ctx context.Context, login NewMailLogin, password string) (MailLogin, error) {
@@ -48,7 +61,8 @@ func (f *fakeMailLoginAccounts) CreateMailLoginAccount(_ context.Context, login 
 		return MailLogin{}, f.createErr
 	}
 	f.created = append(f.created, login.Name+" "+found.Username+"@"+found.IMAPHost)
-	found.AccountID = login.UserID + "-new"
+	// Someone new was no person yet when the server was asked.
+	found.UserID, found.AccountID = login.UserID, login.UserID+"-new"
 	return found, nil
 }
 

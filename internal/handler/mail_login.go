@@ -107,7 +107,8 @@ func currentMailLogin(login auth.MailLogin, cfg *models.AccountConfig) (auth.Mai
 
 // newMailLoginContext is ctx for connecting as userID's accounts do: held to
 // their mail lists and security exceptions, through the proxy a new account of
-// theirs starts with.
+// theirs starts with. For someone who isn't a person here yet, userID is
+// policy.NewPerson, and they're held to what will apply to them.
 func (a mailLoginAccounts) newMailLoginContext(ctx context.Context, userID string) (context.Context, error) {
 	return a.h.proxyChoiceContext(withMailAllowlistOwner(ctx, userID), userID, "")
 }
@@ -196,6 +197,18 @@ func (a mailLoginAccounts) CreateMailLoginAccount(ctx context.Context, login aut
 		log.Printf("routed account %s created at a first sign-in but worker start failed: %v", accountID, err)
 	}
 	return a.CurrentMailLogin(ctx, auth.MailLogin{UserID: login.UserID, AccountID: accountID, Address: login.Address})
+}
+
+// MailboxOwner looks in everyone's accounts, which only a new person's first
+// sign-in asks for.
+func (a mailLoginAccounts) MailboxOwner(ctx context.Context, found auth.MailLogin) (string, error) {
+	return a.h.userAccounts.MailboxOwner(ctx, config.Mailbox{
+		Address: found.Address, Username: found.Username, IMAPHost: found.IMAPHost, JMAPSessionURL: found.JMAPSessionURL,
+	})
+}
+
+func (a mailLoginAccounts) MailAddresses(ctx context.Context, userID string) ([]string, error) {
+	return a.h.userAccounts.MailAddresses(ctx, userID)
 }
 
 // CheckSavedMailLogin tries the account's saved password.

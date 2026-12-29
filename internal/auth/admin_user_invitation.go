@@ -574,6 +574,10 @@ func (m *Manager) RevokeAdministratorUserInvitation(
 				return err
 			}
 		}
+		// Whoever isn't invited any more can't join as someone new instead.
+		if err := keepMailAddressesOut(ctx, tx, target.ID, nil, now); err != nil {
+			return err
+		}
 		if waiting, err := removeMailLoginSetup(ctx, tx, target.ID); err != nil {
 			return err
 		} else if waiting {
@@ -702,6 +706,10 @@ func (m *Manager) RotateAdministratorUserInvitation(
 			  AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`, target.ID, now,
 		).Scan(&working); err != nil {
 			return fmt.Errorf("check working administrator invitations: %w", err)
+		}
+		// They join with the link now, not as someone new besides.
+		if err := keepMailAddressesOut(ctx, tx, target.ID, nil, now); err != nil {
+			return err
 		}
 		if waiting, err := removeMailLoginSetup(ctx, tx, target.ID); err != nil {
 			return err

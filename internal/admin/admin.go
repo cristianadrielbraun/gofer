@@ -134,7 +134,7 @@ func CodeOf(err error) Code {
 		errors.Is(err, errCredentialResetTarget),
 		errors.Is(err, directory.ErrNotFound), errors.Is(err, directory.ErrPersonNotFound),
 		errors.Is(err, policy.ErrNotFound), errors.Is(err, policy.ErrTargetNotFound),
-		errors.Is(err, auth.ErrGroupMemberInvalid),
+		errors.Is(err, auth.ErrGroupMemberInvalid), errors.As(err, new(*auth.GroupTakesNewPeopleError)),
 		errors.Is(err, auth.ErrServiceAccountNotFound), errors.Is(err, auth.ErrAPITokenNotFound),
 		errors.Is(err, auth.ErrServiceAccountSignIn):
 		return CodeUnavailable

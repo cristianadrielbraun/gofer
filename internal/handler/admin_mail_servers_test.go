@@ -273,3 +273,91 @@ func TestAdminSeesAMailAccountOnAnotherServerThanTheApprovedOne(t *testing.T) {
 	wantInPage(t, "dialog", f.request(views.AdminMailSignInPath("alice", f.accounts["alice"].ID, false)).Body.String(),
 		[]string{"data-admin-mail-sign-in-other-server", "imap.example.net:993", `name="reference"`}, []string{"data-admin-mail-sign-in-approved"})
 }
+
+// A group with a policy, for the ones new people are put in.
+func addFieldTeam(t *testing.T, f *ownedAdminDiagnosticFixture) {
+	t.Helper()
+	for _, statement := range []string{
+		`INSERT INTO directory_groups (id, name, name_normalized, created_at, updated_at) VALUES ('g-field', 'Field team', 'field team', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policies (id, name, name_normalized, is_default, priority, created_at, updated_at) VALUES ('p-field', 'Field rules', 'field rules', 0, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		`INSERT INTO policy_assignments (policy_id, target_kind, target_id, created_at) VALUES ('p-field', 'group', 'g-field', CURRENT_TIMESTAMP)`,
+	} {
+		if _, err := f.system.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func setFieldPolicy(t *testing.T, f *ownedAdminDiagnosticFixture, key, value string) {
+	t.Helper()
+	if _, err := f.system.Write().Exec(`INSERT OR REPLACE INTO policy_values (policy_id, setting_key, value_json, updated_at) VALUES ('p-field', ?, ?, CURRENT_TIMESTAMP)`, key, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdminLetsNewPeopleJoinOnAMailServer(t *testing.T) {
+	f := adminMailSignInFixture(t)
+	addFieldTeam(t, f)
+	wantInPage(t, "add dialog", f.request(views.AdminMailServerAddPath).Body.String(),
+		[]string{"Let new people join", `name="new_people"`, `name="new_people_group"`, "Field team"}, nil)
+	if added := sendMailServer(t, f, views.AdminMailServerAddPath, aliceMailServer()); added.Code != http.StatusSeeOther {
+		t.Fatalf("add = %d %s", added.Code, added.Body)
+	}
+	if servers := approvedMailServers(t, f); servers[0].NewPeople {
+		t.Fatal("new people can join on a server that was only approved")
+	}
+	wantInPage(t, "card", f.request(views.AdminSignInPath).Body.String(), nil, []string{"New people can join"})
+
+	edit := views.AdminMailServerPath("example.com", views.AdminMailServerEdit)
+	if changed := sendMailServer(t, f, edit, aliceMailServer("new_people", "1", "new_people_group", "g-field")); changed.Code != http.StatusSeeOther {
+		t.Fatalf("switch on = %d %s", changed.Code, changed.Body)
+	}
+	if servers := approvedMailServers(t, f); !servers[0].NewPeople || servers[0].NewPeopleGroupID != "g-field" {
+		t.Fatalf("servers = %+v", servers)
+	}
+	wantInPage(t, "card", f.request(views.AdminSignInPath).Body.String(), []string{"New people can join, in the group Field team"}, nil)
+	wantInPage(t, "edit dialog", f.request(edit).Body.String(), []string{`name="new_people_group" value="g-field"`}, nil)
+
+	// The group can't go while people are put in it.
+	path := "/admin/groups/g-field/delete"
+	refused := ownedSecurityPost(t, f, f.request("/admin/groups/g-field/settings").Body.String(), path, url.Values{"version": {"1"}})
+	wantInPage(t, "deleting the group", refused.Body.String(), []string{"new people who join with an address at example.com are put in it"}, nil)
+	if refused.Code != http.StatusConflict {
+		t.Fatalf("deleting the group = %d", refused.Code)
+	}
+
+	if changed := sendMailServer(t, f, edit, aliceMailServer("new_people_group", "g-field")); changed.Code != http.StatusSeeOther {
+		t.Fatalf("switch off = %d %s", changed.Code, changed.Body)
+	}
+	if servers := approvedMailServers(t, f); servers[0].NewPeople || servers[0].NewPeopleGroupID != "" {
+		t.Fatalf("servers = %+v", servers)
+	}
+	gone := sendMailServer(t, f, edit, aliceMailServer("new_people", "1", "new_people_group", "g-gone"))
+	wantInPage(t, "a group that's gone", gone.Body.String(), []string{`id="admin-mail-server-group-error"`, "This group is gone."}, nil)
+}
+
+// A server new people could never sign in at isn't saved, whatever other
+// people's policies let them do.
+func TestAdminMailServerFollowsThePoliciesOfNewPeople(t *testing.T) {
+	for name, test := range map[string]struct{ key, value, want string }{
+		"sign-in methods": {policy.SignInMethods.Key, `["password"]`, "The policies for new people don&#39;t let them sign in with a mail account."},
+		"servers":         {policy.MailAllowedServers.Key, `["*.example.net"]`, "The policies for new people don&#39;t let them connect to imap.example.com."},
+		"domains":         {policy.MailAllowedDomains.Key, `["example.net"]`, "The policies for new people don&#39;t let them add mail accounts with addresses at example.com."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := adminMailSignInFixture(t)
+			addFieldTeam(t, f)
+			setFieldPolicy(t, f, test.key, test.value)
+			refused := sendMailServer(t, f, views.AdminMailServerAddPath, aliceMailServer("new_people", "1", "new_people_group", "g-field"))
+			if refused.Code != http.StatusConflict {
+				t.Fatalf("add = %d", refused.Code)
+			}
+			// What was chosen stays chosen.
+			wantInPage(t, "answer", refused.Body.String(), []string{"data-admin-mail-server-refusal", test.want, `name="new_people_group" value="g-field"`}, nil)
+			// Without the group its policy doesn't count.
+			if added := sendMailServer(t, f, views.AdminMailServerAddPath, aliceMailServer("new_people", "1")); added.Code != http.StatusSeeOther {
+				t.Fatalf("add without the group = %d %s", added.Code, added.Body)
+			}
+		})
+	}
+}

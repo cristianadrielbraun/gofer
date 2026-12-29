@@ -1041,12 +1041,21 @@ CREATE TABLE IF NOT EXISTS mail_login_servers (
     username_format TEXT NOT NULL CHECK (username_format IN ('address', 'local')),
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    new_people INTEGER NOT NULL DEFAULT 0 CHECK (new_people IN (0, 1)),
+    new_people_group_id TEXT REFERENCES directory_groups(id) ON DELETE RESTRICT,
     CHECK (
         (provider = 'imap' AND imap_host <> '' AND imap_port > 0 AND imap_tls_mode <> ''
             AND smtp_host <> '' AND smtp_port > 0 AND smtp_tls_mode <> '' AND jmap_session_url = '')
         OR (provider = 'jmap' AND jmap_session_url <> '' AND imap_host = '' AND imap_port = 0 AND imap_tls_mode = ''
             AND smtp_host = '' AND smtp_port = 0 AND smtp_tls_mode = '')
     )
+);
+
+-- The addresses that can't make a new person by signing in: those of deleted
+-- people and withdrawn invitations (internal/storage/mail_login_new_people.go).
+CREATE TABLE IF NOT EXISTS mail_login_kept_out (
+    address_normalized TEXT PRIMARY KEY CHECK (address_normalized = lower(trim(address_normalized)) AND instr(address_normalized, '@') > 1),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- The people an administrator set up with their mail account who haven't signed
@@ -2505,4 +2514,4 @@ CREATE TABLE IF NOT EXISTS mcp_oauth_spent_refresh (
 );
 CREATE INDEX IF NOT EXISTS idx_mcp_oauth_spent_refresh_grant ON mcp_oauth_spent_refresh(grant_id);
 
-INSERT OR REPLACE INTO schema_version (version) VALUES (178);
+INSERT OR REPLACE INTO schema_version (version) VALUES (179);

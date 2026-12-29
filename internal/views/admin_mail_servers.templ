@@ -8,6 +8,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/input"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
@@ -57,6 +58,10 @@ type AdminMailServerRow struct {
 	// with one and haven't signed in yet.
 	People  int
 	Waiting int
+	// NewPeople can join with a mailbox on the server, and are put in the
+	// group named NewPeopleGroup, if any.
+	NewPeople      bool
+	NewPeopleGroup string
 }
 
 // AdminMailServerForm are a mail server's fields as they were typed.
@@ -71,7 +76,12 @@ type AdminMailServerForm struct {
 	SMTPTLSMode    string
 	JMAPSessionURL string
 	UsernameFormat string
-	// Errors say what's wrong with a field: domain, imap, smtp or jmap.
+	// NewPeople can join with a mailbox on the server, and are put in the
+	// group whose ID is NewPeopleGroup, "" for none.
+	NewPeople      bool
+	NewPeopleGroup string
+	// Errors say what's wrong with a field: domain, imap, smtp, jmap or
+	// group.
 	Errors map[string]string
 	// Found and NotFound say how looking for the settings went.
 	Found    string
@@ -104,6 +114,8 @@ type AdminMailServerDialogData struct {
 	Domain    string
 	CSRFToken string
 	Form      AdminMailServerForm
+	// Groups are the ones new people can be put in.
+	Groups []AdminGroupRef
 	// Refusal says why the policies don't let people use the server.
 	Refusal    string
 	PolicyHref string
@@ -144,6 +156,15 @@ templ adminMailServers(data AdminMailServersData) {
 								<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.people", server.People, "count", i18n.Number(ctx, server.People)) }</p>
 								if server.Waiting > 0 {
 									<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.waiting", server.Waiting, "count", i18n.Number(ctx, server.Waiting)) }</p>
+								}
+								if server.NewPeople {
+									<p class="mt-1 text-xs font-medium text-foreground" data-admin-mail-server-new-people>
+										if server.NewPeopleGroup != "" {
+											{ i18n.T(ctx, "admin.mail_servers.new_people_row_group", "group", server.NewPeopleGroup) }
+										} else {
+											{ i18n.T(ctx, "admin.mail_servers.new_people_row") }
+										}
+									</p>
 								}
 								if server.Unencrypted {
 									<p class="mt-1 text-xs text-destructive">{ i18n.T(ctx, "admin.user.mail_sign_in.unencrypted") }</p>
@@ -224,6 +245,7 @@ templ AdminMailServerDialog(d AdminMailServerDialogData, verification ...AdminSe
 							</div>
 						}
 						@AdminMailServerFields(d.Form)
+						@adminMailServerNewPeople(d.Form, d.Groups)
 						if d.Action == AdminMailServerEdit && d.People > 0 {
 							<p class="text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.edit_people", d.People, "count", i18n.Number(ctx, d.People)) }</p>
 						}
@@ -358,6 +380,58 @@ templ AdminMailServerFields(form AdminMailServerForm) {
 					}
 				}
 			}
+		</div>
+	</div>
+}
+
+// adminMailServerNewPeople lets anyone with a mailbox on the server join, and
+// chooses their group, which shows while the switch is on. Drawing the fields
+// again leaves it as it is.
+templ adminMailServerNewPeople(form AdminMailServerForm, groups []AdminGroupRef) {
+	{{ label := i18n.T(ctx, "admin.mail_servers.new_people") }}
+	<div class="group/new-people space-y-4 border-t border-border/60 pt-4" data-admin-mail-server-new-people>
+		<div class="flex items-center justify-between gap-4">
+			<div class="min-w-0">
+				<h4 id="admin-mail-server-new-people-label" class="text-sm font-semibold text-foreground">{ label }</h4>
+				<p class="mt-0.5 text-xs text-muted-foreground">
+					<span>{ i18n.T(ctx, "admin.mail_servers.new_people_detail") }</span>
+					@settingInfo("admin-mail-server-new-people-info", label, i18n.T(ctx, "admin.mail_servers.new_people_info"))
+				</p>
+			</div>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:             "admin-mail-server-new-people",
+				Name:           "new_people",
+				Value:          "1",
+				DefaultChecked: form.NewPeople,
+				Attributes:     templ.Attributes{"aria-labelledby": "admin-mail-server-new-people-label"},
+			})
+		</div>
+		<div class="hidden space-y-1.5 group-has-[[data-slot=switch][data-checked]]/new-people:block" data-admin-mail-server-group>
+			<label for="admin-mail-server-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.new_people_group") }</label>
+			{{ chosen := AdminGroupRef{Name: i18n.T(ctx, "admin.mail_servers.new_people_group_none")} }}
+			for _, group := range groups {
+				if group.ID == form.NewPeopleGroup {
+					{{ chosen = group }}
+				}
+			}
+			@selectcomp.Select(selectcomp.Props{Name: "new_people_group", DefaultValue: chosen.ID}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-mail-server-group", HasError: form.Errors["group"] != ""}) {
+					@selectcomp.Value() {
+						{ chosen.Name }
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+						{ i18n.T(ctx, "admin.mail_servers.new_people_group_none") }
+					}
+					for _, group := range groups {
+						@selectcomp.Item(selectcomp.ItemProps{Value: group.ID}) {
+							{ group.Name }
+						}
+					}
+				}
+			}
+			@adminMailServerError("admin-mail-server-group", form.Errors["group"])
 		</div>
 	</div>
 }

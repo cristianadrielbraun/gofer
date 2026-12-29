@@ -108,12 +108,13 @@ func (m *Manager) MailLoginAllowed(ctx context.Context, userID string) (bool, er
 }
 
 // AnyMailLogin reports whether anyone on this server signs in with a mail
-// account, or was set up to.
+// account, was set up to, or could as someone new.
 func (m *Manager) AnyMailLogin(ctx context.Context) (any bool, err error) {
 	if !m.HasMailLogin() {
 		return false, nil
 	}
-	if err := m.db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins) OR EXISTS(SELECT 1 FROM mail_login_setups)`).Scan(&any); err != nil {
+	if err := m.db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM mail_logins) OR EXISTS(SELECT 1 FROM mail_login_setups)
+		OR EXISTS(SELECT 1 FROM mail_login_servers WHERE new_people = 1)`).Scan(&any); err != nil {
 		return false, fmt.Errorf("check for login accounts: %w", err)
 	}
 	return any, nil

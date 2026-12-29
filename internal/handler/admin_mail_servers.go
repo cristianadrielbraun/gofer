@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,7 +46,8 @@ func (h *Handler) registerAdminMailServerRoutes(adminRoute adminRouteFunc) {
 func adminMailServerRows(ctx context.Context, servers []auth.ApprovedMailLoginServer) *views.AdminMailServersData {
 	data := &views.AdminMailServersData{}
 	for _, server := range servers {
-		row := views.AdminMailServerRow{Domain: server.Domain, People: server.People, Waiting: server.Waiting, Username: server.Username("alex@" + server.Domain)}
+		row := views.AdminMailServerRow{Domain: server.Domain, People: server.People, Waiting: server.Waiting, Username: server.Username("alex@" + server.Domain),
+			NewPeople: server.NewPeople, NewPeopleGroup: server.NewPeopleGroup}
 		if server.Provider == providers.ProviderJMAP {
 			row.Servers = []views.AdminUserMailboxServer{{Service: "JMAP", Address: server.JMAPSessionURL}}
 			row.Unencrypted = strings.HasPrefix(server.JMAPSessionURL, "http://")
@@ -92,14 +94,24 @@ func (h *Handler) adminMailServerDialog(w http.ResponseWriter, r *http.Request, 
 	dialog = &views.AdminMailServerDialogData{Action: action, Domain: r.PathValue("domain"),
 		PolicyHref: views.AdminPolicyPath(policy.DefaultID, views.AdminPolicyTabAccounts)}
 	dialog.CSRFToken = auth.CSRFToken(ctx, http.MethodPost, dialog.Path())
+	actor, ok := h.adminActor(w, r)
+	if !ok {
+		return nil, false
+	}
+	if action != views.AdminMailServerRemove {
+		groups, err := h.adminService().ListGroups(ctx, actor)
+		if err != nil {
+			h.adminMailServersUnreadable(w, r, err)
+			return nil, false
+		}
+		for _, group := range groups {
+			dialog.Groups = append(dialog.Groups, views.AdminGroupRef{ID: group.ID, Name: group.Name})
+		}
+	}
 	if action == views.AdminMailServerAdd {
 		dialog.Form = views.AdminMailServerForm{Provider: providers.ProviderIMAP, UsernameFormat: auth.MailUsernameAddress,
 			IMAPPort: "993", IMAPTLSMode: mailtransport.TLSModeImplicit, SMTPPort: "465", SMTPTLSMode: mailtransport.TLSModeImplicit}
 	} else {
-		actor, ok := h.adminActor(w, r)
-		if !ok {
-			return nil, false
-		}
 		servers, err := h.adminService().MailLoginServers(ctx, actor)
 		if err != nil {
 			h.adminMailServersUnreadable(w, r, err)
@@ -135,7 +147,8 @@ func (h *Handler) adminMailServersUnreadable(w http.ResponseWriter, r *http.Requ
 func adminMailServerForm(server auth.MailLoginServer) views.AdminMailServerForm {
 	form := views.AdminMailServerForm{Domain: server.Domain, Provider: server.Provider, UsernameFormat: server.UsernameFormat, JMAPSessionURL: server.JMAPSessionURL,
 		IMAPHost: server.IMAPHost, IMAPPort: "993", IMAPTLSMode: mailtransport.TLSModeImplicit,
-		SMTPHost: server.SMTPHost, SMTPPort: "465", SMTPTLSMode: mailtransport.TLSModeImplicit}
+		SMTPHost: server.SMTPHost, SMTPPort: "465", SMTPTLSMode: mailtransport.TLSModeImplicit,
+		NewPeople: server.NewPeople, NewPeopleGroup: server.NewPeopleGroupID}
 	if server.Provider == providers.ProviderIMAP {
 		form.IMAPPort, form.IMAPTLSMode = strconv.Itoa(server.IMAPPort), server.IMAPTLSMode
 		form.SMTPPort, form.SMTPTLSMode = strconv.Itoa(server.SMTPPort), server.SMTPTLSMode
@@ -157,6 +170,7 @@ func adminMailServerFormFrom(r *http.Request) views.AdminMailServerForm {
 		IMAPHost: value("imap_host", ""), IMAPPort: value("imap_port", ""), IMAPTLSMode: value("imap_tls_mode", mailtransport.TLSModeImplicit),
 		SMTPHost: value("smtp_host", ""), SMTPPort: value("smtp_port", ""), SMTPTLSMode: value("smtp_tls_mode", mailtransport.TLSModeImplicit),
 		JMAPSessionURL: value("jmap_session_url", ""),
+		NewPeople:      value("new_people", "") != "", NewPeopleGroup: value("new_people_group", ""),
 	}
 	if _, sent := r.PostForm["imap_port"]; !sent {
 		form.IMAPPort, form.SMTPPort = "993", "465"
@@ -176,7 +190,8 @@ func adminMailServerFromForm(form views.AdminMailServerForm) auth.MailLoginServe
 	}
 	return auth.MailLoginServer{Domain: form.Domain, Provider: form.Provider, UsernameFormat: form.UsernameFormat, JMAPSessionURL: form.JMAPSessionURL,
 		IMAPHost: form.IMAPHost, IMAPPort: port(form.IMAPPort), IMAPTLSMode: form.IMAPTLSMode,
-		SMTPHost: form.SMTPHost, SMTPPort: port(form.SMTPPort), SMTPTLSMode: form.SMTPTLSMode}
+		SMTPHost: form.SMTPHost, SMTPPort: port(form.SMTPPort), SMTPTLSMode: form.SMTPTLSMode,
+		NewPeople: form.NewPeople, NewPeopleGroupID: form.NewPeopleGroup}
 }
 
 // handleAdminMailServerFields draws a dialog's fields again for the kind of
@@ -326,9 +341,19 @@ func (endpoint adminMailServerEndpoint) String() string {
 
 // adminMailServerRefusal says why nobody's policies let them use server, or
 // "" when someone's do. Approving a server for signing in allows nothing
-// else.
+// else. When new people can join on it, it's their policies that count: with
+// ones that refuse it, nobody could.
 func (h *Handler) adminMailServerRefusal(ctx context.Context, server auth.MailLoginServer) (string, error) {
 	rules, err := h.adminMailServerRules(ctx)
+	if server.NewPeople {
+		var effective *policy.Effective
+		if effective, err = policy.ForUser(ctx, h.mailAllowlistDB().Read(), policy.NewPerson(server.NewPeopleGroupID)); err == nil {
+			if !slices.Contains(effective.Strings(policy.SignInMethods), policy.SignInMail) {
+				return i18n.T(ctx, "admin.mail_servers.refused_new.sign_in"), nil
+			}
+			rules = adminMailServerRules{{policy.MailAllowlistOf(effective), policy.ServerExceptionsOf(effective)}}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -365,24 +390,29 @@ func (h *Handler) adminMailServerRefusal(ctx context.Context, server auth.MailLo
 	return refusal, nil
 }
 
+// refuses says why rule doesn't let anyone use server, or "" when it does.
 func (rule adminMailServerRule) refuses(ctx context.Context, server auth.MailLoginServer, endpoints []adminMailServerEndpoint) string {
-	var refused *storage.MailAllowlistError
+	refused := "admin.mail_servers.refused."
+	if server.NewPeople {
+		refused = "admin.mail_servers.refused_new."
+	}
+	var listed *storage.MailAllowlistError
 	if err := rule.list.CheckMailbox(storage.MailAllowlistMailbox{Provider: server.Provider, Email: "alex@" + server.Domain,
-		IMAPHost: server.IMAPHost, SMTPHost: server.SMTPHost, JMAPSessionURL: server.JMAPSessionURL}); errors.As(err, &refused) {
-		switch refused.Rule {
+		IMAPHost: server.IMAPHost, SMTPHost: server.SMTPHost, JMAPSessionURL: server.JMAPSessionURL}); errors.As(err, &listed) {
+		switch listed.Rule {
 		case storage.MailAllowlistDomain:
-			return i18n.T(ctx, "admin.mail_servers.refused.domain", "domain", refused.Value)
+			return i18n.T(ctx, refused+"domain", "domain", listed.Value)
 		case storage.MailAllowlistType:
-			return i18n.T(ctx, "admin.mail_servers.refused.type", "type", storage.AccountTypeName(refused.Value))
+			return i18n.T(ctx, refused+"type", "type", storage.AccountTypeName(listed.Value))
 		}
-		return i18n.T(ctx, "admin.mail_servers.refused.server", "server", refused.Value)
+		return i18n.T(ctx, refused+"server", "server", listed.Value)
 	}
 	for _, endpoint := range endpoints {
 		if endpoint.private && !rule.exceptions.PrivateTarget(endpoint.protocol, endpoint.host, endpoint.port) {
-			return i18n.T(ctx, "admin.mail_servers.refused.private", "server", endpoint.String())
+			return i18n.T(ctx, refused+"private", "server", endpoint.String())
 		}
 		if endpoint.unencrypted && !rule.exceptions.PlaintextTransport(endpoint.protocol, endpoint.host, endpoint.port) {
-			return i18n.T(ctx, "admin.mail_servers.refused.unencrypted", "server", endpoint.String())
+			return i18n.T(ctx, refused+"unencrypted", "server", endpoint.String())
 		}
 	}
 	return ""
@@ -473,6 +503,8 @@ func adminMailServerFormError(ctx context.Context, err error, form *views.AdminM
 			key = "admin.mail_servers.error." + field
 		case auth.MailLoginServerIMAP, auth.MailLoginServerSMTP:
 			key = "admin.mail_servers.error.server"
+		case auth.MailLoginServerGroup:
+			key = "admin.mail_servers.error.group"
 		default:
 			return false
 		}

@@ -1268,6 +1268,7 @@ templ adminUserDeletionDialog(user AdminUserData, csrfToken string) {
 				<div class="rounded-lg border border-border bg-muted/35 px-4 py-3 text-muted-foreground">
 					<p><span class="font-semibold text-foreground">{ i18n.T(ctx, "admin.delete.remote_title") }</span> { i18n.T(ctx, "admin.delete.remote") }</p>
 					<p class="mt-2">{ i18n.T(ctx, "admin.delete.audit") }</p>
+					<p class="mt-2">{ i18n.T(ctx, "admin.delete.kept_out") }</p>
 				</div>
 				<div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-amber-900 dark:text-amber-100">
 					<p class="font-semibold">{ i18n.T(ctx, "admin.delete.backup_title") }</p>

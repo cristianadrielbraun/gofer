@@ -75,8 +75,9 @@ func cleanMailSetupAddress(raw string) (address, problem string) {
 	return address, ""
 }
 
-// newMailLoginFor is how userID signs in with address for the first time. It
-// is a mailLoginSetupError when no server is approved for the address, or the
+// newMailLoginFor is how userID, someone set up with their mail account or
+// policy.NewPerson, signs in with address for the first time. It is a
+// mailLoginSetupError when no server is approved for the address, or the
 // person's policies don't let them have that account or sign in with it.
 func (m *Manager) newMailLoginFor(ctx context.Context, tx *sql.Tx, userID, address, name string) (NewMailLogin, error) {
 	server, err := queryMailLoginServer(ctx, tx, mailLoginDomain(address))
@@ -86,16 +87,12 @@ func (m *Manager) newMailLoginFor(ctx context.Context, tx *sql.Tx, userID, addre
 	if server == nil {
 		return NewMailLogin{}, errMailSetupNoServer
 	}
-	methods, err := userSignInMethods(ctx, tx, userID)
-	if err != nil {
-		return NewMailLogin{}, err
-	}
-	if methods&m.offeredSignInMethods()&signInWithMail == 0 {
-		return NewMailLogin{}, errMailSetupMethod
-	}
 	effective, err := policy.ForUser(ctx, tx, userID)
 	if err != nil {
-		return NewMailLogin{}, fmt.Errorf("work out the allowed mail lists: %w", err)
+		return NewMailLogin{}, fmt.Errorf("work out what someone's policies let them sign in with: %w", err)
+	}
+	if newSignInMethodSet(effective.Strings(policy.SignInMethods))&m.offeredSignInMethods()&signInWithMail == 0 {
+		return NewMailLogin{}, errMailSetupMethod
 	}
 	if err := policy.MailAllowlistOf(effective).CheckMailbox(storage.MailAllowlistMailbox{
 		Provider: server.Provider, Email: address, IMAPHost: server.IMAPHost, SMTPHost: server.SMTPHost, JMAPSessionURL: server.JMAPSessionURL,
@@ -127,14 +124,24 @@ func (m *Manager) setUpMailLogin(ctx context.Context, tx *sql.Tx, userID, addres
 	} else if taken {
 		return refused(mailSetupTaken)
 	}
+	// Inviting them is how an address that was kept out comes back.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_login_kept_out WHERE address_normalized = ?`, normalizeLoginIdentifier(address)); err != nil {
+		return NewMailLogin{}, fmt.Errorf("let an address in again: %w", err)
+	}
+	return login, insertMailLoginSetup(ctx, tx, userID, address, now)
+}
+
+// insertMailLoginSetup has userID join by signing in with address, in place of
+// any address they had.
+func insertMailLoginSetup(ctx context.Context, tx *sql.Tx, userID, address string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO mail_login_setups (user_id, address, address_normalized, created_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET address = excluded.address,
 			address_normalized = excluded.address_normalized, created_at = excluded.created_at`,
 		userID, address, normalizeLoginIdentifier(address), now); err != nil {
-		return NewMailLogin{}, fmt.Errorf("set someone up with their mail account: %w", err)
+		return fmt.Errorf("set someone up with their mail account: %w", err)
 	}
-	return login, nil
+	return nil
 }
 
 // removeMailLoginSetup ends waiting for userID's first sign-in with their mail
@@ -246,15 +253,15 @@ func (m *Manager) findMailLoginSetup(ctx context.Context, queryer authentication
 	return &setup, nil
 }
 
-// firstMailLogin signs in someone an administrator set up with their mail
-// account. The mail server approved for the address says whether the password
-// is right, and then Gofer activates the person, adds the account and makes it
-// their login account. A sign-in that ends halfway, such as when Gofer is
-// stopped, is taken up again by the next one. Refusals are the same as
-// everyone else's (AuthenticateMailLogin).
+// firstMailLogin signs in someone who was set up with their mail account. The
+// mail server approved for the address says whether the password is right, and
+// then Gofer activates the person, adds the account and makes it their login
+// account. A sign-in that ends halfway, such as when Gofer is stopped, is taken
+// up again by the next one. Refusals are the same as everyone else's
+// (AuthenticateMailLogin). With nobody set up it's someone new.
 func (m *Manager) firstMailLogin(ctx context.Context, attempt mailLoginAttempt) (*PrimaryAuthenticationResult, error) {
-	accounts, options, address, buckets, checkCtx := attempt.accounts, attempt.options, attempt.address, attempt.buckets, attempt.checkCtx
-	setup, login, err := m.readNewMailLogin(ctx, address)
+	buckets := attempt.buckets
+	setup, login, err := m.readNewMailLogin(ctx, attempt.address)
 	var problem *mailLoginSetupError
 	switch {
 	case errors.As(err, &problem):
@@ -263,12 +270,12 @@ func (m *Manager) firstMailLogin(ctx context.Context, attempt mailLoginAttempt) 
 	case err != nil:
 		return nil, err
 	case setup == nil:
-		return nil, m.rejectMailLogin(ctx, buckets, "", AuthEventReasonInvalidCredentials)
+		return m.newPersonMailLogin(ctx, attempt)
 	case setup.status != UserStatusPending && setup.status != UserStatusActive:
 		return nil, m.rejectMailLogin(ctx, buckets, setup.userID, AuthEventReasonUserInactive)
 	}
 
-	found, err := accounts.CheckNewMailLogin(checkCtx, login, options.Password)
+	found, err := attempt.accounts.CheckNewMailLogin(attempt.checkCtx, login, attempt.options.Password)
 	switch {
 	case errors.Is(err, ErrMailLoginRejected):
 		return nil, m.rejectMailLogin(ctx, buckets, setup.userID, AuthEventReasonInvalidCredentials)
@@ -277,34 +284,40 @@ func (m *Manager) firstMailLogin(ctx context.Context, attempt mailLoginAttempt) 
 	case !login.Server.Has(found):
 		return nil, fmt.Errorf("the first sign-in of user %s was checked on another server than the one approved", setup.userID)
 	}
+	return m.finishFirstMailLogin(ctx, attempt, login, found)
+}
 
+// finishFirstMailLogin is the first sign-in of someone set up with login, once
+// their mail server has taken the password for the mailbox found.
+func (m *Manager) finishFirstMailLogin(ctx context.Context, attempt mailLoginAttempt, login NewMailLogin, found MailLogin) (*PrimaryAuthenticationResult, error) {
+	accounts, options, address, buckets := attempt.accounts, attempt.options, attempt.address, attempt.buckets
 	if err := m.activateMailLoginSetup(ctx, address, login); err != nil {
 		if errors.Is(err, ErrMailLoginAccountChanged) {
-			return nil, m.rejectMailLogin(ctx, buckets, setup.userID, AuthEventReasonMailAccountChanged)
+			return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonMailAccountChanged)
 		}
 		return nil, err
 	}
 	account, err := accounts.CreateMailLoginAccount(ctx, login, found, options.Password)
 	if err != nil {
-		return nil, fmt.Errorf("add the mail account user %s was set up with: %w", setup.userID, err)
+		return nil, fmt.Errorf("add the mail account user %s was set up with: %w", login.UserID, err)
 	}
 	result, err := m.completeFederatedPrimaryAuthenticationWithTransition(
-		ctx, setup.userID, options.UserAgent, AuthenticationMethodMailPassword,
+		ctx, login.UserID, options.UserAgent, AuthenticationMethodMailPassword,
 		func(tx *sql.Tx, now time.Time) error {
 			return m.finishMailLoginSetup(ctx, tx, account, address, now)
 		},
 	)
 	switch {
 	case errors.Is(err, ErrUserNotActive):
-		return nil, m.rejectMailLogin(ctx, buckets, setup.userID, AuthEventReasonUserInactive)
+		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonUserInactive)
 	case errors.Is(err, ErrMailLoginAccountChanged):
-		return nil, m.rejectMailLogin(ctx, buckets, setup.userID, AuthEventReasonMailAccountChanged)
+		return nil, m.rejectMailLogin(ctx, buckets, login.UserID, AuthEventReasonMailAccountChanged)
 	case err != nil:
 		return nil, err
 	}
 	// An account they had already may have another password saved.
 	if err := accounts.SaveMailLoginPassword(ctx, account, options.Password); err != nil {
-		log.Printf("auth: save the password user %s signed in with for account %s: %v", setup.userID, account.AccountID, err)
+		log.Printf("auth: save the password user %s signed in with for account %s: %v", login.UserID, account.AccountID, err)
 	}
 	return result, nil
 }
@@ -322,7 +335,13 @@ func (m *Manager) readNewMailLogin(ctx context.Context, address string) (*mailLo
 	if err != nil || setup == nil {
 		return nil, NewMailLogin{}, err
 	}
-	login, err := m.newMailLoginFor(ctx, tx, setup.userID, setup.address, setup.name)
+	name := setup.name
+	if name == nameFromAddress(setup.address) {
+		// Gofer made the name up from the address (createPerson), so it isn't
+		// one to send mail under. They choose that themselves.
+		name = ""
+	}
+	login, err := m.newMailLoginFor(ctx, tx, setup.userID, setup.address, name)
 	return setup, login, err
 }
 

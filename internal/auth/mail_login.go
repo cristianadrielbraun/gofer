@@ -78,6 +78,13 @@ type MailLoginAccounts interface {
 	// person's accounts, with password, and starts its sync. When they have
 	// it already it's that account.
 	CreateMailLoginAccount(ctx context.Context, login NewMailLogin, found MailLogin, password string) (MailLogin, error)
+	// MailboxOwner is who has the mailbox CheckNewMailLogin found among their
+	// mail accounts, under its address or another one, "" for nobody. People
+	// who are disabled count. An account that can't be read is an error.
+	MailboxOwner(ctx context.Context, found MailLogin) (userID string, err error)
+	// MailAddresses are the addresses of userID's mail accounts, also when
+	// they're disabled.
+	MailAddresses(ctx context.Context, userID string) ([]string, error)
 	// SaveMailLoginPassword keeps password, which login's server has just
 	// accepted, as the account's own when it has another one saved.
 	SaveMailLoginPassword(ctx context.Context, login MailLogin, password string) error
@@ -102,7 +109,7 @@ type mailLogin struct {
 }
 
 type mailLoginTurn struct {
-	// free holds a value while nobody has the turn.
+	// free holds a value for each place nobody has.
 	free    chan struct{}
 	waiting int
 }
@@ -139,8 +146,9 @@ func IsMailAddress(identifier string) bool {
 // An unknown address, a wrong password, someone disabled, a changed account
 // and a server that doesn't answer are all ErrInvalidCredentials, after the
 // same minimum time; the log and the person's security activity have the
-// reason. The mail server hears only of addresses that sign someone in. A
-// server that gives no answer doesn't count as a wrong password.
+// reason. The mail server hears only of addresses that sign someone in, and of
+// unknown ones when it takes new people (newPersonMailLogin). A server that
+// gives no answer doesn't count as a wrong password.
 func (m *Manager) AuthenticateMailLogin(ctx context.Context, options MailLoginOptions) (*PrimaryAuthenticationResult, error) {
 	accounts := m.mailLogin.accounts.Load()
 	if accounts == nil {
@@ -170,7 +178,16 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	if err != nil {
 		return nil, err
 	}
-	if userID == "" || options.Password == "" {
+	known := userID != ""
+	if !known {
+		// Someone new can sign in when their domain's server takes new people.
+		server, err := m.newPeopleServer(ctx, address)
+		if err != nil {
+			return nil, err
+		}
+		known = server != nil
+	}
+	if !known || options.Password == "" {
 		return nil, m.rejectMailLogin(ctx, buckets, "", AuthEventReasonInvalidCredentials)
 	}
 
@@ -178,7 +195,7 @@ func (m *Manager) authenticateMailLogin(ctx context.Context, accounts MailLoginA
 	defer cancel()
 	// One at a time for each address. Otherwise many sent at once would all
 	// reach the mail server before the first wrong one counts.
-	done, err := m.takeMailLoginTurn(checkCtx, address)
+	done, err := m.takeMailLoginTurn(checkCtx, address, 1)
 	if err != nil {
 		return nil, m.failMailLogin(ctx, userID, "", fmt.Errorf("wait for other sign-ins with this address: %w", err))
 	}
@@ -376,15 +393,17 @@ func (m *Manager) failMailLogin(ctx context.Context, userID, accountID string, c
 	return ErrInvalidCredentials
 }
 
-// takeMailLoginTurn waits until no other check for address is going on, or
-// ctx ends. done gives the turn to the next one.
-func (m *Manager) takeMailLoginTurn(ctx context.Context, address string) (done func(), err error) {
+// takeMailLoginTurn waits until fewer than places other checks for address are
+// going on, or ctx ends. done gives the turn to the next one.
+func (m *Manager) takeMailLoginTurn(ctx context.Context, address string, places int) (done func(), err error) {
 	checks := &m.mailLogin
 	checks.mu.Lock()
 	turn := checks.checking[address]
 	if turn == nil {
-		turn = &mailLoginTurn{free: make(chan struct{}, 1)}
-		turn.free <- struct{}{}
+		turn = &mailLoginTurn{free: make(chan struct{}, places)}
+		for range places {
+			turn.free <- struct{}{}
+		}
 		if checks.checking == nil {
 			checks.checking = make(map[string]*mailLoginTurn)
 		}

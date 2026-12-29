@@ -11,6 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/audit"
 	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/directory"
 	mailtransport "github.com/cristianadrielbraun/gofer/internal/mail/transport"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -34,6 +35,7 @@ const (
 	MailLoginServerSMTP     MailLoginServerField = "smtp"
 	MailLoginServerJMAP     MailLoginServerField = "jmap"
 	MailLoginServerUsername MailLoginServerField = "username"
+	MailLoginServerGroup    MailLoginServerField = "group"
 )
 
 // MailLoginServerInvalidError says which part of a mail server isn't right.
@@ -67,6 +69,11 @@ type MailLoginServer struct {
 	JMAPSessionURL string
 	// UsernameFormat is MailUsernameAddress or MailUsernameLocal.
 	UsernameFormat string
+	// NewPeople lets anyone with a mailbox on the server become a new person
+	// by signing in with it, put in the group with NewPeopleGroupID, "" for
+	// none.
+	NewPeople        bool
+	NewPeopleGroupID string
 }
 
 // Server is where the passwords of the domain's addresses go, for the
@@ -158,7 +165,10 @@ func NormalizeMailLoginServer(server MailLoginServer) (MailLoginServer, error) {
 	invalid := func(field MailLoginServerField) (MailLoginServer, error) {
 		return MailLoginServer{}, &MailLoginServerInvalidError{Field: field}
 	}
-	clean := MailLoginServer{Provider: server.Provider, UsernameFormat: server.UsernameFormat}
+	clean := MailLoginServer{Provider: server.Provider, UsernameFormat: server.UsernameFormat, NewPeople: server.NewPeople}
+	if server.NewPeople {
+		clean.NewPeopleGroupID = strings.TrimSpace(server.NewPeopleGroupID)
+	}
 	var err error
 	clean.Domain, err = storage.NormalizeMailAllowlistEntry(storage.MailAllowlistDomain, strings.TrimSuffix(strings.TrimSpace(server.Domain), "."))
 	if err != nil || strings.HasPrefix(clean.Domain, "*.") {
@@ -218,15 +228,19 @@ type ApprovedMailLoginServer struct {
 	// Waiting is how many people were set up with an address of the domain
 	// and haven't signed in with it yet. They need the server: without one
 	// approved, they can't.
-	Waiting   int
-	UpdatedAt time.Time
+	Waiting int
+	// NewPeopleGroup is the name of the group new people are put in.
+	NewPeopleGroup string
+	UpdatedAt      time.Time
 }
 
-const mailLoginServerColumns = `domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, jmap_session_url, username_format`
+const mailLoginServerColumns = `domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, jmap_session_url, username_format,
+	new_people, COALESCE(new_people_group_id, '')`
 
 func (server *MailLoginServer) scanInto() []any {
 	return []any{&server.Domain, &server.Provider, &server.IMAPHost, &server.IMAPPort, &server.IMAPTLSMode,
-		&server.SMTPHost, &server.SMTPPort, &server.SMTPTLSMode, &server.JMAPSessionURL, &server.UsernameFormat}
+		&server.SMTPHost, &server.SMTPPort, &server.SMTPTLSMode, &server.JMAPSessionURL, &server.UsernameFormat,
+		&server.NewPeople, &server.NewPeopleGroupID}
 }
 
 // ListMailLoginServers are the approved mail servers by domain, for an
@@ -238,7 +252,8 @@ func (m *Manager) ListMailLoginServers(ctx context.Context, actorUserID, actorSe
 	rows, err := m.db.Read().QueryContext(ctx, `
 		SELECT `+mailLoginServerColumns+`, updated_at,
 			(SELECT COUNT(*) FROM mail_logins WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain),
-			(SELECT COUNT(*) FROM mail_login_setups WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain)
+			(SELECT COUNT(*) FROM mail_login_setups WHERE substr(address_normalized, -length(domain) - 1) = '@' || domain),
+			COALESCE((SELECT name FROM directory_groups WHERE id = new_people_group_id), '')
 		FROM mail_login_servers ORDER BY domain`)
 	if err != nil {
 		return nil, fmt.Errorf("list the mail servers people sign in with: %w", err)
@@ -247,7 +262,7 @@ func (m *Manager) ListMailLoginServers(ctx context.Context, actorUserID, actorSe
 	var servers []ApprovedMailLoginServer
 	for rows.Next() {
 		var server ApprovedMailLoginServer
-		if err := rows.Scan(append(server.scanInto(), &server.UpdatedAt, &server.People, &server.Waiting)...); err != nil {
+		if err := rows.Scan(append(server.scanInto(), &server.UpdatedAt, &server.People, &server.Waiting, &server.NewPeopleGroup)...); err != nil {
 			return nil, fmt.Errorf("read a mail server people sign in with: %w", err)
 		}
 		servers = append(servers, server)
@@ -310,6 +325,9 @@ func (m *Manager) AddMailLoginServer(ctx context.Context, actorUserID, actorSess
 		} else if existing != nil {
 			return ErrMailLoginServerExists
 		}
+		if err := m.requireNewPeopleGroup(ctx, tx, actorUserID, actorSessionID, server, nil, now); err != nil {
+			return err
+		}
 		if err := saveMailLoginServer(ctx, tx, server, now); err != nil {
 			return err
 		}
@@ -336,6 +354,9 @@ func (m *Manager) ChangeMailLoginServer(ctx context.Context, actorUserID, actorS
 		}
 		if *before == server {
 			return nil
+		}
+		if err := m.requireNewPeopleGroup(ctx, tx, actorUserID, actorSessionID, server, before, now); err != nil {
+			return err
 		}
 		if err := saveMailLoginServer(ctx, tx, server, now); err != nil {
 			return err
@@ -377,37 +398,54 @@ func (m *Manager) changeMailLoginServers(ctx context.Context, actorUserID, actor
 
 func saveMailLoginServer(ctx context.Context, tx *sql.Tx, server MailLoginServer, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO mail_login_servers (`+mailLoginServerColumns+`, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO mail_login_servers (domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode,
+			jmap_session_url, username_format, new_people, new_people_group_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)
 		ON CONFLICT(domain) DO UPDATE SET provider = excluded.provider,
 			imap_host = excluded.imap_host, imap_port = excluded.imap_port, imap_tls_mode = excluded.imap_tls_mode,
 			smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, smtp_tls_mode = excluded.smtp_tls_mode,
-			jmap_session_url = excluded.jmap_session_url, username_format = excluded.username_format, updated_at = excluded.updated_at`,
+			jmap_session_url = excluded.jmap_session_url, username_format = excluded.username_format,
+			new_people = excluded.new_people, new_people_group_id = excluded.new_people_group_id, updated_at = excluded.updated_at`,
 		server.Domain, server.Provider, server.IMAPHost, server.IMAPPort, server.IMAPTLSMode,
-		server.SMTPHost, server.SMTPPort, server.SMTPTLSMode, server.JMAPSessionURL, server.UsernameFormat, now, now); err != nil {
+		server.SMTPHost, server.SMTPPort, server.SMTPTLSMode, server.JMAPSessionURL, server.UsernameFormat,
+		server.NewPeople, server.NewPeopleGroupID, now, now); err != nil {
 		return fmt.Errorf("save the mail server of %s: %w", server.Domain, err)
 	}
 	return nil
 }
 
 func (m *Manager) auditMailLoginServer(ctx context.Context, tx *sql.Tx, actorUserID, actorSessionID, action string, server MailLoginServer, before *MailLoginServer) error {
-	details := func(server MailLoginServer) map[string]any {
-		values := map[string]any{"server": server.Server(), "username": server.UsernameFormat}
+	details := func(server MailLoginServer) (map[string]any, error) {
+		values := map[string]any{"server": server.Server(), "username": server.UsernameFormat, "new_people": server.NewPeople}
+		if server.NewPeopleGroupID != "" {
+			group, err := directory.Get(ctx, tx, server.NewPeopleGroupID)
+			if err != nil {
+				return nil, err
+			}
+			values["new_people_group"] = group.Name
+		}
 		if server.Provider == providers.ProviderIMAP {
 			values["encryption"] = server.IMAPTLSMode
 			values["smtp"] = fmt.Sprintf("%s:%d", server.SMTPHost, server.SMTPPort)
 			values["smtp_encryption"] = server.SMTPTLSMode
 		}
-		return values
+		return values, nil
+	}
+	metadata, err := details(server)
+	if err != nil {
+		return err
 	}
 	event := audit.Event{
 		Action:   action,
 		Target:   audit.Target{Kind: auditTargetMailLoginServer, ID: server.Domain, Label: server.Domain},
-		Metadata: details(server),
+		Metadata: metadata,
 	}
 	if before != nil {
 		event.Changes = map[string]audit.Change{}
-		old := details(*before)
+		old, err := details(*before)
+		if err != nil {
+			return err
+		}
 		for name, value := range event.Metadata {
 			if old[name] != value {
 				event.Changes[name] = audit.Change{From: old[name], To: value}

@@ -68,7 +68,8 @@ A domain covers only itself, so `team.example.com` needs a server of its own
 besides `example.com`.
 
 Approving a server signs nobody in by itself, but lets people with a mail
-account on it turn that on. It doesn't let anyone use a server their policy
+account on it turn that on. With **Let new people join** it also lets in people
+who don't have a Gofer yet (see below). It doesn't let anyone use a server their policy
 refuses. Gofer doesn't save a server that no policy lets anyone use, and
 says which setting is in the way.
 
@@ -99,6 +100,47 @@ methods leave out **Mail account**, or the allowed mail lists don't include the
 address, the dialog says so. Administrators are always invited with a link,
 since they have no mail in Gofer.
 
+### Let new people join by themselves
+
+With **Let new people join** on for an approved server, anyone with a mailbox
+at its domain can use your Gofer without being invited. It's off by default,
+because the mail server then decides who gets in.
+
+The first time someone signs in with their address and mail password, Gofer
+creates their profile and adds the mail account, as if you had set them up with
+it. Their username is the part before the @, with a number when somebody has it
+already, such as `alex2`. They don't need it to sign in. Mail goes out under
+their address until they choose a name in their settings.
+
+**Group for new people** puts everyone who joins this way in a group, so its
+policies apply to them from the first connection on. A group that is chosen
+here can't be deleted. Gofer doesn't save the server when the policies for new
+people wouldn't let them sign in with it.
+
+Some people are refused, with the same message as for a wrong password. The
+activity in the admin panel says why:
+
+- **Someone who already has the mailbox in Gofer**, also when they're disabled,
+  doesn't get a second profile. Turn on **Use to sign in** for their account
+  instead. Gofer looks through everyone's accounts for this, once for each new
+  person. With hundreds of people that first sign-in takes some seconds longer.
+- **Addresses of people you deleted**, and of invitations you revoked, stay out.
+  To let one back in, invite the person with **Their mail account**. People
+  deleted before Gofer had this setting aren't covered: disable them instead of
+  deleting them, or leave the switch off.
+- **Addresses with a + in them**, such as `alex+news@example.com`, since they
+  usually belong to a mailbox that has another address.
+
+If your mail server takes the same password for another address of a mailbox (an
+alias), someone could join twice with the same mail. Delete the extra person,
+and that address stays out.
+
+With the switch on, the mail server also hears the passwords of made-up
+addresses at the domain. After several wrong ones Gofer stops asking about
+addresses it doesn't know for a while, and people it knows can still sign in.
+It makes allowing Gofer at the mail server (see the end of this page) more
+important.
+
 ### Move to another mail server
 
 1. Change the approved server of the domain. Nobody is signed out, and people
@@ -116,7 +158,8 @@ sign-in can't sign in until the domain has an approved server again.
 The person types the address and the mail password on the usual sign-in page.
 Gofer asks the account's own mail server whether the password is right. It
 uses only the server the account was turned on for, or the one approved for
-the address. When the account's server, port, encryption or username changes
+the address. For an address it doesn't know it asks no server, unless new
+people can join at that domain. When the account's server, port, encryption or username changes
 to anything else, it no longer signs anyone in until an administrator turns it
 on again, or the person does when that's the approved server for the address
 the account has now.

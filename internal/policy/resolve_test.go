@@ -425,6 +425,39 @@ func TestForUserReadsWhatAppliesFromTheDatabase(t *testing.T) {
 	}
 }
 
+// Someone who isn't a person here yet is held to what will apply to them in
+// the group they're put in.
+func TestSomeoneNewHasThePoliciesOfTheirGroup(t *testing.T) {
+	db := newStore(t)
+	ctx := t.Context()
+	create(t, db, "p-field", "Field rules")
+	if _, err := inTx(t, db, func(ctx context.Context, tx *sql.Tx) (any, error) {
+		if _, err := Assign(ctx, tx, "p-field", []Target{{TargetGroup, "g-field"}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		if _, err := SetValues(ctx, tx, "p-field", 1, []ValueChange{{Key: MFARequired.Key, JSON: json.RawMessage(`true`)}, {Key: MailAllowedDomains.Key, JSON: json.RawMessage(`["example.com"]`)}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-field', 'u-ines', CURRENT_TIMESTAMP)`)
+		return nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ group, same string }{{"g-field", "u-ines"}, {"", "u-pavel"}} {
+		joining, err := ForUser(ctx, db.Read(), NewPerson(test.group))
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, err := ForUser(ctx, db.Read(), test.same)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if joining.describe() != member.describe() || joining.Bool(MFARequired) != (test.group != "") {
+			t.Fatalf("someone new in %q:\n%s\nsomeone there already:\n%s", test.group, joining.describe(), member.describe())
+		}
+	}
+}
+
 // The three settings that existed before policies keep living where they
 // did: the Default policy reads them there, and they're changed there.
 func TestSettingsThatLiveElsewhereAreReadWhereTheyLive(t *testing.T) {

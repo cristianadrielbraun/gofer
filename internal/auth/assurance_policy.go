@@ -78,6 +78,11 @@ func parseSignInMethodSet(raw string) (signInMethodSet, error) {
 	if err != nil {
 		return 0, err
 	}
+	return newSignInMethodSet(methods), nil
+}
+
+// newSignInMethodSet is the set of policy.SignInMethods' choices.
+func newSignInMethodSet(methods []string) signInMethodSet {
 	var set signInMethodSet
 	for _, method := range methods {
 		switch method {
@@ -95,7 +100,7 @@ func parseSignInMethodSet(raw string) (signInMethodSet, error) {
 			set |= signInWithMail
 		}
 	}
-	return set, nil
+	return set
 }
 
 // policySignInMethods reads the ways the person's policies let them start

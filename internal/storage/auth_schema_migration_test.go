@@ -21,6 +21,7 @@ var authenticationSchemaTables = []string{
 	"mail_logins",
 	"mail_login_servers",
 	"mail_login_setups",
+	"mail_login_kept_out",
 	"password_credentials",
 	"recovery_codes",
 	"sessions",

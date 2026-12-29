@@ -32,6 +32,7 @@ const (
 	loginThrottleBucketIdentifier loginThrottleBucketKind = "identifier"
 	loginThrottleBucketSource     loginThrottleBucketKind = "source"
 	loginThrottleBucketInstance   loginThrottleBucketKind = "instance"
+	loginThrottleBucketDomain     loginThrottleBucketKind = "domain"
 )
 
 type loginThrottlePolicy struct {

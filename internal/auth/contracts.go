@@ -190,6 +190,12 @@ const (
 	// AuthEventReasonMailAccountNotAllowed: the allowed mail lists refuse the
 	// mail account they were set up with.
 	AuthEventReasonMailAccountNotAllowed AuthEventReason = "mail_account_not_allowed"
+	// AuthEventReasonMailAccountInUse: the address and password are those of
+	// a mail account someone has and doesn't sign in with, so they can't make
+	// a new person.
+	AuthEventReasonMailAccountInUse AuthEventReason = "mail_account_in_use"
+	// AuthEventReasonMailAddressKeptOut: the address can't make a new person.
+	AuthEventReasonMailAddressKeptOut AuthEventReason = "mail_address_kept_out"
 )
 
 type SecurityTransition string

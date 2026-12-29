@@ -71,7 +71,10 @@ func adminAPIGroupDetailFrom(detail *auth.GroupDetail) adminAPIGroupDetail {
 }
 
 var (
-	adminAPIGroupChange        = adminAPIChange{doing: "change a group"}
+	adminAPIGroupChange   = adminAPIChange{doing: "change a group"}
+	adminAPIGroupDeletion = adminAPIChange{doing: "delete a group", messages: map[admin.Code]string{
+		admin.CodeUnavailable: "admin.api.refused.group_in_use",
+	}}
 	adminAPIGroupMembersChange = adminAPIChange{doing: "change a group's members", messages: map[admin.Code]string{
 		admin.CodeUnavailable: "admin.api.refused.group_member",
 	}}
@@ -348,7 +351,7 @@ func (h *Handler) handleAPIDeleteGroup(w http.ResponseWriter, r *http.Request, a
 	members, err := h.adminService().DeleteGroup(r.Context(), actor, group.Group.ID, version, accepted.signIn, accepted.impact)
 	if err != nil {
 		if !writeAdminAPIConfirmation(w, r, err, false) {
-			writeAdminAPIRefusal(w, r, adminAPIGroupChange, err)
+			writeAdminAPIRefusal(w, r, adminAPIGroupDeletion, err)
 		}
 		return
 	}
