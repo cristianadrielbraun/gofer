@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -108,6 +110,14 @@ type Mailbox struct {
 	Address, Username, IMAPHost, JMAPSessionURL string
 }
 
+// mailboxOwnerReads is how many people's accounts MailboxOwner reads at once.
+const mailboxOwnerReads = 4
+
+// mailboxFound ends MailboxOwner's search: owner has the mailbox.
+type mailboxFound struct{ owner string }
+
+func (found mailboxFound) Error() string { return "user " + found.owner + " has the mailbox" }
+
 // MailboxOwner is who has mailbox among their mail accounts, "" for nobody:
 // one with its address, whatever its type, or one on its server with its
 // username. People who are disabled count. It reads everyone's accounts, so
@@ -117,27 +127,50 @@ func (s *UserAccountStore) MailboxOwner(ctx context.Context, mailbox Mailbox) (s
 	if err != nil {
 		return "", err
 	}
-	for _, owner := range owners {
-		var has bool
-		if err := s.routing.ReadAccountOwner(ctx, owner, func(db *storage.DB) error {
-			return db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts
-				WHERE COALESCE(is_deleting, 0) = 0 AND provider NOT IN ('dav', 'carddav', 'local') AND (
-					TRIM(email_address) = ?1 COLLATE NOCASE
-					OR (?2 <> '' AND TRIM(COALESCE(username, '')) = ?2 COLLATE NOCASE AND (
-						(?3 <> '' AND TRIM(COALESCE(imap_host, '')) = ?3 COLLATE NOCASE)
-						OR (?4 <> '' AND TRIM(COALESCE(jmap_session_url, '')) = ?4)))))`,
-				strings.TrimSpace(mailbox.Address), strings.TrimSpace(mailbox.Username), strings.TrimSpace(mailbox.IMAPHost), strings.TrimSpace(mailbox.JMAPSessionURL)).Scan(&has)
-		}); errors.Is(err, storage.ErrUserStoreOwner) {
-			// Their deletion started meanwhile, which keeps their addresses out.
-			continue
-		} else if err != nil {
-			return "", fmt.Errorf("read the accounts of user %s: %w", owner, err)
-		}
-		if has {
-			return owner, nil
-		}
+	// The first who has it, or whose accounts can't be read, ends the search.
+	searchCtx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(mailboxOwnerReads, len(owners)) {
+		group.Go(func() {
+			for searchCtx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(owners) {
+					return
+				}
+				if has, err := s.hasMailbox(searchCtx, owners[i], mailbox); err != nil {
+					end(fmt.Errorf("read the accounts of user %s: %w", owners[i], err))
+				} else if has {
+					end(mailboxFound{owners[i]})
+				}
+			}
+		})
 	}
-	return "", nil
+	group.Wait()
+	err = context.Cause(searchCtx)
+	var found mailboxFound
+	if errors.As(err, &found) {
+		return found.owner, nil
+	}
+	return "", err
+}
+
+func (s *UserAccountStore) hasMailbox(ctx context.Context, owner string, mailbox Mailbox) (has bool, err error) {
+	err = s.routing.ReadAccountOwner(ctx, owner, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts
+			WHERE COALESCE(is_deleting, 0) = 0 AND provider NOT IN ('dav', 'carddav', 'local') AND (
+				TRIM(email_address) = ?1 COLLATE NOCASE
+				OR (?2 <> '' AND TRIM(COALESCE(username, '')) = ?2 COLLATE NOCASE AND (
+					(?3 <> '' AND TRIM(COALESCE(imap_host, '')) = ?3 COLLATE NOCASE)
+					OR (?4 <> '' AND TRIM(COALESCE(jmap_session_url, '')) = ?4)))))`,
+			strings.TrimSpace(mailbox.Address), strings.TrimSpace(mailbox.Username), strings.TrimSpace(mailbox.IMAPHost), strings.TrimSpace(mailbox.JMAPSessionURL)).Scan(&has)
+	})
+	if errors.Is(err, storage.ErrUserStoreOwner) {
+		// Their deletion started meanwhile, which keeps their addresses out.
+		return false, nil
+	}
+	return has, err
 }
 
 // MailAddresses are the addresses of userID's mail accounts, also when they're

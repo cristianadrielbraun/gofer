@@ -123,7 +123,10 @@ activity in the admin panel says why:
 - **Someone who already has the mailbox in Gofer**, also when they're disabled,
   doesn't get a second profile. Turn on **Use to sign in** for their account
   instead. Gofer looks through everyone's accounts for this, once for each new
-  person. With hundreds of people that first sign-in takes some seconds longer.
+  person. With 500 people that takes about a second on a fast disk. It gives up
+  after 30 seconds, so with many thousands of people, or a slow disk, someone
+  may not be able to join by themselves. You can still invite them with their
+  mail account.
 - **Addresses of people you deleted**, and of invitations you revoked, stay out.
   To let one back in, invite the person with **Their mail account**. People
   deleted before Gofer had this setting aren't covered: disable them instead of

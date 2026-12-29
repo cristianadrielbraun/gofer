@@ -170,9 +170,11 @@ func (r *AccountRouting) AccountOwners(ctx context.Context) ([]string, error) {
 
 // ReadAccountOwner reads the store of someone who isn't being deleted, also
 // when they're disabled, for what Gofer itself has to know of their accounts.
-// Someone who never had a store has nothing to read.
-func (r *AccountRouting) ReadAccountOwner(ctx context.Context, owner string, read func(*DB) error) error {
-	return r.withRetainedExistingStore(ctx, owner, func() error {
+// db only reads. Someone who never had a store has nothing to read. A store
+// nobody has open is read without opening it, so going through everyone's
+// closes none that are in use.
+func (r *AccountRouting) ReadAccountOwner(ctx context.Context, owner string, read func(db *DB) error) error {
+	guard := func() error {
 		var there bool
 		if err := r.System().Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND user_type = 'webmail' AND is_admin = 0 AND deletion_pending = 0)`, owner).Scan(&there); err != nil {
 			return err
@@ -181,7 +183,16 @@ func (r *AccountRouting) ReadAccountOwner(ctx context.Context, owner string, rea
 			return ErrUserStoreOwner
 		}
 		return nil
-	}, read)
+	}
+	if err := guard(); err != nil {
+		return err
+	}
+	if done, err := r.stores.readClosed(ctx, owner, read); err != nil {
+		return err
+	} else if done {
+		return guard()
+	}
+	return r.withRetainedExistingStore(ctx, owner, guard, read)
 }
 
 func (r *AccountRouting) withUser(ctx context.Context, userID string, existing bool, fn func(*DB) error) error {

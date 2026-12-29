@@ -311,6 +311,17 @@ func sqliteFileURL(absolutePath string) url.URL {
 }
 
 func openReadOnlyDB(path string, pragmas ...string) (*sql.DB, error) {
+	return openReadOnlyFile(path, false, pragmas)
+}
+
+// openUnchangingDB is openReadOnlyDB for a file nobody writes to while it's
+// open, and whose log is empty. SQLite then needs no files of its own beside
+// it.
+func openUnchangingDB(path string) (*sql.DB, error) {
+	return openReadOnlyFile(path, true, nil)
+}
+
+func openReadOnlyFile(path string, unchanging bool, pragmas []string) (*sql.DB, error) {
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve database path: %w", err)
@@ -318,6 +329,9 @@ func openReadOnlyDB(path string, pragmas ...string) (*sql.DB, error) {
 	databaseURL := sqliteFileURL(absolutePath)
 	query := databaseURL.Query()
 	query.Set("mode", "ro")
+	if unchanging {
+		query.Set("immutable", "1")
+	}
 	query.Add("_pragma", "foreign_keys(1)")
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "query_only(1)")

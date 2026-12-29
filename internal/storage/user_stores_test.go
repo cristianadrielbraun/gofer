@@ -464,3 +464,146 @@ func TestUserStoresStartupRemovesLeftoverBuildFiles(t *testing.T) {
 	}
 	lease.Release()
 }
+
+// Going through everyone's stores opens none of them, and closes none that
+// other people use.
+func TestAccountOwnersAreReadWithoutOpeningTheirStores(t *testing.T) {
+	system := newUserStoreTestSystem(t)
+	m := newUserStoreTestManager(t, system, UserStoreOptions{MaxOpen: 1})
+	routing, err := NewAccountRouting(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preference := func(owner string) (value string, err error) {
+		err = routing.ReadAccountOwner(t.Context(), owner, func(db *DB) error {
+			return db.Read().QueryRowContext(t.Context(), `SELECT value FROM app_settings WHERE key = 'note'`).Scan(&value)
+		})
+		return value, err
+	}
+	for _, owner := range []string{"bob", "alice"} {
+		if err := m.WithUser(t.Context(), owner, func(db *DB) error {
+			_, err := db.Write().Exec(`INSERT INTO app_settings (user_id, key, value) VALUES (?, 'note', ?)`, owner, owner+"'s note")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() (owners []string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for owner := range m.entries {
+			owners = append(owners, owner)
+		}
+		return owners
+	}
+	// Alice's store is open and bob's isn't; both are read, and stay so. With
+	// room for one, reading bob's as usual would have closed hers.
+	for _, owner := range []string{"alice", "bob"} {
+		if value, err := preference(owner); err != nil || value != owner+"'s note" {
+			t.Fatalf("%s's = %q, %v", owner, value, err)
+		}
+		if now := open(); len(now) != 1 || now[0] != "alice" {
+			t.Fatalf("open after reading %s's = %q", owner, now)
+		}
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(m.userPath("bob") + suffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("reading bob's left %s behind: %v", suffix, err)
+		}
+	}
+
+	// Being deleted, or a store that isn't theirs, is refused as usual.
+	if _, err := system.Write().Exec(`UPDATE users SET status = 'disabled', deletion_pending = 1 WHERE id = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := preference("bob"); !errors.Is(err, ErrUserStoreOwner) {
+		t.Fatalf("someone being deleted = %v", err)
+	}
+	if _, err := system.Write().Exec(`UPDATE users SET status = 'active', deletion_pending = 0 WHERE id = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.drainUserStore(t.Context(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	hers, err := os.ReadFile(m.userPath("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.userPath("bob"), hers, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := preference("bob"); !errors.Is(err, ErrUserStoreIdentity) {
+		t.Fatalf("someone else's store = %v", err)
+	}
+}
+
+// Gofer may have been killed before the newest changes were in the file. They
+// count too.
+func TestAccountOwnersAreReadWithTheirNewestChanges(t *testing.T) {
+	system := newUserStoreTestSystem(t)
+	m := newUserStoreTestManager(t, system, UserStoreOptions{MaxOpen: 2})
+	lease, err := m.Acquire(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lease.DB().Write().Exec(`INSERT INTO app_settings (user_id, key, value) VALUES ('alice', 'note', 'newest')`); err != nil {
+		t.Fatal(err)
+	}
+	// What a Gofer that is killed now leaves of the store.
+	files := map[string][]byte{}
+	for _, suffix := range []string{"", "-wal"} {
+		if files[suffix], err = os.ReadFile(m.userPath("alice") + suffix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := m.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for suffix, content := range files {
+		if err := os.WriteFile(m.userPath("alice")+suffix, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := newUserStoreTestManager(t, system, UserStoreOptions{MaxOpen: 2})
+	routing, err := NewAccountRouting(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err := routing.ReadAccountOwner(t.Context(), "alice", func(db *DB) error {
+		return db.Read().QueryRowContext(t.Context(), `SELECT value FROM app_settings WHERE key = 'note'`).Scan(&value)
+	}); err != nil || value != "newest" {
+		t.Fatalf("value = %q, %v", value, err)
+	}
+}
+
+// Whoever wants to use or remove a store waits until it has been read.
+func TestAStoreBeingReadIsNotOpenedMeanwhile(t *testing.T) {
+	m := newUserStoreTestManager(t, newUserStoreTestSystem(t), UserStoreOptions{MaxOpen: 2})
+	if err := m.WithUser(t.Context(), "alice", func(*DB) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.drainUserStore(t.Context(), "alice"); err != nil {
+		t.Fatal(err)
+	}
+	done, err := m.readClosed(t.Context(), "alice", func(*DB) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if _, err := m.Acquire(ctx, "alice"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("open meanwhile = %v", err)
+		}
+		if err := m.drainUserStore(ctx, "alice"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("remove meanwhile = %v", err)
+		}
+		return nil
+	})
+	if !done || err != nil {
+		t.Fatalf("read = %t, %v", done, err)
+	}
+	if err := m.WithUser(t.Context(), "alice", func(*DB) error { return nil }); err != nil {
+		t.Fatalf("open afterwards = %v", err)
+	}
+}

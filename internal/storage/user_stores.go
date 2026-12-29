@@ -38,13 +38,16 @@ type UserStoreOptions struct {
 // This foundation does not select the layout for the application or split an
 // existing shared database; those require the explicit migration and routing.
 type UserStores struct {
-	system          *DB
-	directory       string
-	maxOpen         int
-	idleTimeout     time.Duration
-	lock            *runtimeguard.Lock
-	mu              sync.Mutex
-	entries         map[string]*userStoreEntry
+	system      *DB
+	directory   string
+	maxOpen     int
+	idleTimeout time.Duration
+	lock        *runtimeguard.Lock
+	mu          sync.Mutex
+	entries     map[string]*userStoreEntry
+	// reading is how many entries are only being read (readClosed), which
+	// take no cache slot.
+	reading         int
 	changed         chan struct{}
 	wake            chan struct{}
 	closeWake       chan struct{}
@@ -215,7 +218,7 @@ func (m *UserStores) acquire(ctx context.Context, userID string, create bool) (*
 				return nil, ctx.Err()
 			}
 		}
-		if len(m.entries) >= m.maxOpen {
+		if len(m.entries)-m.reading >= m.maxOpen {
 			// Scheduling eviction does not free capacity: its physical close
 			// may still be checkpointing. Wait without holding the cache lock.
 			m.evictOldestLocked()
@@ -272,6 +275,53 @@ func (m *UserStores) acquire(ctx context.Context, userID string, create bool) (*
 		m.mu.Unlock()
 		return &UserStoreLease{manager: m, owner: userID, entry: entry}, nil
 	}
+}
+
+// readClosed reads userID's database file as it is, which is several times
+// faster than opening the store and closes nobody else's to make room. db only
+// reads, and must not escape read. Until read returns nobody can open or
+// remove the store. done is false when read didn't run because the store has
+// to be acquired as usual: it's open already, or something about it isn't as
+// expected, and then acquiring it says what.
+func (m *UserStores) readClosed(ctx context.Context, userID string, read func(db *DB) error) (done bool, err error) {
+	m.mu.Lock()
+	if m.closing || m.entries[userID] != nil {
+		m.mu.Unlock()
+		return false, nil
+	}
+	m.entries[userID] = &userStoreEntry{opening: true, refs: 1}
+	m.reading++
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.entries, userID)
+		m.reading--
+		m.signalLocked()
+		m.mu.Unlock()
+		m.wakeReaper()
+	}()
+	// The entry comes first, so that a removal waits for it or is seen here.
+	if _, err := m.lookupOwner(ctx, userID); err != nil {
+		return false, nil
+	}
+	path := m.userPath(userID)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false, nil
+	}
+	// Changes still in the log, after Gofer was killed, aren't in the file yet.
+	if info, err := os.Lstat(path + "-wal"); err == nil && info.Size() > 0 || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	file, err := openUnchangingDB(path)
+	if err != nil {
+		return false, nil
+	}
+	defer file.Close()
+	db := &DB{read: file}
+	if db.requireCurrentSchema() != nil || checkUserStoreOwner(file, userID) != nil {
+		return false, nil
+	}
+	return true, read(db)
 }
 
 func (lease *UserStoreLease) DB() *DB { return lease.entry.db }
