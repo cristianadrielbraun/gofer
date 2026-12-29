@@ -37,13 +37,20 @@ func TestGenerateDefinesEveryEditorColor(t *testing.T) {
 			for _, group := range themecolors.Groups {
 				for _, v := range group.Variables {
 					value := palette[mode][v.Name]
+					// Unread is left out, so it follows the theme's Primary.
+					if follows := themecolors.Follows[v.Name]; follows != "" {
+						if value != "" {
+							t.Errorf("%s sidebar, %s: %s = %q, should follow %s", sidebar, mode, v.Name, value, follows)
+						}
+						continue
+					}
 					if _, ok := parseHex(value); !ok {
 						t.Errorf("%s sidebar, %s: %s = %q", sidebar, mode, v.Name, value)
 					}
 				}
 			}
-			if len(palette[mode]) != countEditorColors() {
-				t.Errorf("%s sidebar, %s: %d colors, editor lists %d", sidebar, mode, len(palette[mode]), countEditorColors())
+			if len(palette[mode]) != countEditorColors()-len(themecolors.Follows) {
+				t.Errorf("%s sidebar, %s: %d colors, editor lists %d, %d of them following another", sidebar, mode, len(palette[mode]), countEditorColors(), len(themecolors.Follows))
 			}
 		}
 	}

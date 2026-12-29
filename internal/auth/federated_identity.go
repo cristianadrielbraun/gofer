@@ -108,13 +108,14 @@ func (m *Manager) ListFederatedIdentities(ctx context.Context, userID string) ([
 	if err != nil {
 		return nil, fmt.Errorf("validate identity-removal relying party: %w", err)
 	}
+	availability := m.loginAvailability(ctx, strings.TrimSpace(userID))
 	for index := range identities {
 		if identities[index].Provider != googleIdentityProvider && identities[index].Provider != microsoftIdentityProvider && identities[index].Provider != oidcIdentityProvider {
 			identities[index].UnlinkReason = "This sign-in provider cannot be disconnected here yet."
 			continue
 		}
 		identities[index].CanUnlink, err = m.canUnlinkFederatedIdentity(
-			ctx, strings.TrimSpace(userID), identities[index].ID, rpID,
+			ctx, strings.TrimSpace(userID), identities[index].ID, rpID, availability,
 		)
 		if err != nil {
 			return nil, err
@@ -126,14 +127,14 @@ func (m *Manager) ListFederatedIdentities(ctx context.Context, userID string) ([
 	return identities, nil
 }
 
-func (m *Manager) canUnlinkFederatedIdentity(ctx context.Context, userID, identityID, rpID string) (bool, error) {
+func (m *Manager) canUnlinkFederatedIdentity(ctx context.Context, userID, identityID, rpID string, availability federatedLoginAvailability) (bool, error) {
 	tx, err := m.db.Read().BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin identity-removal check: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	return canRemoveAuthenticatorInTransaction(
-		ctx, tx, userID, rpID, m.configuredFederatedLoginAvailability(), authenticatorRemoval{IdentityID: identityID},
+		ctx, tx, userID, rpID, availability, authenticatorRemoval{IdentityID: identityID},
 	)
 }
 
@@ -162,6 +163,7 @@ func (m *Manager) UnlinkGoogleIdentity(
 	if identityID == "" {
 		return nil, ErrFederatedIdentityUnknown
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -186,7 +188,7 @@ func (m *Manager) UnlinkGoogleIdentity(
 			return ErrFederatedIdentityUnknown
 		}
 		canUnlink, err := canRemoveAuthenticatorInTransaction(
-			ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability(), authenticatorRemoval{IdentityID: identityID},
+			ctx, tx, current.UserID, rpID, availability, authenticatorRemoval{IdentityID: identityID},
 		)
 		if err != nil {
 			return err

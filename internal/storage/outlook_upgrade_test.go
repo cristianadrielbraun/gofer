@@ -7,25 +7,44 @@ import (
 )
 
 // useSharedSchemaBeforeGraphMailboxes restores the exact message table
-// and uniqueness constraint used by upstream schema 175.
+// and uniqueness constraint used by upstream schema 179.
 func useSharedSchemaBeforeGraphMailboxes(t *testing.T, db *DB) {
 	t.Helper()
 	migrationFixtureSQL(t, db, `DROP INDEX idx_messages_account_internet_msg_id;
  ALTER TABLE messages DROP COLUMN graph_mailbox;
  CREATE UNIQUE INDEX idx_messages_account_internet_msg_id ON messages(account_id,internet_message_id);
- DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(175)`)
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(179)`)
 }
 
 const dropFurtherCopiesSQL = `DROP TABLE imap_folder_copies; ALTER TABLE message_folder_state DROP COLUMN is_further_copy;`
+const dropNewPeopleSQL = `DROP TABLE mail_login_kept_out; ALTER TABLE mail_login_servers DROP COLUMN new_people_group_id; ALTER TABLE mail_login_servers DROP COLUMN new_people;`
+const dropMailLoginSetupsSQL = `DROP TRIGGER users_management_mail_login_setup_update; DROP TABLE mail_login_setups;`
+const dropMailLoginsSQL = `DROP TRIGGER users_management_mail_login_update; DROP TABLE mail_logins;`
 const dropPushSessionSQL = `ALTER TABLE web_push_subscriptions DROP COLUMN session_id; ALTER TABLE web_push_subscriptions DROP COLUMN auth_version;`
 
 func TestOutlookSharedUpgrade(t *testing.T) {
-	for _, version := range []int{169, 170, 171, 172, 173, 174, 175, 176} {
+	for _, version := range []int{169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			ctx := t.Context()
 			db := sharedMigrationFixture(t)
-			if version < 176 {
+			if version < 180 {
 				useSharedSchemaBeforeGraphMailboxes(t, db)
+			}
+			if version < 179 {
+				// Before approved mail servers could take new people.
+				migrationFixtureSQL(t, db, dropNewPeopleSQL+` DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(178)`)
+			}
+			if version < 178 {
+				// Before people were set up with their mail account.
+				migrationFixtureSQL(t, db, dropMailLoginSetupsSQL+` DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(177)`)
+			}
+			if version < 177 {
+				// Before the mail servers people sign in with.
+				migrationFixtureSQL(t, db, `DROP TABLE mail_login_servers; DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(176)`)
+			}
+			if version < 176 {
+				// Before login accounts.
+				migrationFixtureSQL(t, db, dropMailLoginsSQL+` DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(175)`)
 			}
 			if version < 175 {
 				// Before notification devices were tied to a session.
@@ -100,14 +119,14 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 					t.Fatalf("copied paused sync=%v: %v", paused, err)
 				}
 			}
-			if version < 176 {
+			if version < 180 {
 				copyOwner(1)
 			}
 			if err := db.migrate(); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
-				if err := migrateV175ToV176(db.Write()); err != nil {
+				if err := migrateV179ToV180(db.Write()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -128,7 +147,7 @@ func TestOutlookSharedUpgrade(t *testing.T) {
 				}
 			}
 			report = migrationCopyReport(t, db)
-			if report.SchemaVersion != 176 {
+			if report.SchemaVersion != 180 {
 				t.Fatalf("upgraded version %d", report.SchemaVersion)
 			}
 			copyOwner(3)
@@ -164,8 +183,8 @@ func TestOutlookSharedUpgradeFromPreview(t *testing.T) {
 	if copies != 2 || dated != 1 {
 		t.Fatalf("got %d copies and %d dated shared messages, want 2 and 1", copies, dated)
 	}
-	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
-		t.Fatalf("upgraded version %d, want 176", got)
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 180 {
+		t.Fatalf("upgraded version %d, want 180", got)
 	}
 }
 
@@ -224,12 +243,12 @@ func TestOutlookSharedUpgradeFromPreview173(t *testing.T) {
 	if paused, err := db.AccountSyncPaused(t.Context(), "alice-mail"); err != nil || paused {
 		t.Fatalf("paused sync after the upgrade=%v: %v", paused, err)
 	}
-	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
-		t.Fatalf("upgraded version %d, want 176", got)
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 180 {
+		t.Fatalf("upgraded version %d, want 180", got)
 	}
 }
 
-// The last preview had version 174 before a message's further copies were
+// The preview after that had version 174 before a message's further copies were
 // told apart and notification devices tied to a session.
 func TestOutlookSharedUpgradeFromPreview174(t *testing.T) {
 	db := sharedMigrationFixture(t)
@@ -261,8 +280,50 @@ func TestOutlookSharedUpgradeFromPreview174(t *testing.T) {
 	if paused, err := db.AccountSyncPaused(t.Context(), "alice-mail"); err != nil || !paused {
 		t.Fatalf("paused sync after the upgrade=%v: %v", paused, err)
 	}
-	if got := migrationCopyReport(t, db).SchemaVersion; got != 176 {
-		t.Fatalf("upgraded version %d, want 176", got)
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 180 {
+		t.Fatalf("upgraded version %d, want 180", got)
+	}
+}
+
+// The last preview had version 176, which Gofer itself used for login
+// accounts. It still gets those, with the sessions that can use them, and
+// people stay signed in.
+func TestOutlookSharedUpgradeFromPreview176(t *testing.T) {
+	db := newMailLoginsV175DB(t)
+	insertPushSession(t, db, "laptop", "alice")
+	migrationFixtureSQL(t, db, dropNewPeopleSQL+dropMailLoginSetupsSQL+`DROP TABLE mail_login_servers;
+ DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES(176);
+ INSERT INTO accounts(id,user_id,provider,email_address) VALUES('alice-mail','alice','outlook','alice@example.com');
+ INSERT INTO messages(account_id,internet_message_id,graph_mailbox)
+ VALUES('alice-mail','<alice@test>',''),('alice-mail','<alice@test>','sales@example.com');
+ INSERT INTO policies(id,name,name_normalized,priority,created_at,updated_at) VALUES('every','Every','every',1,'2026-01-01','2026-01-01');
+ INSERT INTO policy_values(policy_id,setting_key,value_json,updated_at)
+ VALUES('every','auth.sign_in_methods','["google","microsoft","oidc","passkey","password"]','2026-01-01')`)
+	for range 2 {
+		if err := db.migrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Write().Exec(insertMailLogin, "alice", "alice-mail", "alex@example.com", "alex@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE sessions SET authentication_method='mail_password' WHERE id='laptop'`); err != nil {
+		t.Fatal(err)
+	}
+	var boxes, sessions, kept int
+	var methods string
+	if err := db.Read().QueryRow(`SELECT
+ (SELECT COUNT(DISTINCT graph_mailbox) FROM messages WHERE account_id='alice-mail' AND internet_message_id='<alice@test>'),
+ (SELECT COUNT(*) FROM sessions WHERE id='laptop' AND revoked_at IS NULL),
+ (SELECT COUNT(*) FROM mail_login_kept_out),
+ (SELECT value_json FROM policy_values WHERE policy_id='every')`).Scan(&boxes, &sessions, &kept, &methods); err != nil {
+		t.Fatal(err)
+	}
+	if boxes != 2 || sessions != 1 || kept != 0 || methods != `["google","mail","microsoft","oidc","passkey","password"]` {
+		t.Fatalf("got %d mailboxes, %d sessions, %d addresses kept out and sign-in methods %s", boxes, sessions, kept, methods)
+	}
+	if got := migrationCopyReport(t, db).SchemaVersion; got != 180 {
+		t.Fatalf("upgraded version %d, want 180", got)
 	}
 }
 

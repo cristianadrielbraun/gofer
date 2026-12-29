@@ -14,10 +14,13 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/sharedmailbox"
 )
 
-// migrateV175ToV176 lets each shared Outlook mailbox have its own messages.
+// migrateV179ToV180 lets each shared Outlook mailbox have its own messages.
 // The same delivery can reach several Graph mailboxes of one account. Keep
 // its real Internet Message-ID for replies, but give each copy its own row.
-func migrateV175ToV176(db *sql.DB) error {
+func migrateV179ToV180(db *sql.DB) error {
+	if err := addMailLoginsToOutlookPreview(db); err != nil {
+		return err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -27,7 +30,7 @@ func migrateV175ToV176(db *sql.DB) error {
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version >= 176 {
+	if version >= 180 {
 		return nil
 	}
 	if exists, err := tableExistsTx(tx, "messages"); err != nil {
@@ -39,7 +42,8 @@ func migrateV175ToV176(db *sql.DB) error {
 			// Preview 171 lacked opened mail. Preview 172 already tracked it
 			// but lacked daily rule checks, preview 173 lacked paused sync,
 			// and preview 174 lacked a message's further copies. Don't date
-			// mail a second time.
+			// mail a second time. What preview 176 lacked is there by now
+			// (addMailLoginsToOutlookPreview).
 			if opened, err := tableExistsTx(tx, "opened_messages"); err != nil {
 				return err
 			} else if !opened {
@@ -78,10 +82,30 @@ func migrateV175ToV176(db *sql.DB) error {
 			log.Printf("storage: message identity index done in %s", time.Since(start))
 		}
 	}
-	if err := markSchemaVersion(tx, 176); err != nil {
+	if err := markSchemaVersion(tx, 180); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// addMailLoginsToOutlookPreview adds the login accounts to a database of the
+// shared Outlook preview that called itself version 176. Gofer's own 176 is
+// the one that adds them, so they were skipped there.
+func addMailLoginsToOutlookPreview(db *sql.DB) error {
+	var version int
+	var preview, hasLogins bool
+	if err := db.QueryRow(`SELECT (SELECT COALESCE(MAX(version), 0) FROM schema_version),
+		EXISTS (SELECT 1 FROM pragma_table_info('messages') WHERE name = 'graph_mailbox'),
+		EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'mail_logins')`).Scan(&version, &preview, &hasLogins); err != nil {
+		return fmt.Errorf("look for a shared Outlook preview database: %w", err)
+	}
+	if version >= 180 || !preview || hasLogins {
+		return nil
+	}
+	if err := addMailLogins(db, version); err != nil {
+		return fmt.Errorf("add login accounts to shared Outlook store: %w", err)
+	}
+	return nil
 }
 
 // BatchGraphMailbox identifies a delegated mailbox used by the batch, if

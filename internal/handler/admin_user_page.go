@@ -42,9 +42,9 @@ func adminUserPageParts(parsed *url.URL) (userID, tab, list string, ok bool) {
 	if !adminUserActionTargetID(userID) || userID == "export" || userID == "bulk" || userID == "invitations" {
 		return "", "", "", false
 	}
-	// The Assign dialog has an address of its own, which verification
-	// leads back to.
-	known := tab == views.AdminUserPolicyAssign
+	// The Assign dialog and the ones about signing in with a mail account
+	// have addresses of their own, which verification leads back to.
+	known := tab == views.AdminUserPolicyAssign || adminMailSignInAddress(tab)
 	for _, candidate := range adminUserPageTabs {
 		if tab == candidate {
 			known = true
@@ -101,6 +101,8 @@ type adminUserPageExtras struct {
 	// impact asks before a policy change that takes something else from
 	// people who use it now.
 	impact *views.AdminPolicyImpactConfirm
+	// mailSignIn turns signing in with a mail account on or off.
+	mailSignIn *views.AdminMailSignInDialogData
 }
 
 // handleAdminUserPage answers tab of a person's page.
@@ -158,7 +160,7 @@ func (h *Handler) renderAdminUserPage(w http.ResponseWriter, r *http.Request, us
 	}
 	data := views.AdminUserPageData{
 		User: row, Tab: tab, ListPath: list,
-		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact,
+		Dialog: extras.dialog, Invitation: extras.invitation, CredentialReset: extras.credentialReset, TwoFactorConfirm: extras.twoFactor, SignInMethodsConfirm: extras.signIn, PolicyImpactConfirm: extras.impact, MailSignInDialog: extras.mailSignIn,
 		CreatedAt: detail.CreatedAt, DisabledAt: detail.DisabledAt, DeletionStartedAt: detail.DeletionStartedAt,
 		PasswordChangedAt: detail.PasswordChangedAt, Passkeys: detail.Passkeys, PasskeyLastUsedAt: detail.PasskeyLastUsedAt,
 		AuthenticatorAppSince: detail.AuthenticatorAppSince, AuthenticatorAppLastUsedAt: detail.AuthenticatorAppLastUsedAt,
@@ -202,6 +204,13 @@ func (h *Handler) renderAdminUserPage(w http.ResponseWriter, r *http.Request, us
 	if tab == views.AdminUserTabMailboxes {
 		if data.Mailboxes, data.HasMailboxes, err = h.adminUserMailboxes(ctx, user, detail.AdministratorUserSummary); err != nil {
 			log.Printf("load administrator user %q mailboxes: %v", detail.ID, err)
+			http.Error(w, i18n.T(ctx, "admin.user.mailboxes_failed"), http.StatusInternalServerError)
+			return
+		}
+	}
+	if tab == views.AdminUserTabMailboxes || tab == views.AdminUserTabSignIn {
+		if err := h.loadAdminUserMailSignIn(ctx, user, detail, &data); err != nil {
+			log.Printf("load the mail account administrator user %q signs in with: %v", detail.ID, err)
 			http.Error(w, i18n.T(ctx, "admin.user.mailboxes_failed"), http.StatusInternalServerError)
 			return
 		}

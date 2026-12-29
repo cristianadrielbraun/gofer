@@ -17,12 +17,10 @@ assert(markStart >= 0 && markEnd > markStart && restoredStart >= 0 && restoredEn
 class Element {
   constructor(tag, attributes = {}, children = []) {
     this.tagName = tag.toUpperCase()
-    this.values = {...attributes}
+    this.values = {}
     this.style = {}
     this.dataset = {}
-    for (const [name, value] of Object.entries(attributes)) {
-      if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-(.)/g, (_, letter) => letter.toUpperCase())] = value
-    }
+    for (const [name, value] of Object.entries(attributes)) this.setAttribute(name, value)
     this.classList = {toggle() {}}
     this.listeners = {}
     this.childNodes = []
@@ -34,7 +32,10 @@ class Element {
   get all() { return this.childNodes.flatMap(child => [child, ...child.all]) }
   hasAttribute(name) { return Object.hasOwn(this.values, name) }
   getAttribute(name) { return this.values[name] ?? null }
-  setAttribute(name, value) { this.values[name] = value }
+  setAttribute(name, value) {
+    this.values[name] = value
+    if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-(.)/g, (_, letter) => letter.toUpperCase())] = value
+  }
   removeAttribute(name) { delete this.values[name] }
   cloneNode(deep) { return new Element(this.tagName, this.values, deep ? this.childNodes.map(child => child.cloneNode(true)) : []) }
   replaceChildren(...children) {
@@ -57,6 +58,8 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null }
   querySelectorAll(selector) {
     if (selector === '*') return this.all
+    // What keepSection looks for in a section that is still loading.
+    if (selector.startsWith('[aria-busy="true"]')) return this.all.filter(node => node.getAttribute('aria-busy') === 'true')
     if (selector.startsWith('#')) return this.all.filter(node => node.id === selector.slice(1))
     const attribute = /^\[([\w-]+)\]$/.exec(selector)
     return attribute ? this.all.filter(node => node.hasAttribute(attribute[1])) : []
@@ -75,7 +78,7 @@ const body = element('body', {}, aside, main)
 
 const templates = Object.fromEntries(['settings-sidebar', 'mail-cards', 'contacts-cards'].map(name =>
   ['app-navigation-' + name, {content: element('template', {}, element('div', {id: 'mail-calendar-sidebar-slot'}))}]))
-const windowListeners = {}, timers = [], toasts = [], requests = []
+const windowListeners = {}, documentListeners = {}, timers = [], toasts = [], requests = []
 const document = {
   title: 'Team calendar',
   body,
@@ -83,7 +86,7 @@ const document = {
   createElement: tag => element(tag),
   getElementById: id => templates[id] || body.querySelector('#' + id),
   querySelector: selector => selector === '#app-shell > aside' ? aside : body.querySelector(selector),
-  addEventListener() {},
+  addEventListener(type, listener) { (documentListeners[type] ||= []).push(listener) },
 }
 const window = {
   location: new URL('https://gofer.test/calendar'),
@@ -113,11 +116,12 @@ vm.runInContext('var virtualMailList, virtualContactsList\n' + app.slice(replace
   app.slice(markStart, markEnd) +
   '\nwindow.GoferAppNavigation = {\n' + app.slice(restoredStart, restoredEnd) + '}', context)
 Object.assign(window.GoferAppNavigation, {
-  busy: () => false, cancel() {}, remember() {}, bindSidebar() {}, requestURL: (mode, address) => address,
+  busy: () => false, cancel() {}, remember() {}, bindSidebar() {}, loaded() {}, requestURL: (mode, address) => address,
   // The new section's empty sidebar and list, with its tab marked at once.
+  // Like the app, it fills the panes on the page in place.
   prepare(mode) {
-    document.getElementById('sidebar-app-body').replaceWith(element('div', {id: 'sidebar-app-body', 'data-sidebar-app-body': mode}))
-    document.getElementById('mail-list').replaceChildren(element('div', {id: mode + '-loading'}))
+    context.replaceAppPaneContents(document.getElementById('sidebar-app-body'), element('div', {id: 'sidebar-app-body', 'data-sidebar-app-body': mode}))
+    context.replaceAppPaneContents(document.getElementById('mail-list'), element('div', {id: 'mail-list'}, element('div', {id: mode + '-loading'})))
     context.setSidebarAppNavMode(mode)
   },
 })
@@ -173,5 +177,32 @@ const waits = () => timers.filter(Boolean)
   await fail()
   assert.deepEqual(shown(), calendar, 'A page the browser had kept is no longer being left')
 
-  console.log('Failed section switch: tab, title, refresh, stopped refresh and next section passed.')
+  // A section still loading a part isn't kept for later, but a failed switch
+  // puts it back all the same.
+  timers.length = 0
+  const loadingPart = element('i', {'aria-busy': 'true'})
+  grid.appendChild(loadingPart)
+  window.GoferNavigation.navigate('/folder/inbox')
+  assert.deepEqual(shown(), loadingMail)
+  await fail()
+  assert.deepEqual(shown(), calendar, 'A section that was still loading is put back, not the one that failed')
+  loadingPart.remove()
+
+  // Back and Forward change the address before the switch begins.
+  go(null, '', '/folder/inbox')
+  windowListeners.popstate({stopImmediatePropagation() {}})
+  assert.deepEqual(shown(), loadingMail)
+  await fail()
+  assert.deepEqual(shown(), calendar, 'A failed Back puts the section and its address back')
+
+  // A section that has just arrived goes back under its own address, even
+  // when the next switch starts before HTMX has settled it.
+  window.GoferNavigation.navigate('/contacts')
+  const arrived = requests.at(-1)
+  documentListeners['htmx:afterSwap'].forEach(listener => listener({target: {id: 'mail-list'}, detail: {xhr: arrived.xhr}}))
+  window.GoferNavigation.navigate('/folder/inbox')
+  await fail()
+  assert.deepEqual(shown(), {path: '/contacts', tab: 'contacts', sidebar: 'contacts', calendar: false}, 'A section that just arrived has its own address back')
+
+  console.log('Failed section switch: tab, title, refresh, stopped refresh, next section, a section still loading, Back and one that just arrived passed.')
 })().catch(error => { console.error(error); process.exitCode = 1 })

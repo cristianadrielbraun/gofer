@@ -31,6 +31,8 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		"/api/settings/mcp/tokens",
 		"/api/settings/mcp/tokens/t-1/revoke",
 		"/api/settings/mcp/grants/g-1/revoke",
+		"/api/accounts/a-1/sign-in",
+		"/api/accounts/a-1/sign-in/off",
 	} {
 		request := httptest.NewRequest(http.MethodPost, path, nil)
 		if !requiresSessionCSRF(request) {
@@ -43,6 +45,8 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/admin/groups/g-1/add", nil),
 		httptest.NewRequest(http.MethodPost, "/administrators", nil),
 		httptest.NewRequest(http.MethodGet, "/admin/service-accounts/sa-1/delete", nil),
+		httptest.NewRequest(http.MethodGet, "/api/accounts/a-1/sign-in", nil),
+		httptest.NewRequest(http.MethodPost, "/api/accounts/a-1/color", nil),
 	} {
 		if requiresSessionCSRF(request) {
 			t.Fatalf("%s %s unexpectedly requires session CSRF", request.Method, request.URL.Path)

@@ -196,6 +196,36 @@
       }
       return t("date.pattern.time_range", { start: hourLabel(start), end: hourLabel(end) })
     },
+    // A format of the person's own, in the codes strftime uses: "%Y-%m-%d
+    // %H:%M". Any other code stays as written. Only pages have this one.
+    format: function (date, pattern, zone) {
+      var p = parts(date, zone)
+      function code(letter) {
+        switch (letter) {
+          case "Y": return String(p.year)
+          case "y": return two(p.year % 100)
+          case "m": return two(p.month)
+          case "B": return monthName(p)
+          case "b": return monthShort(p)
+          case "d": return two(p.day)
+          case "e": return String(p.day)
+          case "A": return weekdayName(p)
+          case "a": return weekdayShort(p)
+          case "H": return two(p.hour)
+          case "I": return two(p.hour % 12 || 12)
+          case "l": return String(p.hour % 12 || 12)
+          case "M": return two(p.minute)
+          case "S": return two(new Date(date).getSeconds())
+          case "p": return marker(p.hour)
+          case "F": return code("Y") + "-" + code("m") + "-" + code("d")
+          case "R": return code("H") + ":" + code("M")
+          case "T": return code("R") + ":" + code("S")
+          case "%": return "%"
+        }
+        return "%" + letter
+      }
+      return String(pattern).replace(/%([A-Za-z%])/g, function (match, letter) { return code(letter) })
+    },
     relative: function (date, now, zone) {
       var p = parts(date, zone), today = parts(now || new Date(), zone)
       var yesterday = parts(new Date((now ? new Date(now) : new Date()).getTime() - 864e5), zone)

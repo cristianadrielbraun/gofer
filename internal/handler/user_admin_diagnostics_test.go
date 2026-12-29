@@ -69,7 +69,8 @@ func newOwnedAdminDiagnosticFixture(t *testing.T) *ownedAdminDiagnosticFixture {
 	if _, err := f.system.Write().Exec(`UPDATE users SET username='Alice.Current',username_normalized='alice.current' WHERE id='alice'; UPDATE users SET status='disabled' WHERE id='bob'`); err != nil {
 		t.Fatal(err)
 	}
-	f.manager = auth.NewManager(&auth.Config{Enabled: true, Mode: auth.ModeManaged, BaseURL: "http://localhost:8090"}, f.system)
+	f.manager = auth.NewManager(&auth.Config{Enabled: true, Mode: auth.ModeManaged, BaseURL: "http://localhost:8090"}, f.system,
+		auth.Dependencies{BucketHashKey: []byte("admin-diagnostics-handler-test-key")})
 	var err error
 	f.session, err = f.manager.CreateAuthenticatedSession(t.Context(), "administrator", "diagnostic browser", auth.AuthenticationMethodTOTP, auth.AssuranceLevelMultiFactor)
 	if err != nil {

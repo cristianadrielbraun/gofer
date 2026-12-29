@@ -47,6 +47,17 @@ func authText(ctx context.Context, message string) string {
 		return i18n.T(ctx, "auth.reason.identity_provider")
 	case "Add another usable sign-in method or required authenticator before disconnecting this identity.":
 		return i18n.T(ctx, "auth.reason.identity_last")
+	// What keeps a mail account from setting someone up.
+	case "Enter a full mail address, such as name@example.com.":
+		return i18n.T(ctx, "auth.field.mail_setup_address")
+	case "No mail server is approved for this address's domain.":
+		return i18n.T(ctx, "auth.field.mail_setup_no_server")
+	case "This address already signs someone else in, or is waiting to.":
+		return i18n.T(ctx, "auth.field.mail_setup_taken")
+	case "This person's policies don't let them sign in with a mail account.":
+		return i18n.T(ctx, "auth.field.mail_setup_method")
+	case "The allowed mail lists don't let this person have this mail account.":
+		return i18n.T(ctx, "auth.field.mail_setup_lists")
 	// The identity and password rules, from auth's Err… values.
 	case "display name must contain 1 to 100 characters":
 		return i18n.T(ctx, "auth.field.name_length")

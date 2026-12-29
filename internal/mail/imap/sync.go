@@ -131,6 +131,9 @@ func syncRecipients(recipients []message.Recipient) []storage.Recipient {
 	return out
 }
 
+// SyncFolder downloads the mail of a folder that options.Saved doesn't list,
+// and gives it to fn in batches, the newest batch first, so recent mail can be
+// read while the rest of a large folder is still on its way.
 func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, options FolderSyncOptions, fn func([]storage.SyncMessage) error) (*SyncResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -187,8 +190,9 @@ func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, op
 	writer := newBatchWriter(fn)
 	defer writer.close()
 	var allMsgs []storage.SyncMessage
-	for start := 0; start < len(uids); start += chunkSize {
-		end := min(start+chunkSize, len(uids))
+	// The server lists UIDs from the lowest, and later mail has higher ones.
+	for end := len(uids); end > 0; end -= chunkSize {
+		start := max(end-chunkSize, 0)
 		var uidSet imap.UIDSet
 		uidSet.AddNum(uids[start:end]...)
 
@@ -253,7 +257,7 @@ func (c *Client) SyncFolder(ctx context.Context, folderID, remoteName string, op
 		}
 
 		if err := cmd.Close(); err != nil {
-			return result, fmt.Errorf("fetch %s UID batch %d: %w", remoteName, start/chunkSize+1, err)
+			return result, fmt.Errorf("fetch %s UID batch %d: %w", remoteName, (len(uids)-end)/chunkSize+1, err)
 		}
 
 		if len(allMsgs) >= chunkSize {

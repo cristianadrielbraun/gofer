@@ -54,7 +54,7 @@ async function main() {
       finalizeComposeRecipients: () => true, composeHasRecipients: () => true, _composeHasDraftContent: () => true,
       validateComposeMessageSize: () => true, _setComposeDraftButtonState() {},
       _composeSkipsField: () => false, composeOneTimeAddressError: () => '',
-      _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true,
+      _composePendingUploads: () => 0, validateComposeOneTimeFrom: () => true, readyComposeMacros: () => true,
       _syncComposeFormEditor() {}, showSendStatus() {}, goferT() {}, _setComposeSending() {},
       getGoferTimezone: () => 'UTC', closeComposeSchedulePopover() {},
       getComposeScheduleTimeInputs: () => ({hour: {value: '12'}, minute: {value: '00'}}),

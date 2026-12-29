@@ -158,7 +158,7 @@ func TestNamedPolicySignInMethodsChooseOnlySomeWaysOrLeaveThemToOthers(t *testin
 		{"set", []string{"password"}, `["password"]`, ">Password<"},
 		{"set", []string{"password", "passkey"}, `["passkey","password"]`, ">Password, Passkey<"},
 		{"", nil, "", ">Not set<"},
-		{"set", []string{"passkey", "password"}, `["google","microsoft","oidc","passkey","password"]`, ">Every way<"},
+		{"set", []string{"passkey", "password"}, `["google","mail","microsoft","oidc","passkey","password"]`, ">Every way<"},
 	} {
 		if saved := choose(step.value, step.methods...); saved.StatusCode != http.StatusSeeOther {
 			t.Fatalf("%q %v = %d", step.value, step.methods, saved.StatusCode)

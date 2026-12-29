@@ -13,8 +13,8 @@ import (
 // The dialogs of service accounts in the admin console and of AI access in
 // Settings, which both make, show and revoke tokens.
 
-// formDialog is a dialog with its title and what it does at the top and a
-// form as its children, open from the start when open is set.
+// formDialog is a dialog with its title and what it does at the top ("" for
+// nothing) and a form as its children, open from the start when open is set.
 templ formDialog(id, title, description string, open bool) {
 	@dialog.Dialog(dialog.Props{ID: id, DefaultOpen: open}) {
 		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-lg"}) {
@@ -22,8 +22,10 @@ templ formDialog(id, title, description string, open bool) {
 				@dialog.Title() {
 					{ title }
 				}
-				@dialog.Description() {
-					{ description }
+				if description != "" {
+					@dialog.Description() {
+						{ description }
+					}
 				}
 			}
 			{ children... }

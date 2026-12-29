@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -29,6 +32,29 @@ func (s *UserAccountStore) UpdateAccount(ctx context.Context, userID, accountID 
 	return s.WithAccountForUser(ctx, userID, accountID, func(local *AccountStore, _ *storage.DB) error {
 		return local.updateAccount(ctx, accountID, userID, &copy)
 	})
+}
+
+// SaveAcceptedPassword keeps a password the account's own server has just
+// accepted, as if it had been typed in the account's settings, and reports
+// whether it wasn't the saved one already. A separate password for sending
+// stays. check gets the account as it is now and can refuse with an error.
+func (s *UserAccountStore) SaveAcceptedPassword(ctx context.Context, userID, accountID, password string, check func(*models.AccountConfig) error) (changed bool, err error) {
+	err = s.WithAccountForUser(ctx, userID, accountID, func(local *AccountStore, _ *storage.DB) error {
+		cfg, err := local.GetConfig(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		if err := check(cfg); err != nil {
+			return err
+		}
+		// A saved password that can't be read is replaced as well.
+		if saved, err := local.DecryptPassword(ctx, accountID); err == nil && saved == password {
+			return nil
+		}
+		changed = true
+		return local.updateAccount(ctx, accountID, userID, &models.CreateAccountRequest{Provider: cfg.Provider, Password: password})
+	})
+	return changed && err == nil, err
 }
 
 func NewUserAccountStore(routing *storage.AccountRouting, secretKey []byte) (*UserAccountStore, error) {
@@ -77,6 +103,101 @@ func (e *PendingAccountCreationError) Error() string {
 }
 
 func (e *PendingAccountCreationError) Unwrap() error { return e.Err }
+
+// Mailbox is a mailbox as a mail server knows it: an address, and the username
+// that signs in to it on an IMAP or JMAP server.
+type Mailbox struct {
+	Address, Username, IMAPHost, JMAPSessionURL string
+}
+
+// mailboxOwnerReads is how many people's accounts MailboxOwner reads at once.
+const mailboxOwnerReads = 4
+
+// mailboxFound ends MailboxOwner's search: owner has the mailbox.
+type mailboxFound struct{ owner string }
+
+func (found mailboxFound) Error() string { return "user " + found.owner + " has the mailbox" }
+
+// MailboxOwner is who has mailbox among their mail accounts, "" for nobody:
+// one with its address, whatever its type, or one on its server with its
+// username. People who are disabled count. It reads everyone's accounts, so
+// it's for rare questions. Accounts that can't be read are an error.
+func (s *UserAccountStore) MailboxOwner(ctx context.Context, mailbox Mailbox) (string, error) {
+	owners, err := s.routing.AccountOwners(ctx)
+	if err != nil {
+		return "", err
+	}
+	// The first who has it, or whose accounts can't be read, ends the search.
+	searchCtx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	var next atomic.Int64
+	var group sync.WaitGroup
+	for range min(mailboxOwnerReads, len(owners)) {
+		group.Go(func() {
+			for searchCtx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(owners) {
+					return
+				}
+				if has, err := s.hasMailbox(searchCtx, owners[i], mailbox); err != nil {
+					end(fmt.Errorf("read the accounts of user %s: %w", owners[i], err))
+				} else if has {
+					end(mailboxFound{owners[i]})
+				}
+			}
+		})
+	}
+	group.Wait()
+	err = context.Cause(searchCtx)
+	var found mailboxFound
+	if errors.As(err, &found) {
+		return found.owner, nil
+	}
+	return "", err
+}
+
+func (s *UserAccountStore) hasMailbox(ctx context.Context, owner string, mailbox Mailbox) (has bool, err error) {
+	err = s.routing.ReadAccountOwner(ctx, owner, func(db *storage.DB) error {
+		return db.Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts
+			WHERE COALESCE(is_deleting, 0) = 0 AND provider NOT IN ('dav', 'carddav', 'local') AND (
+				TRIM(email_address) = ?1 COLLATE NOCASE
+				OR (?2 <> '' AND TRIM(COALESCE(username, '')) = ?2 COLLATE NOCASE AND (
+					(?3 <> '' AND TRIM(COALESCE(imap_host, '')) = ?3 COLLATE NOCASE)
+					OR (?4 <> '' AND TRIM(COALESCE(jmap_session_url, '')) = ?4)))))`,
+			strings.TrimSpace(mailbox.Address), strings.TrimSpace(mailbox.Username), strings.TrimSpace(mailbox.IMAPHost), strings.TrimSpace(mailbox.JMAPSessionURL)).Scan(&has)
+	})
+	if errors.Is(err, storage.ErrUserStoreOwner) {
+		// Their deletion started meanwhile, which keeps their addresses out.
+		return false, nil
+	}
+	return has, err
+}
+
+// MailAddresses are the addresses of userID's mail accounts, also when they're
+// disabled.
+func (s *UserAccountStore) MailAddresses(ctx context.Context, userID string) ([]string, error) {
+	var addresses []string
+	err := s.routing.ReadAccountOwner(ctx, userID, func(db *storage.DB) error {
+		rows, err := db.Read().QueryContext(ctx, `SELECT DISTINCT email_address FROM accounts
+			WHERE provider NOT IN ('dav', 'carddav', 'local') AND email_address <> '' ORDER BY email_address`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var address string
+			if err := rows.Scan(&address); err != nil {
+				return err
+			}
+			addresses = append(addresses, address)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the mail addresses of user %s: %w", userID, err)
+	}
+	return addresses, nil
+}
 
 func (s *UserAccountStore) CreateAccount(ctx context.Context, userID string, req *models.CreateAccountRequest) (*models.Account, error) {
 	if req == nil {

@@ -20,6 +20,8 @@ const context = vm.createContext({ Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, docu
 vm.runInContext([
   slice('var _COMPOSE_TEXT_BLOCK =', '// _composeNodeText turns compose markup'),
   slice('// _composeNodeText turns compose markup', 'function _composeHTMLText('),
+  slice('function _composeMacroKnown(', 'function _composeMacros('),
+  slice('var _COMPOSE_MACRO_CODES', '// _composeSignatureLinkCodes'),
   slice('function _composeMarkdownText(', 'var _COMPOSE_MARKDOWN_BLOCK'),
   slice('function _normalizeLinkAddress(', 'function pasteCalendarDescription('),
   slice("// Markdown mode's toolbar writes Markdown", 'function composeExec('),
@@ -286,7 +288,7 @@ const pasted = []
 let selected = ''
 Object.assign(context, {
   window: { getSelection: () => ({ rangeCount: 1, isCollapsed: !selected, toString: () => selected, collapseToEnd() { pasted.push('to the end') } }) },
-  document: { execCommand: (command, ui, value) => pasted.push(command + ' ' + value) },
+  _composeFormatCommand: (editor, command, value) => pasted.push(command + ' ' + value),
   _composeFormFrom: editor => editor.form,
   composeFormat: form => form.format,
   _composeMarkdownReplace: (editor, model, change) => pasted.push(show(change.text, change.start, change.end)),

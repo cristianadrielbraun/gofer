@@ -81,7 +81,7 @@ func threadQuoteSources(ctx context.Context, db *storage.DB, emailID, userID str
 	if err != nil || email == nil || email.ThreadID == "" {
 		return nil
 	}
-	thread, err := db.GetThreadMessagesForUser(ctx, email.AccountID, email.ThreadID, userID)
+	thread, err := db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
 	if err != nil {
 		return nil
 	}

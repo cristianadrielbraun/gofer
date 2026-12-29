@@ -337,6 +337,19 @@ test('focus an item moved elsewhere stays there', () => {
   same(t.document.activeElement, t.dialogField)
 })
 
+test('focus an item gives back to the text it changed stays there', () => {
+  const t = setup()
+  // The menu opened while the person was writing there.
+  t.dialogField.focus()
+  t.askOpen(t.menuPositioner, 'dropdownmenu-open-change')
+  t.newest.focus()
+  t.click(t.newest)
+  t.dialogField.focus()
+  t.runTimers()
+  t.finishClose()
+  same(t.document.activeElement, t.dialogField)
+})
+
 test('the pressed control is the trigger of a popup a page opens itself', () => {
   const t = setup()
   // The phone toolbar's Filters button opens the menu from its own handler.

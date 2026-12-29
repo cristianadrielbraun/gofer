@@ -288,6 +288,22 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
+					<span id="mail-highlight-unread-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.highlight_unread.title") }</span>
+					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.highlight_unread.description") }</p>
+				</div>
+				<div class="w-full sm:w-44 shrink-0">
+					@settingsSwitchBox(i18n.T(ctx, "settings.switch.enabled")) {
+						@switchcomp.Switch(switchcomp.Props{
+							ID:             "mail-highlight-unread",
+							Name:           "mail_highlight_unread",
+							DefaultChecked: uiSettingGet(uiSettings, "mail_highlight_unread", "false") == "true",
+							Attributes:     templ.Attributes{"aria-labelledby": "mail-highlight-unread-label", "data-ui-setting-switch": "mail_highlight_unread"},
+						})
+					}
+				</div>
+			</div>
+			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.mark_read.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.mark_read.description") }</p>
 				</div>
@@ -2142,6 +2158,9 @@ templ SettingsAccountCard(account models.Account) {
 								<span>{ accountReconnectPendingMessage(ctx, account) }</span>
 							</p>
 						}
+						if account.MailLogin.Address != "" && !account.IsDeleting {
+							@accountMailLoginNote(account.MailLogin)
+						}
 						if account.SyncPaused && !account.IsDeleting {
 							<p class="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-account-sync-paused={ account.ID }>
 								@icon.Pause(icon.Props{Class: "size-3.5 shrink-0"})
@@ -2285,6 +2304,16 @@ templ SettingsAccountCard(account models.Account) {
 						<p class="text-xs text-muted-foreground truncate">{ accountAddressIn(ctx, account) }</p>
 					</div>
 				</div>
+				if account.MailLogin.Address != "" && !account.MailLogin.Changed {
+					<p class="flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-100/50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-account-delete-mail-login>
+						@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+						if account.MailLogin.OnlyWay {
+							<span>{ i18n.T(ctx, "settings.account.mail_sign_in.delete_only_way") }</span>
+						} else {
+							<span class="min-w-0 break-words">{ i18n.T(ctx, "settings.account.mail_sign_in.delete", "address", account.MailLogin.Address) }</span>
+						}
+					</p>
+				}
 				@dialog.Footer() {
 					<button { dialog.Close(ctx)... }
 						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg border border-border hover:bg-accent transition-colors"
@@ -2293,8 +2322,9 @@ templ SettingsAccountCard(account models.Account) {
 					</button>
 					<button
 						type="button"
+						disabled?={ account.MailLogin.OnlyWay }
 						data-account-delete-submit
-						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors"
+						class="inline-flex items-center justify-center gap-1.5 text-sm font-medium px-4 py-2 rounded-lg bg-destructive text-white hover:bg-destructive/90 transition-colors disabled:pointer-events-none disabled:opacity-50"
 						hx-delete={ fmt.Sprintf("/api/accounts/%s", account.ID) }
 						hx-swap="none"
 						data-delete-account-action="true"
@@ -2307,6 +2337,31 @@ templ SettingsAccountCard(account models.Account) {
 			}
 		}
 	</div>
+}
+
+// accountMailLoginNote says on an account's card that it signs the person in
+// to Gofer, or did until it was changed.
+templ accountMailLoginNote(login models.AccountMailLogin) {
+	if login.Changed {
+		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400" data-account-mail-login="changed">
+			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+			<span class="min-w-0 break-words">
+				if login.Offered {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.changed_again") }
+				} else {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.changed") }
+				}
+				if login.ApprovedServer != "" {
+					{ i18n.T(ctx, "settings.account.mail_sign_in.approved_server", "server", login.ApprovedServer) }
+				}
+			</span>
+		</p>
+	} else {
+		<p class="mt-1.5 flex items-start gap-1.5 text-xs text-muted-foreground" data-account-mail-login="works">
+			@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+			<span class="min-w-0 break-words">{ i18n.T(ctx, "settings.account.mail_sign_in.works", "address", login.Address) }</span>
+		</p>
+	}
 }
 
 const accountReconnectButtonClass = "inline-flex h-[30px] items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
@@ -2718,6 +2773,7 @@ templ SettingsAccountActionsMenu(account models.Account) {
 							{ i18n.T(ctx, "settings.account.keep_content") }
 						}
 					}
+					@accountMailSignInItems(account)
 				}
 				if accountOpensSharedMailboxes(account) {
 					@dropdownmenu.Item(dropdownmenu.ItemProps{
@@ -2997,7 +3053,7 @@ templ ThemeColorsDialog() {
 						<h4 class="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ themeColorGroupName(ctx, group.Label) }</h4>
 						<div class="grid gap-x-4 gap-y-1 sm:grid-cols-2">
 							for _, v := range group.Variables {
-								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name }>
+								<div class="flex items-center gap-2.5 rounded-md px-1.5 py-1 data-[changed=true]:bg-accent/60" data-theme-colors-row={ v.Name } data-theme-colors-follows={ themecolors.Follows[v.Name] }>
 									<input id={ "theme-color-" + v.Name } type="color" class="h-8 w-10 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5" data-theme-colors-input={ v.Name }/>
 									<div class="min-w-0 flex-1">
 										<label for={ "theme-color-" + v.Name } class="block truncate text-sm text-foreground">{ i18n.T(ctx, "settings.theme.color."+v.Name) }</label>
@@ -3860,12 +3916,17 @@ templ SignatureLibrary(signatures []models.Signature) {
 					@input.Input(input.Props{Name: "name", Type: input.TypeText, Placeholder: i18n.T(ctx, "settings.signatures.name_placeholder"), Attributes: templ.Attributes{"data-signature-name": ""}})
 				</div>
 				<div>
-					<div class="mb-1.5 flex items-center justify-between gap-3">
+					<div class="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
 						<label class="text-xs font-medium text-muted-foreground">{ i18n.T(ctx, "settings.signatures.signature") }</label>
-						<div class="inline-flex shrink-0 rounded-[var(--radius)] border border-border bg-background p-0.5 text-[11px]" data-signature-editor-mode>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-foreground bg-card shadow-sm" data-signature-mode-button="visual">{ i18n.T(ctx, "settings.signatures.rendered") }</button>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="source">HTML</button>
-							<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="markdown">{ i18n.T(ctx, "compose.format.markdown") }</button>
+						<div class="ml-auto flex shrink-0 items-center gap-1">
+							<div class="contents" data-signature-macros>
+								@composeMacroMenu("insertSignatureMacro")
+							</div>
+							<div class="inline-flex shrink-0 rounded-[var(--radius)] border border-border bg-background p-0.5 text-[11px]" data-signature-editor-mode>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-foreground bg-card shadow-sm" data-signature-mode-button="visual">{ i18n.T(ctx, "settings.signatures.rendered") }</button>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="source">HTML</button>
+								<button type="button" class="rounded-[calc(var(--radius)-2px)] px-2 py-0.5 font-medium text-muted-foreground hover:text-foreground" data-signature-mode-button="markdown">{ i18n.T(ctx, "compose.format.markdown") }</button>
+							</div>
 						</div>
 					</div>
 					<textarea name="html_body" class="hidden" data-signature-html></textarea>
@@ -3873,6 +3934,7 @@ templ SignatureLibrary(signatures []models.Signature) {
 					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.source_placeholder") } data-signature-source></textarea>
 					<textarea class="hidden min-h-60 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-5 text-foreground outline-none focus:ring-2 focus:ring-ring" spellcheck="false" placeholder={ i18n.T(ctx, "settings.signatures.markdown_placeholder") } aria-label={ i18n.T(ctx, "compose.format.markdown") } data-signature-markdown></textarea>
 					<p class="text-[11px] text-muted-foreground mt-1.5">{ i18n.T(ctx, "settings.signatures.mode_hint") }</p>
+					<p class="text-[11px] text-muted-foreground mt-1.5">{ i18n.T(ctx, "settings.signatures.macro_hint") }</p>
 				</div>
 			</div>
 		</div>
@@ -5224,6 +5286,19 @@ templ EditAccountDialog(data models.EditAccountData) {
 						<div class="w-1/6 shrink-0 px-1" data-wizard-step="1">
 							<div class="account-wizard-panel">
 							<div class="account-wizard-scroll" data-wizard-service-content="email">
+							if data.MailLogin.Address != "" && !data.MailLogin.Changed {
+								<p class="mb-4 flex items-start gap-2 rounded-lg border border-amber-300/50 bg-amber-100/50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-edit-account-mail-login>
+									@icon.KeyRound(icon.Props{Class: "mt-0.5 size-3.5 shrink-0"})
+									if data.MailLogin.OnlyWay {
+										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit_only_way") }</span>
+									} else {
+										<span>{ i18n.T(ctx, "settings.account.mail_sign_in.edit") }</span>
+									}
+									if data.MailLogin.ApprovedServer != "" {
+										<span class="mt-1 block break-words" data-account-mail-sign-in-approved>{ i18n.T(ctx, "settings.account.mail_sign_in.approved_server", "server", data.MailLogin.ApprovedServer) }</span>
+									}
+								</p>
+							}
 							if accountEditUsesProviderAPI(data.Provider) {
 								@ProviderAPIMailPanel(data.Provider)
 							} else if editAccountIsICloud(data) {

@@ -18,6 +18,11 @@ func (m *Manager) completeFederatedPrimaryAuthentication(ctx context.Context, us
 	return m.completeFederatedPrimaryAuthenticationWithTransition(ctx, userID, userAgent, method, nil)
 }
 
+// completeFederatedPrimaryAuthenticationWithTransition signs userID in after
+// something outside Gofer said who they are: a sign-in provider, or the mail
+// server of their login account. transition, when given, runs in the same
+// transaction. When a second step is needed, the result is the request for
+// it instead of a session.
 func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 	ctx context.Context,
 	userID, userAgent string,
@@ -25,7 +30,7 @@ func (m *Manager) completeFederatedPrimaryAuthenticationWithTransition(
 	transition func(*sql.Tx, time.Time) error,
 	verifiedGoogleEmail ...string,
 ) (*PrimaryAuthenticationResult, error) {
-	if !isFederatedAuthenticationMethod(method) {
+	if !isFederatedAuthenticationMethod(method) && method != AuthenticationMethodMailPassword {
 		return nil, fmt.Errorf("invalid federated authentication method %q", method)
 	}
 	policy, err := m.loadAuthenticationPolicy(ctx, m.db.Read(), userID, 0)

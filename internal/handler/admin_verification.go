@@ -48,8 +48,8 @@ func adminSecurityVerificationViewData(
 
 // securityVerificationReturnTo is where verifying on the Security page may
 // lead back to: an administration page, as adminSecurityVerificationReturnTo
-// allows, AI access in Settings, or the page where an AI app asks to be
-// allowed, with the app's request. Anything else is "".
+// allows, AI access or the accounts in Settings, or the page where an AI app
+// asks to be allowed, with the app's request. Anything else is "".
 func securityVerificationReturnTo(value string) string {
 	if address := adminSecurityVerificationReturnTo(value); address != "" {
 		return address
@@ -59,7 +59,7 @@ func securityVerificationReturnTo(value string) string {
 		return ""
 	}
 	switch parsed.Path {
-	case mcpSettingsPath:
+	case mcpSettingsPath, accountSettingsPath:
 		if parsed.RawQuery == "" {
 			return parsed.Path
 		}

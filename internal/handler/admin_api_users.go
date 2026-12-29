@@ -44,7 +44,9 @@ type adminAPITwoStep struct {
 }
 
 type adminAPIInvitation struct {
-	// State is "not_issued", "active", "expired" or "revoked".
+	// State is "active", "expired" or "revoked" for an invitation link, or
+	// "mail" for someone who joins by signing in with their mail account,
+	// which doesn't expire.
 	State     string     `json:"state"`
 	ExpiresAt *time.Time `json:"expires_at"`
 }

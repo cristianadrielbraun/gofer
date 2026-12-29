@@ -88,14 +88,14 @@
   // Puts the shown popup back where it was rendered.
   function release() {
     if (!shown) return;
-    const { popup, placeholder, trigger, focusedBefore } = shown;
+    const { popup, placeholder, trigger } = shown;
     // The trigger takes focus back, as it does when its own popup closes,
-    // unless an item moved it somewhere else (a dialog it opened). The
-    // sheet's focus manager is one for every open, so it would return focus
-    // to what had it before the sheet first opened: the trigger takes it
-    // after that.
+    // unless an item moved it somewhere else: to a dialog it opened, or back
+    // to the text it changed, where the person goes on writing. The sheet's
+    // focus manager is one for every open, so it would return focus to what
+    // had it before the sheet first opened: the trigger takes it after that.
     const active = shown.focusAtClose || document.activeElement;
-    const takeBack = !active || active === document.body || active === focusedBefore || !!portalOf(sheetPopup())?.contains(active);
+    const takeBack = !active || active === document.body || !!portalOf(sheetPopup())?.contains(active);
     shown = null;
     setTriggerOpen(trigger, false);
     if (placeholder.isConnected) placeholder.replaceWith(popup);
@@ -118,14 +118,13 @@
     const sheet = sheetPopup();
     const body = bodyOf(sheet);
     if (!body || !window.templ.drawer) return false;
-    const focusedBefore = shown ? shown.focusedBefore : document.activeElement;
     if (shown) release();
     body.replaceChildren();
     const placeholder = document.createComment("phone-sheet");
     popup.before(placeholder);
     body.append(popup);
     const trigger = triggerOf(popup);
-    shown = { popup, positioner, placeholder, trigger, focusedBefore };
+    shown = { popup, positioner, placeholder, trigger };
     sheet.setAttribute("aria-label", labelOf(trigger));
     setTriggerOpen(trigger, true);
     // Inside a modal dialog, which hides everything outside it from screen

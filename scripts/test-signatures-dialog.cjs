@@ -119,15 +119,26 @@ let timers = []
 // line's slide, runTimers(2000) the return of its note; no argument runs all.
 const runTimers = ms => { const due = timers.filter(t => ms === undefined || t.ms === ms); timers = timers.filter(t => !due.includes(t)); due.forEach(t => t.fn()) }
 const requests = []
+const restored = []
+const typed = []
+let macroForms = []
+let askedFormat = ''
 let signatureReply = body => ({ id: body.get('id') || 'sig-new', name: body.get('name'), html_body: body.get('html_body') })
 const context = {
-  window: {},
+  window: { getSelection: () => ({}) },
   goferT: key => key,
   sanitizeSignatureHTML: html => html,
   confirmSignatureDelete: () => Promise.resolve(false),
   setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t },
   clearTimeout: t => { timers = timers.filter(x => x !== t) },
   htmx: { ajax() {} },
+  _saveComposeSelection(editor) { editor._composeRange = 'picked place' },
+  _restoreComposeSelection(editor) { restored.push(editor._composeRange) },
+  _composeMacroCode: kind => ({ name: 'my-name', address: 'my-address', date: 'date' })[kind] || (/^date\+./.test(kind) ? kind : ''),
+  _askComposeDateFormat: () => Promise.resolve(askedFormat),
+  // As on a phone, where the menu's items are outside the form.
+  menuPopupFor: trigger => trigger && { contains: item => item.menuOf === trigger },
+  document: { querySelectorAll: () => macroForms, execCommand: (command, ui, text) => typed.push([command, text, focused]) },
   fetch: (url, options = {}) => {
     requests.push({ url, options })
     if (url === '/api/signatures') {
@@ -151,6 +162,44 @@ const posted = () => requests.filter(r => r.options.method === 'POST')
 const sent = r => new URLSearchParams(r.options.body)
 
 ;(async () => {
+  // The macro menu types the code in the tab that is shown, where the caret
+  // was, in the dialog the menu belongs to.
+  {
+    const { manager, signatureForm, editor } = dialog()
+    const trigger = el('button', { 'data-templ-controls': 'menu' })
+    signatureForm.append(el('div', { 'data-signature-macros': '' }))
+    signatureForm.querySelector = (find => selector => selector === '[data-signature-macros] [data-templ-controls]' ? trigger : find.call(signatureForm, selector))(signatureForm.querySelector)
+    const markdown = el('textarea', { 'data-signature-markdown': '', class: 'hidden' })
+    signatureForm.append(markdown)
+    const other = dialog().signatureForm
+    other.querySelector = (find => selector => selector.startsWith('[data-signature-macros]') ? null : find.call(other, selector))(other.querySelector)
+    macroForms = [other, signatureForm]
+    context.setupAccountSignaturesManager(manager)
+    editor.dispatch('focusout')
+    context.insertSignatureMacro({ menuOf: trigger }, 'name')
+    assert.deepEqual(typed, [['insertText', '{{my-name}}', editor]])
+    assert.deepEqual(restored, ['picked place'])
+    editor.classList.add('hidden')
+    markdown.classList.remove('hidden')
+    context.insertSignatureMacro({ menuOf: trigger }, 'address')
+    assert.deepEqual(typed[1], ['insertText', '{{my-address}}', markdown])
+    context.insertSignatureMacro({ menuOf: trigger }, 'bcc')
+    context.insertSignatureMacro({ menuOf: null }, 'date')
+    assert.equal(typed.length, 2)
+    // A date with a format of its own asks for it first.
+    signatureForm.isConnected = true
+    context.insertSignatureMacro({ menuOf: trigger }, 'date+')
+    await settle()
+    assert.equal(typed.length, 2, 'cancelled')
+    askedFormat = 'date+%Y-%m-%d'
+    context.insertSignatureMacro({ menuOf: trigger }, 'date+')
+    assert.equal(typed.length, 2)
+    await settle()
+    assert.deepEqual(typed[2], ['insertText', '{{date+%Y-%m-%d}}', markdown])
+    timers = []
+    focused = null
+  }
+
   // Opening the dialog opens the first signature without taking focus.
   let { manager, signatureForm, accountForm, status, name, editor } = dialog()
   context.setupAccountSignaturesManager(manager)

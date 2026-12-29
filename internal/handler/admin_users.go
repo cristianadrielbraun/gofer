@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/authz"
 	"github.com/cristianadrielbraun/gofer/internal/directory"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -137,6 +138,8 @@ func adminUsersViewData(users []auth.AdministratorUserSummary, currentUserID str
 			Current:                  user.ID == currentUserID,
 			InvitationState:          string(user.InvitationState),
 			InvitationExpiresAt:      user.InvitationExpiresAt,
+			MailSetupAddress:         user.MailSetupAddress,
+			MailSetupAt:              user.MailSetupAt,
 			MFALabel:                 "optional",
 			MFADetail:                "user_choice",
 			MFARequired:              user.MFARequired,
@@ -277,62 +280,114 @@ func (h *Handler) handleAdminUserActionDialog(action views.AdminUserAction) http
 			http.Redirect(w, r, views.AdminAvatarsPath, http.StatusFound)
 			return
 		}
-		// The page behind a dialog opened at its address is the list it came
-		// from.
-		listQuery := views.AdminUsersQuery{}
-		if list, err := url.Parse(adminUsersListFrom(r.URL.Query().Get("list"))); err == nil {
-			listQuery = adminUsersQueryFrom(list.Query())
-		}
-		state, ok := h.loadAdminUsers(w, r, listQuery)
-		if !ok {
-			return
-		}
-		user, found := h.adminUserFor(r, action, state.policy)
-		if !found {
-			h.setAdminFlashError(w, adminUserActionUnavailable(r.Context(), action))
-			redirectAdmin(w, r, adminUsersPath)
-			return
-		}
-		if action == views.AdminUserActionCredentialReset {
-			user.Reset = h.adminResetWays(r.Context(), user.ID)
-		}
-		dialog := views.AdminUserDialog{
-			Action: action, User: user,
-			CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
-			ProviderSignIn: h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin(),
-		}
-		if action == views.AdminUserActionRole {
-			roles, groups, err := h.adminRolesAndGroups(r.Context())
-			if err != nil {
-				log.Printf("load administrator roles: %v", err)
-				http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
-				return
-			}
-			dialog.Role, dialog.Groups = roles[user.ID], groups
-		}
-		// A session that must verify again is asked when the change is sent
-		// (admin.js). A page drawn while the session was fresh has nothing to
-		// ask with, so the dialog brings the verification along.
-		if r.Header.Get("HX-Request") == "true" {
-			var verification views.AdminSecurityVerificationData
-			if state.data.StepUpRequired && r.Header.Get(views.AdminVerificationOnPageHeader) == "" {
-				verification = adminSecurityVerificationViewData(r.Context(), state.access, user.Path(action), false)
-			}
-			h.writeAdminFragment(w, r, views.AdminUserActionDialog(dialog, verification))
-			return
-		}
-		if adminUsersListFrom(r.URL.Query().Get("list")) == views.AdminAdministratorsPath {
-			h.renderAdminAdministrators(w, r, adminAdministratorsExtras{dialog: &dialog, returnTo: user.Path(action)})
-			return
-		}
-		// Opened from a person's page, the page is behind it.
-		if userID, tab, list, ok := adminUserPageFrom(r.URL.Query().Get("list")); ok {
-			h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{dialog: &dialog, returnTo: user.Path(action)})
-			return
-		}
-		state.data.Dialog = &dialog
-		h.writeAdminUsersPage(w, r, http.StatusOK, state, user.Path(action), false, "")
+		h.renderAdminUserActionDialog(w, r, http.StatusOK, action, nil)
 	}
+}
+
+// renderAdminUserActionDialog is an action's dialog for the person the
+// request's address names, with join as it was sent when the action is a new
+// invitation that was refused.
+func (h *Handler) renderAdminUserActionDialog(w http.ResponseWriter, r *http.Request, status int, action views.AdminUserAction, join *views.AdminInvitationJoin) {
+	// The page behind a dialog opened at its address is the list it came
+	// from.
+	listQuery := views.AdminUsersQuery{}
+	if list, err := url.Parse(adminUsersListFrom(r.FormValue("list"))); err == nil {
+		listQuery = adminUsersQueryFrom(list.Query())
+	}
+	state, ok := h.loadAdminUsers(w, r, listQuery)
+	if !ok {
+		return
+	}
+	user, found := h.adminUserFor(r, action, state.policy)
+	if !found {
+		h.setAdminFlashError(w, adminUserActionUnavailable(r.Context(), action))
+		redirectAdmin(w, r, adminUsersPath)
+		return
+	}
+	if action == views.AdminUserActionCredentialReset {
+		user.Reset = h.adminResetWays(r.Context(), user.ID)
+	}
+	dialog := views.AdminUserDialog{
+		Action: action, User: user,
+		CSRFToken:      auth.CSRFToken(r.Context(), http.MethodPost, user.Path(action)),
+		ProviderSignIn: h.auth.HasGoogleLogin() || h.auth.HasMicrosoftLogin() || h.auth.HasOIDCLogin(),
+	}
+	if action == views.AdminUserActionInvitationRotate && !user.Administrator() {
+		if join == nil {
+			join = &views.AdminInvitationJoin{WithMail: user.MailSetupAddress != "", Address: user.MailSetupAddress}
+		}
+		join.Servers = h.adminInvitationMailServers(r.Context())
+		dialog.Join = *join
+	}
+	if action == views.AdminUserActionRole {
+		roles, groups, err := h.adminRolesAndGroups(r.Context())
+		if err != nil {
+			log.Printf("load administrator roles: %v", err)
+			http.Error(w, i18n.T(r.Context(), "server.error.failed_to_load_administrator_users"), http.StatusInternalServerError)
+			return
+		}
+		dialog.Role, dialog.Groups = roles[user.ID], groups
+	}
+	// A session that must verify again is asked when the change is sent
+	// (admin.js). A page drawn while the session was fresh has nothing to
+	// ask with, so the dialog brings the verification along.
+	if r.Header.Get("HX-Request") == "true" {
+		var verification views.AdminSecurityVerificationData
+		if state.data.StepUpRequired && r.Header.Get(views.AdminVerificationOnPageHeader) == "" {
+			verification = adminSecurityVerificationViewData(r.Context(), state.access, user.Path(action), false)
+		}
+		h.writeAdminFragment(w, r, views.AdminUserActionDialog(dialog, verification))
+		return
+	}
+	if adminUsersListFrom(r.FormValue("list")) == views.AdminAdministratorsPath {
+		h.renderAdminAdministrators(w, r, adminAdministratorsExtras{dialog: &dialog, returnTo: user.Path(action)})
+		return
+	}
+	// Opened from a person's page, the page is behind it.
+	if userID, tab, list, ok := adminUserPageFrom(r.FormValue("list")); ok {
+		h.renderAdminUserPage(w, r, userID, tab, list, adminUserPageExtras{status: status, dialog: &dialog, returnTo: user.Path(action)})
+		return
+	}
+	state.data.Dialog = &dialog
+	h.writeAdminUsersPage(w, r, status, state, user.Path(action), false, "")
+}
+
+// adminInvitationMailServers are the approved mail servers a mail user can be
+// invited to sign in with. When they can't be read, only links are offered.
+func (h *Handler) adminInvitationMailServers(ctx context.Context) []views.AdminInvitationMailServer {
+	if h.auth == nil || !h.auth.HasMailLogin() || !views.AdminCan(ctx, authz.UsersInvite) {
+		return nil
+	}
+	servers, err := h.auth.MailLoginServers(ctx)
+	if err != nil {
+		log.Printf("load the mail servers people can be invited with: %v", err)
+		return nil
+	}
+	var offered []views.AdminInvitationMailServer
+	for _, server := range servers {
+		address := server.JMAPSessionURL
+		if server.Provider == providers.ProviderIMAP {
+			address = adminUserMailServer(ctx, server.IMAPHost, server.IMAPPort, server.IMAPTLSMode)
+		}
+		offered = append(offered, views.AdminInvitationMailServer{
+			Domain: server.Domain, Server: address, LocalUsername: server.UsernameFormat == auth.MailUsernameLocal,
+		})
+	}
+	return offered
+}
+
+// adminInvitationJoinFrom is how the person joins as the form was sent. ok is
+// false when it says neither a link nor their mail account.
+func adminInvitationJoinFrom(r *http.Request) (join views.AdminInvitationJoin, ok bool) {
+	join.Address = r.PostFormValue("address")
+	switch r.PostFormValue("join") {
+	case "", "link":
+		return join, true
+	case "mail":
+		join.WithMail = true
+		return join, true
+	}
+	return join, false
 }
 
 // adminResetWays is what a reset token can set up for userID, for the
@@ -394,11 +449,21 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 	form := views.AdminUserInvitationFormData{
 		Name: r.PostFormValue("name"), Username: r.PostFormValue("username"), Group: r.PostFormValue("group"),
 	}
+	join, ok := adminInvitationJoinFrom(r)
+	if !ok {
+		h.renderAdminUsers(w, r, http.StatusBadRequest, form, nil, i18n.T(r.Context(), "auth.admin.users.invitation_form_invalid"))
+		return
+	}
 	var invitation *auth.AdministratorUserInvitation
 	var err error
 	switch r.PostFormValue("role") {
 	case "", "user":
-		invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username, form.Group)
+		form.Join = join
+		if join.WithMail {
+			invitation, err = h.adminService().InviteUserWithMailAccount(r.Context(), actor, form.Name, form.Username, form.Group, join.Address)
+		} else {
+			invitation, err = h.adminService().InviteUser(r.Context(), actor, form.Name, form.Username, form.Group)
+		}
 	case "administrator":
 		form.Administrator = true
 		role, groupIDs := adminRoleFromForm(r)
@@ -422,6 +487,7 @@ func (h *Handler) handleCreateAdminUserInvitation(w http.ResponseWriter, r *http
 		var validationErr *auth.AdministratorUserInvitationValidationError
 		if errors.As(err, &validationErr) {
 			form.FieldErrors = authFields(r.Context(), validationErr.Fields)
+			form.Join.Error = form.FieldErrors["address"]
 			if form.Administrator {
 				h.renderAdminAdministrators(w, r, adminAdministratorsExtras{status: http.StatusBadRequest, form: form})
 				return
@@ -477,7 +543,24 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	invitation, err := h.adminService().RotateInvitation(r.Context(), actor, r.PathValue("reference"))
+	join, ok := adminInvitationJoinFrom(r)
+	if !ok {
+		h.renderAdminUsers(w, r, http.StatusBadRequest, views.AdminUserInvitationFormData{}, nil, i18n.T(r.Context(), "auth.admin.users.invitation_form_invalid"))
+		return
+	}
+	var invitation *auth.AdministratorUserInvitation
+	var err error
+	if join.WithMail {
+		invitation, err = h.adminService().ChangeInvitationToMailAccount(r.Context(), actor, r.PathValue("reference"), join.Address)
+	} else {
+		invitation, err = h.adminService().RotateInvitation(r.Context(), actor, r.PathValue("reference"))
+	}
+	var validationErr *auth.AdministratorUserInvitationValidationError
+	if errors.As(err, &validationErr) {
+		join.Error = authFields(r.Context(), validationErr.Fields)["address"]
+		h.renderAdminUserActionDialog(w, r, http.StatusBadRequest, views.AdminUserActionInvitationRotate, &join)
+		return
+	}
 	if err != nil {
 		h.adminUserChangeFailed(w, r, err, adminUserRotateChange, views.AdminUserInvitationFormData{})
 		return
@@ -491,10 +574,14 @@ func (h *Handler) handleRotateAdminUserInvitation(w http.ResponseWriter, r *http
 func (h *Handler) adminInvitationResult(invitation *auth.AdministratorUserInvitation, rotated bool) *views.AdminUserInvitationData {
 	path := invitationEnrollmentPath
 	administrator := invitation.User.UserType == auth.UserTypeManagement
-	if administrator {
+	switch {
+	case administrator:
 		path = auth.AdminEnrollmentPath
+	case invitation.MailAddress != "":
+		path = "/login"
 	}
 	return &views.AdminUserInvitationData{
+		MailAddress:   invitation.MailAddress,
 		Administrator: administrator, Name: invitation.Name, Username: invitation.User.Username,
 		RedemptionURL: strings.TrimRight(h.auth.Config().BaseURL, "/") + path,
 		Token:         invitation.Token.Token, ExpiresAt: invitation.Token.ExpiresAt,
@@ -815,6 +902,9 @@ func (h *Handler) renderAdminUsersPage(w http.ResponseWriter, r *http.Request, s
 	if views.AdminScopedToGroups(r.Context()) {
 		form.Groups = state.data.Groups
 	}
+	if !form.Administrator {
+		form.Join.Servers = h.adminInvitationMailServers(r.Context())
+	}
 	state.data.InvitationForm = form
 	state.data.Invitation = invitation
 	state.data.CredentialReset = reset
@@ -1047,7 +1137,7 @@ func (h *Handler) adminUserFor(r *http.Request, action views.AdminUserAction, po
 		return views.AdminUserData{}, false
 	}
 	user, found := adminUserAt(adminUsersViewData(page.Users, actor.UserID, policy).Users, action, r.URL.EscapedPath())
-	user.ListPath = adminUsersListFrom(r.URL.Query().Get("list"))
+	user.ListPath = adminUsersListFrom(r.FormValue("list"))
 	return user, found
 }
 

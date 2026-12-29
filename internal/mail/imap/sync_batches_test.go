@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 
 	goimap "github.com/emersion/go-imap/v2"
@@ -97,6 +98,26 @@ func TestSyncFolderIncrementalSavesLongGapsInBatches(t *testing.T) {
 	}
 	if result.HighestUID != 1203 || result.TotalFetched != 1202 {
 		t.Fatalf("result = highest %d, fetched %d; want 1203, 1202", result.HighestUID, result.TotalFetched)
+	}
+}
+
+// The newest mail of a large folder comes first, so it can be read while the
+// rest downloads (#223).
+func TestSyncFolderSavesTheNewestBatchFirst(t *testing.T) {
+	client := startBatchTestClient(t, 1203)
+	var batches []string
+	result, err := client.SyncFolder(context.Background(), "inbox", "INBOX", FolderSyncOptions{ChunkSize: 500}, func(messages []storage.SyncMessage) error {
+		batches = append(batches, fmt.Sprintf("%d-%d", messages[0].RemoteUID, messages[len(messages)-1].RemoteUID))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(batches, " "), "704-1203 204-703 1-203"; got != want {
+		t.Fatalf("batches = %s, want %s", got, want)
+	}
+	if result.HighestUID != 1203 || result.TotalFetched != 1203 {
+		t.Fatalf("result = highest %d, fetched %d; want 1203, 1203", result.HighestUID, result.TotalFetched)
 	}
 }
 

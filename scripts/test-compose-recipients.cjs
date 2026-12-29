@@ -23,6 +23,7 @@ const context = vm.createContext({
   _composePendingUploads: () => 0,
   finalizeComposeRecipients: () => true,
   validateComposeOneTimeFrom: () => true,
+  readyComposeMacros: () => true,
   _syncComposeFormEditor() {},
   validateComposeMessageSize: () => true,
   _composeSkipsField: () => false,

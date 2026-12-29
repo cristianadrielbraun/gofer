@@ -80,8 +80,12 @@ type AdministratorUserSummary struct {
 	InvitationState           AdministratorUserInvitationState
 	InvitationExpiresAt       *time.Time
 	InvitationActionReference string
-	CreatedAt                 time.Time
-	LastLoginAt               *time.Time
+	// MailSetupAddress is the mail account a pending person was set up with
+	// at MailSetupAt, and joins by signing in with.
+	MailSetupAddress string
+	MailSetupAt      *time.Time
+	CreatedAt        time.Time
+	LastLoginAt      *time.Time
 	// Health is their latest health snapshot, nil before the first try.
 	Health *AdministratorUserHealth
 }
@@ -349,6 +353,7 @@ type Manager struct {
 	config                     *Config
 	db                         *storage.DB
 	userStorage                atomic.Pointer[storage.AccountRouting]
+	mailLogin                  mailLogin
 	clock                      Clock
 	tokens                     TokenGenerator
 	bucketHashKey              []byte
@@ -405,6 +410,7 @@ func NewManager(config *Config, db *storage.DB, dependencies ...Dependencies) *M
 		)
 	}
 	return &Manager{
+		mailLogin:                  mailLogin{failureTime: mailLoginFailureTime},
 		config:                     config,
 		db:                         db,
 		clock:                      deps.Clock,

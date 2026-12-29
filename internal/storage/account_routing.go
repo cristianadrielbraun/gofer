@@ -148,6 +148,53 @@ func (r *AccountRouting) WithExistingUser(ctx context.Context, userID string, fn
 	return r.withUser(ctx, userID, true, fn)
 }
 
+// AccountOwners are the people with accounts, or who had some, and who aren't
+// being deleted, whether or not they can sign in.
+func (r *AccountRouting) AccountOwners(ctx context.Context) ([]string, error) {
+	rows, err := r.System().Read().QueryContext(ctx, `SELECT u.id FROM users u WHERE u.user_type = 'webmail' AND u.is_admin = 0 AND u.deletion_pending = 0
+		AND EXISTS(SELECT 1 FROM gofer_account_directory d WHERE d.user_id = u.id AND d.state <> 'deleted') ORDER BY u.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list the people with accounts: %w", err)
+	}
+	defer rows.Close()
+	var owners []string
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			return nil, fmt.Errorf("read a person with accounts: %w", err)
+		}
+		owners = append(owners, owner)
+	}
+	return owners, rows.Err()
+}
+
+// ReadAccountOwner reads the store of someone who isn't being deleted, also
+// when they're disabled, for what Gofer itself has to know of their accounts.
+// db only reads. Someone who never had a store has nothing to read. A store
+// nobody has open is read without opening it, so going through everyone's
+// closes none that are in use.
+func (r *AccountRouting) ReadAccountOwner(ctx context.Context, owner string, read func(db *DB) error) error {
+	guard := func() error {
+		var there bool
+		if err := r.System().Read().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND user_type = 'webmail' AND is_admin = 0 AND deletion_pending = 0)`, owner).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			return ErrUserStoreOwner
+		}
+		return nil
+	}
+	if err := guard(); err != nil {
+		return err
+	}
+	if done, err := r.stores.readClosed(ctx, owner, read); err != nil {
+		return err
+	} else if done {
+		return guard()
+	}
+	return r.withRetainedExistingStore(ctx, owner, guard, read)
+}
+
 func (r *AccountRouting) withUser(ctx context.Context, userID string, existing bool, fn func(*DB) error) error {
 	if err := r.requireActiveOwner(ctx, userID); err != nil {
 		return err

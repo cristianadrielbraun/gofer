@@ -52,7 +52,10 @@ type Account struct {
 	ReconnectPending bool
 	// ReconnectNeeds are the logins it still waits for: "mail", "contacts",
 	// "calendar", or "signin" for Gmail and Outlook.
-	ReconnectNeeds      []string
+	ReconnectNeeds []string
+	// MailLogin is set on the account the person signs in to Gofer with, for
+	// their account settings.
+	MailLogin           AccountMailLogin
 	ContactAddressBooks []ContactAddressBook
 	CalendarSources     []AccountCalendarSource
 	// OtherCalendarSources are the account's calendars that aren't synced,
@@ -545,7 +548,15 @@ type ThreadItem struct {
 	Labels            []Label
 	Attachments       []Attachment
 	InternetMessageID string
-	References        string
+	// NormalizedMessageID is the Message-ID the recipients have, without its
+	// brackets. A provider may have given it when sending.
+	NormalizedMessageID string
+	References          string
+	ReceivedAt          time.Time
+	// OtherPart is set for a message of the conversation's part in another
+	// account, when it is split between a mail account and Local folders.
+	// What is done to the whole conversation leaves it alone.
+	OtherPart bool
 	// BodyCached says the body is stored here, and with it the attachments.
 	BodyCached bool
 }

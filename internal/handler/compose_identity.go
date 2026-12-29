@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
+	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
 var errComposeSenderIncomplete = errors.New("incomplete sender choice")
@@ -396,6 +397,42 @@ func replyFrom(account *models.Account, identities []models.Identity, email *mod
 		}
 	}
 	return from
+}
+
+// accountForReply finds which of the user's accounts a reply to email goes
+// out from: the one the mail is in, or nil when it isn't in accounts. Mail in
+// Local folders, which send nothing, is answered from the first account that
+// has its sender's address, or else one in To, then Cc, or that has a
+// catch-all domain (catchAllDomains) it was sent to. Without any, the first
+// account that can send is used, as for a new message.
+func accountForReply(accounts []models.Account, email *models.Email, catchAllDomains func(accountID string) []string) *models.Account {
+	i := slices.IndexFunc(accounts, func(account models.Account) bool { return account.ID == email.AccountID })
+	if i < 0 {
+		return nil
+	}
+	sending := views.SendingAccounts(accounts)
+	if accounts[i].Provider != providers.ProviderLocal || len(sending) == 0 {
+		return &accounts[i]
+	}
+	for _, contact := range slices.Concat([]models.Contact{email.From}, email.To, email.CC) {
+		address := strings.TrimSpace(contact.Email)
+		if address == "" {
+			continue
+		}
+		for j := range sending {
+			if strings.EqualFold(sending[j].Email, address) || slices.ContainsFunc(sending[j].Identities, func(identity models.Identity) bool {
+				return identity.Usable() && strings.EqualFold(identity.Email, address)
+			}) {
+				return &sending[j]
+			}
+		}
+	}
+	for j := range sending {
+		if len(catchAllRecipients(email, catchAllDomains(sending[j].ID))) > 0 {
+			return &sending[j]
+		}
+	}
+	return &sending[0]
 }
 
 // atCatchAllDomain reports whether address is at one of domains.

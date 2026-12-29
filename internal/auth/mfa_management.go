@@ -713,6 +713,7 @@ func (m *Manager) DisableTOTP(ctx context.Context, sessionToken, userAgent strin
 	if err != nil {
 		return nil, fmt.Errorf("validate security settings relying party: %w", err)
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -728,7 +729,7 @@ func (m *Manager) DisableTOTP(ctx context.Context, sessionToken, userAgent strin
 		if err != nil {
 			return err
 		}
-		canDisable, err := canDisableTOTPInTransaction(ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability())
+		canDisable, err := canDisableTOTPInTransaction(ctx, tx, current.UserID, rpID, availability)
 		if err != nil {
 			return err
 		}

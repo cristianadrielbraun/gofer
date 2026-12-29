@@ -80,6 +80,37 @@ func (s *BlobStore) StoreBodyHTML(ctx context.Context, accountID string, localID
 	return p, writeMessageFile(p, data)
 }
 
+// composeMacrosFile holds which pieces of a draft's text are macros, beside
+// the body files they are about.
+const composeMacrosFile = "compose_macros.json"
+
+// StoreComposeMacros saves what a draft keeps about its macros beside its
+// body files. Without data it removes what an earlier save left there.
+func (s *BlobStore) StoreComposeMacros(ctx context.Context, accountID string, localID int64, data []byte) error {
+	dir := s.msgDir(accountID, localID)
+	p := filepath.Join(dir, composeMacrosFile)
+	if len(data) == 0 {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove draft macros: %w", err)
+		}
+		return nil
+	}
+	if err := s.ensureDir(dir); err != nil {
+		return fmt.Errorf("create message dir: %w", err)
+	}
+	return os.WriteFile(p, data, 0600)
+}
+
+// ReadComposeMacros returns what StoreComposeMacros saved beside the body
+// file at bodyPath, or nil when it saved nothing.
+func ReadComposeMacros(bodyPath string) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(bodyPath), composeMacrosFile))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return data, err
+}
+
 func (s *BlobStore) StoreBodyOriginalHTML(ctx context.Context, accountID string, localID int64, data []byte) (string, error) {
 	dir := s.msgDir(accountID, localID)
 	if err := s.ensureDir(dir); err != nil {

@@ -63,7 +63,7 @@ async function testDeferredSave(pane, reset = false, fail = false) {
   const ctx = {
     document: {getElementById: () => form}, URLSearchParams,
     finalizeComposeRecipients: () => true, _composeHasDraftContent: () => true,
-    validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true,
+    validateComposeMessageSize: () => true, validateComposeOneTimeFrom: () => true, readyComposeMacros: () => true,
     _setComposeDraftButtonState() {}, _composeSkipsField() {}, composeOneTimeAddressError() {},
     _composeDraftButton() {}, scheduleComposeAutosave() {}, _composePendingUploads: () => 0,
     composeHasRecipients: () => true, clearTimeout() {},

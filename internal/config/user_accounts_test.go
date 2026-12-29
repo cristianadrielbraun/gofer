@@ -223,3 +223,45 @@ func TestUserAccountStoreExposesInterruptedCreationForRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMailboxOwnerLooksInEveryonesAccounts(t *testing.T) {
+	system, _, accounts := newUserAccountTestStore(t)
+	owner := func(mailbox Mailbox) string {
+		t.Helper()
+		id, err := accounts.MailboxOwner(t.Context(), mailbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	req := secureAccountStoreTestRequest("Bob@example.com")
+	req.Username = "bob.r"
+	if _, err := accounts.CreateAccount(t.Context(), "bob", req); err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		mailbox Mailbox
+		want    string
+	}{
+		"the address":                    {Mailbox{Address: "bob@EXAMPLE.com"}, "bob"},
+		"the mailbox under another name": {Mailbox{Address: "robert@example.com", Username: "bob.r", IMAPHost: req.IMAPHost}, "bob"},
+		"that username elsewhere":        {Mailbox{Address: "robert@example.com", Username: "bob.r", IMAPHost: "imap.example.org"}, ""},
+		"someone else":                   {Mailbox{Address: "sam@example.com", Username: "sam", IMAPHost: req.IMAPHost}, ""},
+	} {
+		if got := owner(test.mailbox); got != test.want {
+			t.Errorf("%s: owner = %q, want %q", name, got, test.want)
+		}
+	}
+	if _, err := system.Write().Exec(`UPDATE users SET status = 'disabled' WHERE id = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := owner(Mailbox{Address: "bob@example.com"}); got != "bob" {
+		t.Fatalf("owner of a disabled person's mailbox = %q", got)
+	}
+	if addresses, err := accounts.MailAddresses(t.Context(), "bob"); err != nil || len(addresses) != 1 || addresses[0] != "Bob@example.com" {
+		t.Fatalf("addresses = %q, %v", addresses, err)
+	}
+	if addresses, err := accounts.MailAddresses(t.Context(), "alice"); err != nil || len(addresses) != 0 {
+		t.Fatalf("addresses of someone without accounts = %q, %v", addresses, err)
+	}
+}

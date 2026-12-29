@@ -323,6 +323,65 @@ func TestComposeSourceRepliesAsAddressedIdentity(t *testing.T) {
 	}
 }
 
+// Local folders have no address, so a reply to mail kept there starts from
+// the account the mail came to or was sent from, not from Local folders,
+// which refuse to send or keep a draft.
+func TestComposeSourceAnswersLocalMailFromAnAccountThatSends(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	identity := seedSalesIdentity(t, db)
+	bodyPath := filepath.Join(t.TempDir(), "body.txt")
+	if err := os.WriteFile(bodyPath, []byte("Hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, insert := range []string{
+		`INSERT INTO accounts (id, user_id, provider, email_address, display_name, username, sort_order) VALUES ('owner-local', 'owner', 'local', '', 'Local folders', '', -1)`,
+		`INSERT INTO accounts (id, user_id, email_address, display_name, username, sort_order) VALUES ('owner-club', 'owner', 'club@example.org', 'Club', 'club', 9)`,
+		`INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('local-mail', 'owner-local', 'Mail', 'Mail', 'custom')`,
+	} {
+		if _, err := db.Write().Exec(insert); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, tc := range []struct {
+		why, from, to, cc string
+		account, identity string
+	}{
+		{"sent to the other account", "buyer@example.com", "club@example.org", "", "owner-club", ""},
+		{"an identity in To before an account in Cc", "buyer@example.com", "SALES@example.com", "club@example.org", "victim-account", identity.ID},
+		{"sent from the other account", "club@example.org", "owner@example.com", "", "owner-club", ""},
+		{"none of the addresses", "buyer@example.com", "list@example.net", "", "victim-account", ""},
+	} {
+		id := int64(i + 1)
+		if _, err := db.Write().Exec(`INSERT INTO messages (id, account_id, internet_message_id, message_id_normalized, thread_id, subject, from_email, body_text_path) VALUES (?1, 'owner-local', '<m' || ?1 || '@example.com>', 'm' || ?1 || '@example.com', 't' || ?1, 'Order', ?2, ?3)`, id, tc.from, bodyPath); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Write().Exec(`INSERT INTO message_folder_state (message_id, folder_id) VALUES (?, 'local-mail')`, id); err != nil {
+			t.Fatal(err)
+		}
+		for kind, address := range map[string]string{"to": tc.to, "cc": tc.cc} {
+			if address == "" {
+				continue
+			}
+			if _, err := db.Write().Exec(`INSERT INTO message_recipients (message_id, kind, email) VALUES (?, ?, ?)`, id, kind, address); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rec := httptest.NewRecorder()
+		h.handleComposeSource(rec, ownerRequest(httptest.NewRequest(http.MethodGet, "/api/compose/source?email_id="+strconv.FormatInt(id, 10), nil)))
+		var source map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&source); err != nil {
+			t.Fatalf("%s: %d %q", tc.why, rec.Code, rec.Body.String())
+		}
+		if source["account_id"] != tc.account || source["identity_id"] != tc.identity {
+			t.Errorf("%s: account %v, identity %v; want %q, %q", tc.why, source["account_id"], source["identity_id"], tc.account, tc.identity)
+		}
+		// A reply-all leaves the answering account's own addresses out.
+		if own, _ := source["own_emails"].([]any); len(own) == 0 {
+			t.Errorf("%s: no own_emails", tc.why)
+		}
+	}
+}
+
 func queuedComposeSend(t *testing.T, h *Handler, db *storage.DB, form url.Values) (storage.OutgoingSend, outgoingMessageSnapshot) {
 	t.Helper()
 	rec := httptest.NewRecorder()

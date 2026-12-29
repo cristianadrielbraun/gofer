@@ -194,6 +194,8 @@ Object.assign(context, {
   _composeSignatureUnedited: () => true,
   _composeCachedSignature: () => ({}),
   _composeInlineImagesToAttachments() {},
+  _composeWithMacroWords: editor => ({ editor, words: [] }),
+  _composeMacrosFromWords() {},
   _applyComposeFormat: (form, format) => switched.push(format),
   _finishComposeFormatSwitch() {},
   updateComposeSendState() {},
@@ -239,6 +241,7 @@ setImmediate(() => {
     _restoreComposeSelection() {},
     _composeInsertHTMLAtSelection: (editor, html) => inserted.push('markup ' + html),
     syncComposeEditor() {},
+    refreshComposeMacros() {},
     uploadComposeSignatureImages() {},
     document: { execCommand: (command, ui, html) => inserted.push(command + ' ' + html) },
   })

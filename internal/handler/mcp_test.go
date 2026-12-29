@@ -531,8 +531,8 @@ func TestMCPTokenChangesShowInSignInActivity(t *testing.T) {
 	}
 }
 
-// Verifying on the Security page leads back only to AI access, the page an
-// app asks to be allowed on, or an administration page.
+// Verifying on the Security page leads back only to AI access, the accounts,
+// the page an app asks to be allowed on, or an administration page.
 func TestSecurityVerificationReturnTo(t *testing.T) {
 	for value, want := range map[string]string{
 		"/settings/advanced":                       "/settings/advanced",
@@ -541,7 +541,9 @@ func TestSecurityVerificationReturnTo(t *testing.T) {
 		"/oauth/authorize":                         "",
 		"https://evil.example/oauth/authorize?x=1": "",
 		"//evil.example/settings/advanced":         "",
-		"/settings/accounts":                       "",
+		"/settings/accounts":                       "/settings/accounts",
+		"/settings/accounts?edit=a-1":              "",
+		"/settings/sync":                           "",
 	} {
 		if got := securityVerificationReturnTo(value); got != want {
 			t.Errorf("securityVerificationReturnTo(%q) = %q, want %q", value, got, want)

@@ -90,7 +90,7 @@ func TestTheDeclaredSettingsKeepTodaysBehaviour(t *testing.T) {
 	}
 	empty := resolve(resolveInput{policies: []Policy{unsavedDefault()}, settings: Settings()})
 	if empty.Bool(MFARequired) || empty.Int(SecurityRetentionDays) != 180 || empty.Bool(OwnProxies) ||
-		strings.Join(empty.Strings(SignInMethods), " ") != "google microsoft oidc passkey password" ||
+		strings.Join(empty.Strings(SignInMethods), " ") != "google mail microsoft oidc passkey password" ||
 		len(empty.Strings(MailAllowedServers)) != 0 || len(empty.Strings(MailAllowedDomains)) != 0 || len(empty.Strings(MailAllowedProviders)) != 0 ||
 		len(empty.Strings(MailDiscoveryOverHTTP)) != 0 || len(empty.Strings(MailUnencryptedServers)) != 0 || len(empty.Strings(MailPrivateServers)) != 0 ||
 		strings.Join(empty.Strings(TranslationProviders), " ") != "google_web_basic" || !empty.Bool(CalendarSubscriptions) || !empty.Bool(WebPush) || empty.Int(MinSyncInterval) != 0 || !empty.Bool(GroupConversations) || empty.String(ThemeMode) != "dark" || empty.String(ThemeStyle) != "classic" ||
@@ -425,6 +425,39 @@ func TestForUserReadsWhatAppliesFromTheDatabase(t *testing.T) {
 	}
 }
 
+// Someone who isn't a person here yet is held to what will apply to them in
+// the group they're put in.
+func TestSomeoneNewHasThePoliciesOfTheirGroup(t *testing.T) {
+	db := newStore(t)
+	ctx := t.Context()
+	create(t, db, "p-field", "Field rules")
+	if _, err := inTx(t, db, func(ctx context.Context, tx *sql.Tx) (any, error) {
+		if _, err := Assign(ctx, tx, "p-field", []Target{{TargetGroup, "g-field"}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		if _, err := SetValues(ctx, tx, "p-field", 1, []ValueChange{{Key: MFARequired.Key, JSON: json.RawMessage(`true`)}, {Key: MailAllowedDomains.Key, JSON: json.RawMessage(`["example.com"]`)}}, "u-admin", monday); err != nil {
+			return nil, err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO directory_group_members (group_id, user_id, added_at) VALUES ('g-field', 'u-ines', CURRENT_TIMESTAMP)`)
+		return nil, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ group, same string }{{"g-field", "u-ines"}, {"", "u-pavel"}} {
+		joining, err := ForUser(ctx, db.Read(), NewPerson(test.group))
+		if err != nil {
+			t.Fatal(err)
+		}
+		member, err := ForUser(ctx, db.Read(), test.same)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if joining.describe() != member.describe() || joining.Bool(MFARequired) != (test.group != "") {
+			t.Fatalf("someone new in %q:\n%s\nsomeone there already:\n%s", test.group, joining.describe(), member.describe())
+		}
+	}
+}
+
 // The three settings that existed before policies keep living where they
 // did: the Default policy reads them there, and they're changed there.
 func TestSettingsThatLiveElsewhereAreReadWhereTheyLive(t *testing.T) {
@@ -574,7 +607,7 @@ func TestSignInMethodsTakeOneOrMoreMethods(t *testing.T) {
 		}
 	}
 	subsets := SignInMethods.Subsets()
-	if len(subsets) != 31 || subsets[len(subsets)-1] != `["google","microsoft","oidc","passkey","password"]` {
+	if len(subsets) != 63 || subsets[len(subsets)-1] != `["google","mail","microsoft","oidc","passkey","password"]` {
 		t.Fatalf("subsets = %d, last %s", len(subsets), subsets[len(subsets)-1])
 	}
 	for _, subset := range subsets {
