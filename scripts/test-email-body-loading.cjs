@@ -15,6 +15,7 @@ function element(...classes) {
   const classNames = new Set(classes)
   return {
     childNodes: [],
+    style: {},
     classList: {
       add: name => classNames.add(name),
       remove: name => classNames.delete(name),
@@ -27,6 +28,7 @@ function element(...classes) {
 }
 
 const navigations = []
+const printedFrames = []
 const loader = element()
 let loaderAttached = true
 loader.remove = () => { loaderAttached = false }
@@ -62,6 +64,7 @@ const context = vm.createContext({
   window: {addEventListener: listen, location: {origin: 'https://example.test'}, matchMedia: () => ({matches: narrow})},
   document: {
     addEventListener: listen,
+    getElementById: () => null,
     querySelectorAll: selector => selector === '[data-email-body-frame]' && frame.isConnected ? [frame] : [],
     querySelector(selector) {
       if (selector === '[data-email-body-frame][data-email-id="7"]') return frame
@@ -70,6 +73,7 @@ const context = vm.createContext({
       return null
     },
     createElement: () => element(),
+    body: {appendChild(child) { printedFrames.push(child) }},
   },
   CustomEvent: class {},
   getEmailBodyBaseTheme: () => 'light',
@@ -268,5 +272,38 @@ bodyReady()
 context.translateEmail('7', translateButton, 'fr')
 assert.equal(navigations.length, requestsBeforeResize + 3, 'a different language starts a new request')
 assert.equal(translateButton.disabled, true)
+
+const previousNavigationCount = navigations.length
+frame.dataset.bodyMode = 'text'
+frame.dataset.translationActive = 'true'
+frame.dataset.translationProvider = 'deepl'
+frame.dataset.translationTargetLanguage = 'tr'
+frame.dataset.remoteLoaded = 'true'
+assert.equal(context.applyEmailBodyTheme(frame), true)
+assert.equal(navigations.length, previousNavigationCount + 1, 'translated TXT requests a new body')
+const translatedText = new URL(navigations.at(-1))
+assert.equal(translatedText.pathname, '/email/7/body/translated')
+assert.equal(translatedText.searchParams.get('mode'), 'text')
+assert.equal(translatedText.searchParams.get('text'), 'large')
+assert.equal(translatedText.searchParams.get('provider'), 'deepl')
+assert.equal(translatedText.searchParams.get('target_language'), 'tr')
+assert.equal(translatedText.searchParams.has('remote'), false, 'TXT suppresses remote images')
+assert.equal(context.applyEmailBodyTheme(frame), false, 'a pending translated TXT URL is reused')
+assert.equal(loading(), true)
+bodyReady()
+assert.equal(loading(), false)
+const withRemote = new URL(translatedText)
+withRemote.searchParams.set('remote', 'true')
+assert.equal(context.setEmailBodyFrameSrc(frame, withRemote), false)
+assert.equal(navigations.length, previousNavigationCount + 1, 'TXT prevents a remote-image reload even when requested')
+
+const printStart = source.indexOf('function printEmail(emailId)')
+const printEnd = source.indexOf('// The source dialog', printStart)
+assert.ok(printStart >= 0 && printEnd > printStart, 'found the print action')
+vm.runInContext(source.slice(printStart, printEnd), context)
+context.printEmail('7')
+const printURL = new URL(printedFrames.at(-1).src, 'https://example.test')
+assert.equal(printURL.searchParams.get('mode'), 'text', 'printing preserves the active TXT style')
+assert.equal(printURL.searchParams.has('remote'), false, 'printing TXT does not request remote content')
 
 console.log('Email body loading tests passed')

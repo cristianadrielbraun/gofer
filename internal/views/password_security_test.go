@@ -355,6 +355,21 @@ func TestPasswordSecuritySettingsRendersFirstTimeTOTPEnrollmentWithoutReplacemen
 	}
 }
 
+// Beside the Privacy card, the block says that the page has more. An
+// administrator's own page has only the block.
+func TestPasswordSecurityVerificationSaysThereIsMore(t *testing.T) {
+	const more = "Verify it’s you to see the rest"
+	for remoteImages, want := range map[string]bool{"ask": true, "": false} {
+		var out bytes.Buffer
+		if err := PasswordSecurityVerification(PasswordSecurityVerificationData{HasTOTP: true, RemoteImages: remoteImages}).Render(t.Context(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if html := out.String(); strings.Contains(html, more) != want || !strings.Contains(html, "Verify it’s you") {
+			t.Errorf("remote images %q: the title says there's more = %v, want %v", remoteImages, !want, want)
+		}
+	}
+}
+
 func TestPasswordSecurityVerificationRendersOnlyAvailableStepUpMethods(t *testing.T) {
 	csrf := strings.Repeat("c", 64)
 	var output bytes.Buffer
@@ -373,7 +388,7 @@ func TestPasswordSecurityVerificationRendersOnlyAvailableStepUpMethods(t *testin
 		`data-security-step-up`, `action="/settings/security/step-up"`,
 		`inputmode="numeric"`, `autocomplete="one-time-code"`,
 		`id="security-totp-code"`, `aria-label="Authenticator app code"`,
-		"has not loaded your security details yet",
+		"other security settings are hidden until you verify",
 		`data-passkey-authentication`, `data-start-path="/settings/security/passkeys/step-up/start"`,
 		`data-finish-path="/settings/security/passkeys/step-up/finish"`, "Verify with a passkey",
 	} {

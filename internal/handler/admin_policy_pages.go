@@ -48,6 +48,8 @@ var adminPolicyChoices = map[string][]adminChoice{
 	policy.MailExport.Key:            adminAllowedChoices,
 	policy.CalendarSubscriptions.Key: adminAllowedChoices,
 	policy.WebPush.Key:               adminAllowedChoices,
+	policy.Jitsi.Key:                 adminAllowedChoices,
+	policy.OwnMeetingServers.Key:     adminAllowedChoices,
 	policy.AIAccess.Key:              adminAllowedChoices,
 	policy.MinSyncInterval.Key:       adminMinSyncIntervalChoices(0, 5, 10, 15, 30),
 	policy.MaxKeepContent.Key: {
@@ -422,6 +424,8 @@ type adminNamedPolicyExtras struct {
 	// why.
 	listTyped string
 	listError string
+	// meetingServer is a meeting server that list's dialog refused.
+	meetingServer *views.MeetingServerForm
 	// twoFactor asks before a change that newly requires two-factor
 	// sign-in of people.
 	twoFactor *views.AdminTwoFactorConfirm
@@ -597,6 +601,11 @@ func (h *Handler) renderNamedPolicy(w http.ResponseWriter, r *http.Request, extr
 			if data.ListDialog, err = h.adminPolicyListDialog(ctx, found, setting, detail.Values, extras.listTyped, extras.listError); err != nil {
 				h.adminPolicyLoadFailed(w, r, err)
 				return
+			}
+			if extras.meetingServer != nil {
+				data.ListDialog.MeetingServer = *extras.meetingServer
+			} else {
+				adminEditMeetingServer(data.ListDialog, r.URL.Query().Get("server"))
 			}
 		} else if _, options := adminOptionSettings[setting.Key]; options {
 			data.Dialog = adminNamedPolicyDialog(ctx, found, setting, values)

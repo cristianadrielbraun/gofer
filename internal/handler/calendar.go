@@ -242,6 +242,7 @@ func calendarViewEvent(ctx context.Context, event storage.CalendarEvent) views.C
 	if response == "" && storage.CalendarSourceMailServer(event.SourceProvider) {
 		response = calendarCachedCalDAVResponse(event)
 	}
+	meeting, meetingLink := calendarMeetingLabel(ctx, event)
 	return views.CalendarEvent{
 		ID:             event.ID,
 		SourceID:       event.SourceID,
@@ -250,7 +251,8 @@ func calendarViewEvent(ctx context.Context, event storage.CalendarEvent) views.C
 		SourceColor:    event.SourceColor,
 		Summary:        event.Summary,
 		Location:       event.Location,
-		Meeting:        calendarMeetingLabel(ctx, event),
+		Meeting:        meeting,
+		MeetingLink:    meetingLink,
 		Status:         event.Status,
 		ResponseStatus: response,
 		AllDay:         event.AllDay,
@@ -343,13 +345,14 @@ func viewsCalendarLocation(uiSettings map[string]string) *time.Location {
 	return time.Local
 }
 
-func calendarMeetingLabel(ctx context.Context, event storage.CalendarEvent) string {
-	joinURL := calendar.MeetingJoinURL(string(calendarOutlookCachedMeetingJSON(event)))
-	switch {
-	case calendar.TeamsJoinURL(joinURL) != "":
-		return i18n.T(ctx, "server.calendar.teams_meeting")
-	case calendar.GoogleMeetJoinURL(joinURL) != "":
-		return i18n.T(ctx, "calendar.meet.title")
+// calendarMeetingLabel names the online meeting service or server an event
+// uses, or is "" without one Gofer knows. link is the meeting's link when
+// the event's location holds it, as it's written there, and "" otherwise.
+func calendarMeetingLabel(ctx context.Context, event storage.CalendarEvent) (name, link string) {
+	if service, ok := calendar.MeetingServiceOf(ctx, calendar.MeetingJoinURL(string(calendarOutlookCachedMeetingJSON(event)))); ok {
+		return service.Name, ""
 	}
-	return ""
+	link = calendar.JitsiLinkIn(ctx, event.Location)
+	service, _ := calendar.MeetingServiceOf(ctx, link)
+	return service.Name, link
 }

@@ -21,7 +21,7 @@ const goferRepositoryURL = "https://github.com/cristianadrielbraun/gofer"
 // whatever the mode or role.
 templ SettingsAboutTab(info buildinfo.Info) {
 	<div class="mt-6 space-y-6" data-settings-about>
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="version" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "about.version.title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">
@@ -74,7 +74,7 @@ templ SettingsAboutTab(info buildinfo.Info) {
 				</a>
 			</div>
 		</div>
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="updates" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "about.updates.title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">
@@ -92,7 +92,7 @@ templ SettingsAboutTab(info buildinfo.Info) {
 }
 
 templ aboutLibraries(bundled, modules []attribution.Library) {
-	<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-about-libraries>
+	<div data-setting-anchor="libraries" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-about-libraries>
 		<div>
 			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "about.libraries.title") }</h3>
 			<p class="text-xs text-muted-foreground leading-relaxed">

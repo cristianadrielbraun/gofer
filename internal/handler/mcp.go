@@ -189,6 +189,7 @@ func (h *Handler) mcpBegin(ctx context.Context, req *mcp.CallToolRequest, scope 
 		return ctx, "", errors.New("the token's user no longer exists")
 	}
 	ctx = goferauth.ContextWithUser(ctx, user)
+	ctx = h.contextWithMeetings(ctx, user.ID)
 	if req.Params != nil {
 		name, _ := info.Extra["token_name"].(string)
 		log.Printf("mcp: %s by token %q (%v)", req.Params.Name, name, info.Extra["token_id"])

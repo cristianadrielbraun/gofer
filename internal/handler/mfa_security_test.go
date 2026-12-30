@@ -556,7 +556,7 @@ func TestSecuritySettingsStaleSessionRequiresTOTPVerification(t *testing.T) {
 	}
 	page := getSecuritySettings(t, stack, sessionCookie)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Verify it’s you") ||
-		!strings.Contains(page.Body.String(), "has not loaded your security details yet") {
+		!strings.Contains(page.Body.String(), "other security settings are hidden until you verify") {
 		t.Fatalf("stale security page = %d %q", page.Code, page.Body.String())
 	}
 	for _, forbidden := range []string{

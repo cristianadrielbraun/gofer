@@ -38,7 +38,9 @@ templ MailCalendarFooter(emailID string, events []MailCalendarEventData) {
 							</p>
 						}
 						if event.Location != "" && event.Location != event.JoinURL {
-							<p>{ event.Location }</p>
+							<p>
+								@linkedText(event.Location)
+							</p>
 						}
 						if event.Status != "" {
 							<p class="font-medium text-ink" role="status">{ event.Status }</p>

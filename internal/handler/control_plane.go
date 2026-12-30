@@ -113,6 +113,7 @@ func (h *Handler) registerConsoleRoutes(adminRoute adminRouteFunc) {
 	adminRoute("GET "+views.AdminLabelsPath+"/{$}", authz.DiagnosticsRead, h.handleAdminLabels)
 	adminRoute("GET "+views.AdminOperationsPath, authz.DiagnosticsRead, h.handleAdminOperations)
 	adminRoute("GET "+views.AdminOperationsPath+"/{$}", authz.DiagnosticsRead, h.handleAdminOperations)
+	adminRoute("GET "+views.AdminSearchPath, authz.OverviewRead, h.handleAdminSearch)
 	h.registerOldAdminAddresses(adminRoute)
 	adminRoute("GET /admin/users", authz.UsersRead, h.handleAdminUsers)
 	adminRoute("GET "+views.AdminOverviewPath, authz.OverviewRead, h.handleAdminOverview)

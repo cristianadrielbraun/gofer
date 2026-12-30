@@ -23,6 +23,7 @@ import (
 
 type mailCalendarEvent struct {
 	UID, Method, Summary, Location, Organizer, OrganizerName, Reply, JoinURL string
+	Description                                                              string
 	From                                                                     string // The email's sender.
 	Start, End, Recurrence                                                   *time.Time
 	Modified                                                                 *time.Time // LAST-MODIFIED, or else DTSTAMP
@@ -39,6 +40,9 @@ func mailCalendarCard(ctx context.Context, item mailCalendarEvent, location *tim
 	data := views.MailCalendarEventData{Summary: item.Summary, Location: item.Location, Organizer: item.Organizer, OrganizerName: item.OrganizerName, Status: item.Reply, JoinURL: item.JoinURL, Kind: i18n.T(ctx, "server.msg.event")}
 	if data.Summary == "" {
 		data.Summary = i18n.T(ctx, "server.msg.untitled_event")
+	}
+	if data.JoinURL == "" {
+		data.JoinURL = calendar.EventMeetingURL(ctx, "{}", item.Location, item.Description)
 	}
 	switch item.Method {
 	case "REQUEST":
@@ -257,6 +261,7 @@ func mailCalendarEvents(raw []byte, accountEmail string, location *time.Location
 				}
 			}
 			description, _ := props.Text("DESCRIPTION")
+			item.Description = description
 			item.JoinURL = calendar.MeetingJoinURLWithDescription("{}", item.Location+"\n"+description)
 			if item.JoinURL == "" {
 				for _, name := range []string{"X-GOOGLE-CONFERENCE", "X-MICROSOFT-SKYPETEAMSMEETINGURL", "URL"} {
@@ -541,7 +546,7 @@ func mailCalendarEventCard(ctx context.Context, item mailCalendarEvent, event st
 			current.WallStart, current.WallEnd = "", ""
 			card = mailCalendarCard(ctx, current, location)
 			card.EventID = event.ID
-			if link := calendar.MeetingJoinURLWithDescription(event.OnlineMeetingJSON, event.Description); link != "" && !current.Cancelled {
+			if link := calendar.EventMeetingURL(ctx, event.OnlineMeetingJSON, event.Location, event.Description); link != "" && !current.Cancelled {
 				card.JoinURL = link
 			}
 		}

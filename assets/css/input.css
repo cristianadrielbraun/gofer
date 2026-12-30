@@ -5889,7 +5889,12 @@ body:has(> #app-shell) {
 /* The cycle button shows the icon for the style currently applied. */
 .email-body-mode-cycle[data-email-body-mode="dark"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="dark"]),
 .email-body-mode-cycle[data-email-body-mode="light"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="light"]),
-.email-body-mode-cycle[data-email-body-mode="original"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="original"]) {
+.email-body-mode-cycle[data-email-body-mode="original"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="original"]),
+.email-body-mode-cycle[data-email-body-mode="text"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="text"]) {
+  display: none;
+}
+
+[data-email-text-only] [data-remote-content-banner] {
   display: none;
 }
 
@@ -7513,6 +7518,98 @@ body:has(> #app-shell) {
   .compose-dialog-content [data-compose-toolbar] button:not([data-slot="dropdown-menu-item"]) svg {
     width: 1.25rem;
     height: 1.25rem;
+  }
+}
+
+/* === SETTINGS SEARCH ===
+   What was typed stands out in each result, and the setting a result opens
+   is marked for a moment (settings-search.js, MARK_MS). */
+
+[data-settings-search-results] mark {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--sidebar-primary) 28%, transparent);
+  color: inherit;
+}
+
+/* The admin console's sidebar has the colors of its pages, so its search does
+   too. */
+[data-management-shell] [data-settings-search-root] {
+  --sidebar-foreground: var(--muted-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-primary: var(--primary);
+}
+
+/* The field's ring is as thin as the other inputs'. */
+[data-settings-search-root] [data-slot="input-group"]:has([data-settings-search-input]:focus-visible) {
+  --tw-ring-shadow: 0 0 0 var(--ring-width) var(--tw-ring-color, currentcolor);
+}
+
+@keyframes setting-found {
+  0%, 60% {
+    border-color: color-mix(in oklab, var(--ring) 75%, transparent);
+    background-color: color-mix(in oklab, var(--ring) 10%, transparent);
+  }
+
+  100% {
+    border-color: transparent;
+    background-color: transparent;
+  }
+}
+
+[data-setting-anchor] {
+  scroll-margin-block: 1rem;
+}
+
+[data-setting-anchor]:not(button):focus {
+  outline: none;
+}
+
+/* A row's own box starts at the line above it. The mark is drawn over the
+   row instead, as far from its text at the top as at the bottom, so that it
+   sits between the two lines. --setting-found-top is the space the row keeps
+   under its line (settings-search.js). */
+[data-setting-found]:not(.settings-card, section, button, [data-security-step-up]) {
+  position: relative;
+}
+
+[data-setting-found]:not(.settings-card, section, button, [data-security-step-up])::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--setting-found-top, 0px) - 10px) -10px -10px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  animation: setting-found 2.6s ease-out;
+}
+
+/* The rows of a card in the console fill it, so there the mark stays inside
+   them. */
+[data-management-shell] [data-setting-found]:not(.settings-card, section, button, [data-security-step-up])::after {
+  inset: 4px;
+}
+
+/* A whole card is marked around it, and so is what stands in for a setting. */
+[data-setting-found]:is(.settings-card, section, button, [data-security-step-up]) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  animation: setting-card-found 2.6s ease-out;
+}
+
+/* The section is still loading: the mark waits before it fades. */
+[data-setting-found="loading"],
+[data-setting-found="loading"]::after {
+  animation-play-state: paused !important;
+}
+
+@keyframes setting-card-found {
+  0%, 60% {
+    outline-color: color-mix(in oklab, var(--ring) 75%, transparent);
+  }
+
+  100% {
+    outline-color: transparent;
   }
 }
 

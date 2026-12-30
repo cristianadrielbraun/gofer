@@ -1,6 +1,7 @@
 package views
 
 import (
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/utils"
 	"github.com/cristianadrielbraun/gofer/components/button"
@@ -14,6 +15,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/combobox"
 	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
 	"github.com/cristianadrielbraun/gofer/components/timefield"
+	"slices"
 	"strconv"
 )
 
@@ -207,11 +209,7 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 						<template data-calendar-meet-checking>
 							@CalendarTeamsOption(CalendarTeamsData{State:"checking",Provider:"gmail"})
 						</template>
-						<div id="calendar-teams-options" data-calendar-teams-options data-calendar-teams-state={data.TeamsState} data-calendar-teams-source={data.SourceID} hx-get="/api/calendar/meeting-options" hx-trigger="calendar-teams-source-changed" hx-include="closest form" hx-vals={calendarTeamsEventParams(data)} hx-params="source_id,event_id,edit_scope" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
-							if data.TeamsState != "" && len(data.Sources) > 0 && (data.Sources[0].Provider == "outlook" || data.Sources[0].Provider == "gmail") {
-								@CalendarTeamsOption(CalendarTeamsData{State:data.TeamsState,SourceID:data.SourceID,Provider:data.Sources[0].Provider,JoinURL:data.MeetingJoinURL,EventID:data.EventID,Replaceable:data.TeamsReplaceDelete != "",Series:data.EditSeries})
-							}
-						</div>
+						@calendarMeetingRow(data)
 						@calendarDialogRow(icon.TextAlignStart(icon.Props{Class: "size-4"}), "pt-2.5") {
 							@CalendarDescriptionEditor(data)
 						}
@@ -239,6 +237,108 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 			</form>
 		}
 	}
+}
+
+// calendarMeetingRow chooses the event's online meeting: none, or one of the
+// services it can use, which app.js lists again when the calendar changes.
+// Under the dropdown is what the calendar's own service shows, such as its
+// link.
+//
+// A room on one of the person's servers is only a link in the event's
+// location, so the row reads it from there; it works in any calendar.
+templ calendarMeetingRow(data CalendarCreateData) {
+	{{
+		meeting := CalendarTeamsData{State: data.TeamsState, SourceID: data.SourceID, JoinURL: data.MeetingJoinURL, EventID: data.EventID, Replaceable: data.TeamsReplaceDelete != "", Series: data.EditSeries}
+		for _, source := range data.Sources {
+			if source.ID == data.SourceID || len(data.Sources) == 1 {
+				meeting.Provider = source.Provider
+			}
+		}
+		service, hasOwn := calendarOwnMeetingService(meeting.Provider)
+		none, chosen := i18n.T(ctx, "calendar.create.no_online_meeting"), "none"
+		if hasOwn && meeting.State == "existing" {
+			chosen = service.ID
+		}
+		// The choices are the servers offered, by address, and the one the
+		// event already has a room on when that isn't one of them.
+		known, servers := calendarMeetingServers(ctx)
+		offersServers, room := len(servers) > 0, ""
+		if chosen == "none" && (hasOwn || offersServers) {
+			if room = calendar.JitsiLinkIn(ctx, data.Location); room != "" {
+				server, _ := calendar.MeetingServerOf(ctx, room)
+				if !slices.Contains(servers, server) {
+					servers = append(servers, server)
+				}
+				chosen = server.Address
+			}
+		}
+	}}
+	<div
+		data-calendar-meeting-row
+		data-calendar-meeting-servers={ templ.JSONString(known) }
+		hidden?={ !hasOwn && !offersServers }
+	>
+		@calendarDialogRow(icon.Video(icon.Props{Class: "size-4"}), "pt-2.5") {
+			<div data-calendar-meeting-choice hidden?={ hasOwn && meeting.fixedMeeting() }>
+				@label.Label(label.Props{For: "calendar-create-meeting", Class: "sr-only"}) {
+					{ i18n.T(ctx, "calendar.create.online_meeting") }
+				}
+				// The dropdown has no field name: the server reads what each
+				// service fills in, not the choice.
+				@selectcomp.Select(selectcomp.Props{DefaultValue: chosen, InputAttributes: templ.Attributes{"data-calendar-meeting-input": ""}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-create-meeting"}) {
+						@selectcomp.Value() {
+							if chosen == "none" {
+								{ none }
+							} else if room == "" {
+								{ service.Name }
+							} else {
+								for _, server := range servers {
+									if server.Address == chosen {
+										{ server.Name }
+									}
+								}
+							}
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: "none"}) {
+							{ none }
+						}
+						if hasOwn {
+							@selectcomp.Item(selectcomp.ItemProps{Value: service.ID, Disabled: chosen != service.ID}) {
+								{ service.Name }
+							}
+						}
+						for _, server := range servers {
+							@selectcomp.Item(selectcomp.ItemProps{Value: server.Address}) {
+								{ server.Name }
+							}
+						}
+					}
+				}
+				<div data-calendar-room-link hidden?={ room == "" } class="mt-2 flex min-w-0 items-center gap-2">
+					<a
+						data-calendar-room-url
+						if room != "" {
+							href={ templ.SafeURL(room) }
+						}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="min-w-0 break-all text-sm underline underline-offset-4"
+					>{ room }</a>
+					@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"data-on-click": onAction("copyCalendarRoomLink", actionElement)}}) {
+						{ i18n.T(ctx, "calendar.meet.copy_link") }
+					}
+				</div>
+			</div>
+			<div id="calendar-teams-options" data-calendar-teams-options data-calendar-teams-state={ data.TeamsState } data-calendar-teams-source={ data.SourceID } hx-get="/api/calendar/meeting-options" hx-trigger="calendar-teams-source-changed" hx-include="closest form" hx-vals={ calendarTeamsEventParams(data) } hx-params="source_id,event_id,edit_scope" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+				if data.TeamsState != "" && hasOwn {
+					@CalendarTeamsOption(meeting)
+				}
+			</div>
+		}
+	</div>
 }
 
 // calendarCreateDateTimeLine renders one "Starts"/"Ends" line. The time field

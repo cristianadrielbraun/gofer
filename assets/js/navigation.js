@@ -273,7 +273,8 @@
     var content = template("app-navigation-" + destination.mode + "-" + (destination.mode === "settings" ? destination.tab : view(destination.mode)))
     if (!main || !sidebar || !content) return false
     if (destination.mode === "settings") {
-      replaceAppPaneContents(sidebar, template("app-navigation-settings-sidebar").querySelector("aside"), false)
+      // Between two sections the sidebar stays, with what's typed in its search.
+      if (!sidebar.hasAttribute("data-settings-sidebar")) replaceAppPaneContents(sidebar, template("app-navigation-settings-sidebar").querySelector("aside"), false)
       main.className = "flex flex-1 min-h-0 min-w-0 overflow-hidden"
       main.removeAttribute("data-mail-pane-layout")
       main.replaceChildren(content.cloneNode(true))

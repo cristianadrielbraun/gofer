@@ -4451,32 +4451,6 @@ func (db *DB) GetProviderFolderMessageCount(ctx context.Context, accountID, fold
 	return count, err
 }
 
-func (db *DB) HasProviderFolderMessagesMissingSender(ctx context.Context, accountID, folderID string) (bool, error) {
-	accountID = strings.TrimSpace(accountID)
-	folderID = strings.TrimSpace(folderID)
-	if accountID == "" || folderID == "" {
-		return false, nil
-	}
-	var exists int
-	err := db.Read().QueryRowContext(ctx, `
-		SELECT 1
-		FROM message_folder_state mfs
-		JOIN messages m ON m.id = mfs.message_id
-		WHERE mfs.folder_id = ?
-		  AND mfs.is_deleted = 0
-		  AND m.account_id = ?
-		  AND COALESCE(mfs.remote_message_id, '') != ''
-		  AND trim(COALESCE(m.from_email, '')) = ''
-		LIMIT 1`, folderID, accountID).Scan(&exists)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return exists == 1, nil
-}
-
 func (db *DB) ClearProviderFolderCountDrift(ctx context.Context, folderID string) error {
 	folderID = strings.TrimSpace(folderID)
 	if folderID == "" {
@@ -6267,6 +6241,9 @@ func (db *DB) GetThreadMessages(ctx context.Context, accountID, threadID string)
 	return db.getThreadMessages(ctx, accountID, threadID, "")
 }
 
+// GetThreadMessagesForUser lists a conversation of the user's as the reading
+// pane shows it, oldest first. Messages that are only in a shared mailbox the
+// user turned off are left out.
 func (db *DB) GetThreadMessagesForUser(ctx context.Context, accountID, threadID, userID string) ([]models.ThreadItem, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -6287,14 +6264,13 @@ func (db *DB) getThreadMessages(ctx context.Context, accountID, threadID, userID
 		        COALESCE((SELECT is_read FROM message_folder_state WHERE message_id = m.id LIMIT 1), 1),
 		        COALESCE((SELECT is_starred FROM message_folder_state WHERE message_id = m.id LIMIT 1), 0),
 		        COALESCE((SELECT MAX(is_draft) FROM message_folder_state WHERE message_id = m.id AND is_deleted = 0), 0),
-		        CASE WHEN ` + sharedMailboxOnSQL("place") + ` THEN place.name ELSE '' END,
-		        place.id, ` + effectiveFolderRoleSQL("place") + `, place.shared_mailbox != '',
+		        place.name, place.id, ` + effectiveFolderRoleSQL("place") + `, place.shared_mailbox != '',
 		        m.internet_message_id, m.message_id_normalized, m."references", m.body_text_path,
 		        COALESCE((SELECT ` + flagColorSQL("mfs", "a.provider") + ` FROM message_folder_state mfs WHERE mfs.message_id = m.id AND mfs.is_deleted = 0 LIMIT 1), 0)
 		 FROM messages m
 		 JOIN accounts a ON m.account_id = a.id
 		 JOIN folders place ON place.id = ` + threadItemFolderSQL("m") + `
-		 WHERE m.account_id = ? AND m.thread_id = ?`
+		 WHERE m.account_id = ? AND m.thread_id = ? AND ` + sharedMailboxOnSQL("place")
 	args := []any{accountID, threadID}
 	if userID != "" {
 		query += ` AND a.user_id = ? AND COALESCE(a.is_deleting, 0) = 0`
@@ -6544,8 +6520,14 @@ func (db *DB) getEmailByID(ctx context.Context, id, userID string) (*models.Emai
 			`SELECT COUNT(DISTINCT m.id), COALESCE(MIN(mfs.is_read), 1)
 			 FROM messages m
 			 JOIN message_folder_state mfs ON m.id = mfs.message_id
-			 WHERE m.account_id = ? AND m.thread_id = ? AND mfs.is_deleted = 0`, accountID, email.ThreadID,
+			 JOIN folders f ON f.id = mfs.folder_id
+			 WHERE m.account_id = ? AND m.thread_id = ? AND mfs.is_deleted = 0 AND `+sharedMailboxOnSQL("f")+`
+			   AND EXISTS (SELECT 1 FROM message_folder_state own JOIN folders own_folder ON own_folder.id = own.folder_id
+			               WHERE own.message_id = ? AND own.is_deleted = 0 AND `+sharedMailboxOnSQL("own_folder")+`)`, accountID, email.ThreadID, msgID,
 		).Scan(&threadCount, &threadIsRead); err == nil {
+			// A message that is only in a turned-off shared mailbox stands
+			// alone, as in lists (visibleConversationCountSQL).
+			threadCount = max(threadCount, 1)
 			email.ThreadCount = threadCount
 			if threadCount > 1 {
 				email.IsRead = threadIsRead == 1
@@ -6796,7 +6778,8 @@ func listThreadCountSQL(filters models.EmailFilters, alias, rowCount string) str
 	if filters.ByMessage {
 		return rowCount
 	}
-	return conversationCountSQL(alias+".account_id", alias+".thread_id")
+	account, thread := alias+".account_id", alias+".thread_id"
+	return visibleConversationCountSQL(account, thread, alias+".folder_id", conversationCountSQL(account, thread))
 }
 
 // filteredListSQL is the general query behind filtered and sorted lists, up
@@ -7595,7 +7578,7 @@ func (db *DB) IsBodyFetchedInternal(ctx context.Context, messageID int64) bool {
 }
 
 func (db *DB) GetEmailBody(ctx context.Context, id string) ([]byte, error) {
-	return db.getEmailBody(ctx, id, "")
+	return db.getEmailBody(ctx, id, "", false)
 }
 
 func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byte, error) {
@@ -7603,10 +7586,20 @@ func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byt
 	if userID == "" {
 		return nil, nil
 	}
-	return db.getEmailBody(ctx, id, userID)
+	return db.getEmailBody(ctx, id, userID, false)
 }
 
-func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, error) {
+// GetEmailTextViewForUser returns a saved message as plain text, escaped for the
+// body frame (mailmessage.TextForReading). A saved message without any text is
+// empty; one whose body isn't saved, or that isn't the user's, is nil.
+func (db *DB) GetEmailTextViewForUser(ctx context.Context, id, userID string) ([]byte, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, nil
+	}
+	return db.getEmailBody(ctx, id, userID, true)
+}
+
+func (db *DB) getEmailBody(ctx context.Context, id, userID string, textOnly bool) ([]byte, error) {
 	msgID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return nil, nil
@@ -7631,12 +7624,33 @@ func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, erro
 		return nil, fmt.Errorf("query body paths: %w", err)
 	}
 
-	if bodyHTMLPath.Valid && bodyHTMLPath.String != "" {
-		data, err := store.ReadMessageFile(bodyHTMLPath.String)
+	hasText := bodyTextPath.Valid && bodyTextPath.String != ""
+	hasHTML := bodyHTMLPath.Valid && bodyHTMLPath.String != ""
+	var plain, rich []byte
+	if textOnly && hasText {
+		plain, err = store.ReadMessageFile(bodyTextPath.String)
 		if err != nil {
+			return nil, fmt.Errorf("read text body: %w", err)
+		}
+	}
+	if hasHTML {
+		rich, err = store.ReadMessageFile(bodyHTMLPath.String)
+		if err != nil {
+			if textOnly && strings.TrimSpace(string(plain)) != "" {
+				return mailmessage.TextForReading(string(plain), nil), nil
+			}
 			return nil, fmt.Errorf("read html body: %w", err)
 		}
-		return data, nil
+		if !textOnly {
+			return rich, nil
+		}
+	}
+	if textOnly && (hasText || hasHTML) {
+		body := mailmessage.TextForReading(string(plain), rich)
+		if body == nil {
+			return []byte{}, nil
+		}
+		return body, nil
 	}
 
 	if bodyTextPath.Valid && bodyTextPath.String != "" {
@@ -8636,6 +8650,10 @@ func (db *DB) getThreadMutationInfos(ctx context.Context, accountID, threadID, f
 	if strings.TrimSpace(folderPredicate) != "" {
 		query += ` AND (` + folderPredicate + `)`
 		args = append(args, folderArgs...)
+	} else {
+		// What is done to the whole conversation leaves out what it doesn't
+		// show: mail in a shared mailbox the user turned off.
+		query += ` AND ` + sharedMailboxOnSQL("f")
 	}
 	query += ` ORDER BY m.date_received ASC, m.id ASC`
 

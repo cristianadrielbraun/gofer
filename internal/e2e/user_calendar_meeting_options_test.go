@@ -87,11 +87,11 @@ func TestUserCalendarMeetingOptionsHTTPNativeCapabilitiesAndIsolation(t *testing
 							}
 							continue
 						}
-						title := "Teams meeting"
+						field := `name="teams_meeting"`
 						if provider == "gmail" {
-							title = "Google Meet meeting"
+							field = `name="google_meet_meeting"`
 						}
-						if !strings.Contains(r.Body.String(), title) || !strings.Contains(r.Body.String(), `data-calendar-teams-available="true"`) {
+						if !strings.Contains(r.Body.String(), field) || !strings.Contains(r.Body.String(), `data-calendar-teams-available="true"`) {
 							t.Fatal("native capability missing", r.Body.String())
 						}
 					}

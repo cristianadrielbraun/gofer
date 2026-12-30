@@ -710,6 +710,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/mailbox-size", h.handleMailboxSize)
 	mux.HandleFunc("GET /settings", h.handleSettings)
 	mux.HandleFunc("GET /settings/{tab}", h.handleSettingsTab)
+	mux.HandleFunc("GET "+views.SettingsSearchPath, h.handleSettingsSearch)
 	mux.HandleFunc("POST /api/settings/about/update-check", h.handleAboutUpdateCheck)
 	mux.HandleFunc("GET /settings/about/licenses", h.handleAboutLicenses)
 	h.registerSecuritySettingsRoutes(func(pattern string, handler http.HandlerFunc) {
@@ -741,6 +742,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pattern, handler)
 	})
 	mux.HandleFunc("PATCH /api/settings/ui", h.handleSaveUISettings)
+	h.registerMeetingServerRoutes(func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, handler) })
 	mux.HandleFunc("POST /api/settings/conversations/regroup", h.handleRegroupConversations)
 	mux.HandleFunc("POST /api/settings/theme-colors.css", h.handleThemeColorsCSS)
 	mux.HandleFunc("POST /api/settings/custom-theme.css", h.handleCustomThemeCSS)
@@ -975,6 +977,11 @@ func (h *Handler) handleEmailPartial(w http.ResponseWriter, r *http.Request) {
 			thread, err = h.db.GetSplitConversationForUser(ctx, email.AccountID, email.ThreadID, userID)
 			if err != nil {
 				return nil, err
+			}
+			// A message the conversation leaves out, as it is only in a shared
+			// mailbox that is turned off, opens on its own.
+			if email.ThreadCount <= 1 && !slices.ContainsFunc(thread, func(item models.ThreadItem) bool { return item.ID == email.ID }) {
+				thread = nil
 			}
 			repaired := false
 			for _, item := range thread {
@@ -2100,8 +2107,10 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	bg := r.URL.Query().Get("bg")
 	fg := r.URL.Query().Get("fg")
 	link := r.URL.Query().Get("link")
-	original := r.URL.Query().Get("mode") == "original"
-	loadRemote := r.URL.Query().Get("remote") == "true"
+	mode := r.URL.Query().Get("mode")
+	original := mode == "original"
+	textOnly := mode == "text"
+	loadRemote := !textOnly && r.URL.Query().Get("remote") == "true"
 	var body []byte
 	// A failed download is kept so that, when nothing is saved either, the
 	// reading pane is told why. A bare 404 would leave it waiting for a body
@@ -2125,7 +2134,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 				fetchErr = err
 			} else if parsed != nil {
 				parsedNow = true
-				if original {
+				if textOnly {
+					body = message.TextForReading(parsed.TextBody, parsed.HTMLBody)
+				} else if original {
 					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
 					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
@@ -2146,7 +2157,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			body, err = h.originalBodyFromStoredMessage(ctx, emailID, msgID, userID)
 		}
 		if err == nil && body == nil {
-			body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			if textOnly {
+				body, err = h.db.GetEmailTextViewForUser(ctx, emailID, userID)
+			} else {
+				body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			}
 		}
 		if err != nil || body == nil {
 			switch {
@@ -2162,17 +2177,24 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	alwaysRemote := h.db.ShowsRemoteContentForUser(ctx, msgID, userID)
+	alwaysRemote := !textOnly && h.db.ShowsRemoteContentForUser(ctx, msgID, userID)
 
 	h.messageOpened(ctx, userID, msgID)
 
-	body, remoteScript := h.bodyRemoteContent(ctx, body, userID, msgID, loadRemote || alwaysRemote, alwaysRemote)
+	var remoteScript []byte
+	if !textOnly {
+		body, remoteScript = h.bodyRemoteContent(ctx, body, userID, msgID, loadRemote || alwaysRemote, alwaysRemote)
+	}
 	body = message.MarkThreadQuote(body, threadQuoteSources(ctx, h.db, emailID, userID))
-	body = h.signMessageFileLinks(r.Context(), body, userID, msgID)
+	if !textOnly {
+		body = h.signMessageFileLinks(r.Context(), body, userID, msgID)
+	}
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	if !textOnly {
+		doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	}
 	if emailBodyPrinting(r) {
 		doc = h.printBodyDocument(ctx, w, userID, emailID, doc, nonce)
 	}
@@ -4223,6 +4245,28 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 	views.SettingsLayout(displayAccounts, syncSettings, "accounts", uiSettings, signatureData).Render(ctx, w)
 }
 
+// handleSettingsSearch sends the settings the person has, for the search
+// field in the Settings sidebar.
+func (h *Handler) handleSettingsSearch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	scope := views.SettingsSearchScope{
+		SignIn:            h.auth != nil && h.auth.IsEnabled(),
+		OwnerMailSecurity: h.ownerManagesMailSecurity(),
+	}
+	if store := h.proxyStore(); store != nil && !scope.OwnerMailSecurity {
+		allowed, err := store.PeopleMayAddOutboundProxiesFor(ctx, h.userID(ctx))
+		if err != nil {
+			log.Printf("read the proxy policy for settings search: %v", err)
+			http.Error(w, i18n.T(ctx, "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
+		}
+		scope.OwnProxies = allowed
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = views.SettingsSearchResults(scope).Render(ctx, w)
+}
+
 func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {
 	tab := r.PathValue("tab")
 	if tab != "accounts" && tab != "sync" && tab != "rules" && tab != "operations" && tab != "contacts" && tab != "appearance" && tab != "regional" && tab != "compose-display" && tab != "security" && tab != "advanced" && tab != "export-import" && tab != "about" {
@@ -4897,6 +4941,9 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	normalizeFontSettings(updates)
 	normalizeTextWeightSettings(updates)
 	normalizeSubjectThreadingSettings(updates)
+	// The page sends the meeting servers as it loaded them. Only their
+	// dialogs change them, so an older page never brings back a removed one.
+	delete(updates, calendar.MeetingServersSetting)
 
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {

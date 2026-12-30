@@ -73,7 +73,8 @@ type CalendarEvent struct {
 	SourceColor    string
 	Summary        string
 	Location       string
-	Meeting        string // "Google Meet meeting" or "Microsoft Teams meeting", if any
+	Meeting        string // The online meeting's service, such as "Google Meet", if any
+	MeetingLink    string // The meeting's link as Location holds it, if it does
 	Status         string
 	ResponseStatus string
 	AllDay         bool
@@ -353,9 +354,12 @@ func calendarEventMeta(event CalendarEvent) string {
 	source := strings.TrimSpace(event.SourceName)
 	location := strings.TrimSpace(event.Location)
 	// Outlook puts "Microsoft Teams Meeting" in the location itself; Google
-	// leaves it empty, so name the meeting there instead.
+	// leaves it empty, so name the meeting there instead. A link that is in
+	// the location gives way to its service's name, which says as much.
 	if location == "" {
 		location = event.Meeting
+	} else if event.MeetingLink != "" {
+		location = strings.Replace(location, event.MeetingLink, event.Meeting, 1)
 	}
 	if source == "" {
 		return location

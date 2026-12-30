@@ -40,7 +40,9 @@ func (h *Handler) mcpAccessAudit(r *http.Request, kind auth.AuthEventType) stora
 func (h *Handler) registerMCPSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/mcp", h.handleMCPSettingsPanel)
 	mux.HandleFunc("POST "+mcpTokensPath, h.handleCreateMCPToken)
+	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}", h.handleUpdateMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}/revoke", h.handleRevokeMCPToken)
+	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}/remove", h.handleRemoveMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/grants/{id}/revoke", h.handleRevokeMCPGrant)
 }
 
@@ -119,12 +121,17 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 		if t.Kind != "personal" {
 			continue
 		}
-		data.Tokens = append(data.Tokens, views.MCPTokenRow{
+		row := views.MCPTokenRow{
 			ID: t.ID, Name: t.Name, Hint: t.Hint, Scopes: t.Scopes,
 			RevokeCSRF: auth.CSRFToken(r.Context(), http.MethodPost, "/api/settings/mcp/tokens/"+t.ID+"/revoke"), Mailboxes: h.mcpMailboxLabels(r.Context(), userID, t.Mailboxes), Kind: t.Kind,
 			CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt,
 			Revoked: t.RevokedAt != nil || t.SignedOut, Expired: t.RevokedAt == nil && !t.SignedOut && !t.Active(now),
-		})
+			EditCSRF:      auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath+"/"+t.ID),
+			RemoveCSRF:    auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath+"/"+t.ID+"/remove"),
+			EditMailboxes: mcpWithRemovedMailboxes(r.Context(), mailboxes, t.Mailboxes),
+			Edit:          views.MCPTokenForm{Name: t.Name, Scopes: append([]string{}, t.Scopes...), Mailboxes: t.Mailboxes},
+		}
+		data.Tokens = append(data.Tokens, row)
 	}
 	grants, err := h.db.ListOAuthGrants(r.Context(), h.userID(r.Context()))
 	if err != nil {
@@ -192,6 +199,20 @@ func (h *Handler) mcpRefused(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// mcpTokenFormProblem says what to fix in a token's name or in what it may
+// do, "" for nothing.
+func mcpTokenFormProblem(ctx context.Context, name string, scopes []string) string {
+	switch {
+	case name == "":
+		return i18n.T(ctx, "settings.mcp.name_required")
+	case len(name) > 80:
+		return i18n.T(ctx, "settings.mcp.name_too_long")
+	case len(scopes) == 0:
+		return i18n.T(ctx, "settings.mcp.scope_required")
+	}
+	return ""
+}
+
 func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	if h.mcpRefused(w, r) {
 		return
@@ -207,15 +228,12 @@ func (h *Handler) handleCreateMCPToken(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case h.mcpNeedsVerification(r):
 		// The panel rendered below asks to verify first.
-	case name == "":
-		failure = i18n.T(r.Context(), "settings.mcp.name_required")
-	case len(name) > 80:
-		failure = i18n.T(r.Context(), "settings.mcp.name_too_long")
-	case len(scopes) == 0:
-		failure = i18n.T(r.Context(), "settings.mcp.scope_required")
 	default:
+		if failure = mcpTokenFormProblem(r.Context(), name, scopes); failure != "" {
+			break
+		}
 		expires := mcpTokenExpiry(r.FormValue("lifetime"), time.Now())
-		mailboxes, mailboxErr := h.mcpChosenMailboxes(r.Context(), h.userID(r.Context()), mcpFormAllMailboxes(r.Form), r.Form["mailbox"])
+		mailboxes, mailboxErr := h.mcpChosenMailboxes(r.Context(), h.userID(r.Context()), mcpFormAllMailboxes(r.Form), r.Form["mailbox"], nil)
 		if mailboxErr != nil {
 			failure = i18n.T(r.Context(), "settings.mcp.mailbox_required")
 			break
@@ -266,6 +284,101 @@ func (h *Handler) handleRevokeMCPToken(w http.ResponseWriter, r *http.Request) {
 	if err != nil || loadErr != nil {
 		log.Printf("mcp settings: revoke: %v %v", err, loadErr)
 		data.Error = i18n.T(r.Context(), "settings.mcp.revoke_failed")
+	}
+	h.renderMCPSettings(w, r, data)
+}
+
+// handleUpdateMCPToken changes a token's name, what it may do and which
+// mailboxes it reaches. That can give it more access, so it takes the same
+// verification as making one.
+func (h *Handler) handleUpdateMCPToken(w http.ResponseWriter, r *http.Request) {
+	if h.mcpRefused(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.invalid_form_data"), http.StatusBadRequest)
+		return
+	}
+	ctx, userID, id := r.Context(), h.userID(r.Context()), r.PathValue("id")
+	name := strings.TrimSpace(r.FormValue("name"))
+	scopes := validMCPScopes(r.Form["scope"])
+	all := mcpFormAllMailboxes(r.Form)
+	var problem, failure string
+	if !h.mcpNeedsVerification(r) {
+		problem = mcpTokenFormProblem(ctx, name, scopes)
+		if problem == "" {
+			problem, failure = h.updateMCPToken(r, userID, id, name, scopes, all)
+		}
+	}
+	data, err := h.mcpSettingsData(r)
+	if err != nil {
+		log.Printf("mcp settings: %v", err)
+		failure = i18n.T(ctx, "settings.mcp.load_failed")
+	}
+	data.Error = failure
+	if problem != "" {
+		for i := range data.Tokens {
+			if data.Tokens[i].ID != id {
+				continue
+			}
+			// The dialog opens again with what was chosen and what to fix.
+			form := views.MCPTokenForm{Open: true, Name: name, Scopes: append([]string{}, scopes...), Error: problem}
+			if !all {
+				form.Mailboxes = append([]string{}, r.Form["mailbox"]...)
+			}
+			data.Tokens[i].Edit = form
+		}
+	}
+	h.renderMCPSettings(w, r, data)
+}
+
+// updateMCPToken saves a change to a token. problem is something to fix in
+// the form, failure what went wrong otherwise.
+func (h *Handler) updateMCPToken(r *http.Request, userID, id, name string, scopes []string, all bool) (problem, failure string) {
+	ctx := r.Context()
+	tokens, err := h.db.ListMCPTokens(ctx, userID)
+	if err != nil {
+		log.Printf("mcp settings: change token: %v", err)
+		return "", i18n.T(ctx, "settings.mcp.edit_failed")
+	}
+	var current []string
+	for _, t := range tokens {
+		if t.ID == id {
+			current = t.Mailboxes
+		}
+	}
+	mailboxes, err := h.mcpChosenMailboxes(ctx, userID, all, r.Form["mailbox"], current)
+	if err != nil {
+		return i18n.T(ctx, "settings.mcp.mailbox_required"), ""
+	}
+	err = h.db.UpdateMCPToken(ctx, userID, id, storage.MCPTokenChange{
+		Name: name, Scopes: scopes, Mailboxes: mailboxes, Audit: h.mcpAccessAudit(r, auth.AuthEventAITokenChanged),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", i18n.T(ctx, "settings.mcp.edit_ended")
+	}
+	if err != nil {
+		log.Printf("mcp settings: change token: %v", err)
+		return "", i18n.T(ctx, "settings.mcp.edit_failed")
+	}
+	return "", ""
+}
+
+// handleRemoveMCPToken takes a token that no longer works off the list. One
+// that is already gone, or that still works, leaves the list as it is.
+func (h *Handler) handleRemoveMCPToken(w http.ResponseWriter, r *http.Request) {
+	if !h.mcpEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	err := h.db.RemoveEndedMCPToken(r.Context(), h.userID(r.Context()), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	data, loadErr := h.mcpSettingsData(r)
+	if err != nil || loadErr != nil {
+		log.Printf("mcp settings: remove: %v %v", err, loadErr)
+		data.Error = i18n.T(r.Context(), "settings.mcp.remove_failed")
 	}
 	h.renderMCPSettings(w, r, data)
 }

@@ -93,7 +93,7 @@ func calendarEventDetails(ctx context.Context, event storage.CalendarEvent) view
 		Event:           calendarViewEvent(ctx, event),
 		Description:     calendarDescriptionText(event.Description),
 		DescriptionHTML: calendar.DescriptionHTML(event.Description),
-		JoinURL:         calendar.MeetingJoinURLWithDescription(string(calendarOutlookCachedMeetingJSON(event)), event.Description),
+		JoinURL:         calendar.EventMeetingURL(ctx, string(calendarOutlookCachedMeetingJSON(event)), event.Location, event.Description),
 		Organizer:       views.CalendarEventParticipant{Name: strings.TrimSpace(event.OrganizerName), Email: strings.TrimSpace(event.OrganizerEmail)},
 		Attendees:       calendarEventParticipants(event.AttendeesJSON),
 	}

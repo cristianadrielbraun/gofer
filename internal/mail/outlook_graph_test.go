@@ -1031,74 +1031,83 @@ func TestSyncOutlookGraphFolderDoesNotRestartForFolderItemCountMismatch(t *testi
 	}
 }
 
-func TestSyncOutlookGraphFolderFullReconcilesMissingSenderMetadata(t *testing.T) {
+// Some messages have no sender at Microsoft either, such as a draft or an odd
+// piece of spam. One of them doesn't make later syncs read the whole folder
+// again, which would take new mail for old: it is announced, and rules run.
+func TestSyncOutlookGraphFolderKeepsItsPlaceWithAMessageWithoutSender(t *testing.T) {
 	ctx := context.Background()
 	db := newLabelSyncTestDB(t)
 	seedOutlookGraphFolder(t, ctx, db)
-	now := time.Now()
-	if _, err := db.UpsertProviderSyncMessages(ctx, []storage.ProviderSyncMessage{{
-		AccountID:         "acc",
-		FolderID:          "acc_inbox",
-		ProviderMessageID: "graph-message-1",
-		InternetMessageID: "<graph-message-1@example.com>",
-		DateSent:          now,
-		DateReceived:      now,
-		IsRead:            true,
-	}}); err != nil {
-		t.Fatalf("seed incomplete provider message: %v", err)
+	if _, err := db.SaveMailRuleGuarded(ctx, "default", models.MailRule{Name: "Orders", Enabled: true,
+		Conditions: []models.MailRuleCondition{{Field: models.MailRuleFieldFrom, Operator: models.MailRuleOpContains, Value: "orders@"}},
+		Actions:    []models.MailRuleAction{{Kind: models.MailRuleActionStar}},
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
-
-	deltaLink := "https://graph.test/delta/repaired"
-	var baselineRequests int
+	message := func(id, subject, from string) map[string]any {
+		return map[string]any{
+			"id":                id,
+			"internetMessageId": "<" + id + "@example.com>",
+			"subject":           subject,
+			"body":              map[string]string{"contentType": "text", "content": subject},
+			"from":              map[string]any{"emailAddress": map[string]string{"address": from}},
+			"toRecipients":      []map[string]any{{"emailAddress": map[string]string{"address": "user@example.com"}}},
+			"receivedDateTime":  "2026-06-22T09:00:00Z",
+			"sentDateTime":      "2026-06-22T09:00:00Z",
+		}
+	}
+	page := []map[string]any{message("graph-nobody", "No sender", "")}
+	baselines := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/delta/current":
-			t.Fatalf("incremental cursor should not be used while sender metadata is missing")
-		case r.Method == http.MethodGet && r.URL.Path == "/me/mailFolders/folder-inbox/messages/delta":
-			baselineRequests++
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"value": []map[string]any{{
-					"id":                "graph-message-1",
-					"internetMessageId": "<graph-message-1@example.com>",
-					"internetMessageHeaders": []map[string]string{
-						{"name": "Subject", "value": "Recovered subject"},
-						{"name": "From", "value": "Recovered Sender <sender@example.com>"},
-					},
-				}},
-				"@odata.deltaLink": deltaLink,
-			})
+		case r.Method == http.MethodGet && r.URL.Path == "/me/messages/graph-nobody":
+			_ = json.NewEncoder(w).Encode(message("graph-nobody", "No sender", ""))
+		case r.Method == http.MethodGet && (r.URL.Path == "/me/mailFolders/folder-inbox/messages/delta" || r.URL.Path == "/delta/current"):
+			if r.URL.Path != "/delta/current" {
+				baselines++
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"value": page, "@odata.deltaLink": "http://" + r.Host + "/delta/current"})
 		default:
-			t.Fatalf("unexpected Graph request %s %s", r.Method, r.URL.String())
+			t.Errorf("unexpected Graph request %s %s", r.Method, r.URL.String())
+			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-
-	if _, err := db.Write().ExecContext(ctx, `UPDATE folders SET total_count = 1, sync_cursor = ?, last_full_sync_at = CURRENT_TIMESTAMP WHERE id = 'acc_inbox'`, server.URL+"/delta/current"); err != nil {
-		t.Fatalf("set folder state: %v", err)
-	}
-
 	previousBaseURL := outlookGraphBaseURL
 	outlookGraphBaseURL = server.URL
 	t.Cleanup(func() { outlookGraphBaseURL = previousBaseURL })
 
-	orchestrator := NewSyncOrchestrator(db, nil, nil, labelSyncTestTokens{})
-	if err := orchestrator.syncOutlookGraphFolder(ctx, "acc", "graph-token", outlookGraphInboxTargetFromDB(t, ctx, db), nil, 1, 1); err != nil {
-		t.Fatalf("syncOutlookGraphFolder() error = %v", err)
+	orchestrator := NewSyncOrchestrator(db, nil, store.NewBlobStore(filepath.Join(t.TempDir(), "blobs")), labelSyncTestTokens{})
+	events := orchestrator.Events().Subscribe()
+	defer orchestrator.Events().Unsubscribe(events)
+	if err := orchestrator.syncOutlookGraphFolder(ctx, "acc", "graph-token", outlookGraphInboxTarget(""), nil, 1, 1); err != nil {
+		t.Fatal(err)
 	}
-	if baselineRequests != 1 {
-		t.Fatalf("baseline requests = %d, want 1", baselineRequests)
+	page = []map[string]any{message("graph-order", "Your order is ready", "orders@corner-shop.example")}
+	for range 2 {
+		if err := orchestrator.syncOutlookGraphFolder(ctx, "acc", "graph-token", outlookGraphInboxTargetFromDB(t, ctx, db), nil, 1, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	msgID, err := db.GetMessageLocalIDByInternetIDInternal(ctx, "acc", "<graph-message-1@example.com>")
-	if err != nil || msgID == 0 {
-		t.Fatalf("GetMessageLocalIDByInternetIDInternal() = %d, %v", msgID, err)
+	if baselines != 1 {
+		t.Errorf("the folder was read from the start %d times, want only for the first import", baselines)
 	}
-	email, err := db.GetEmailByIDInternal(ctx, strconv.FormatInt(msgID, 10))
-	if err != nil {
-		t.Fatalf("GetEmailByIDInternal() error = %v", err)
+	var announced []Event
+	for len(events) > 0 {
+		if event := <-events; event.Type == EventNewMail {
+			announced = append(announced, event)
+		}
 	}
-	if email.Subject != "Recovered subject" || email.From.Name != "Recovered Sender" || email.From.Email != "sender@example.com" {
-		t.Fatalf("email = %#v, want recovered subject/from after metadata reconcile", email)
+	if len(announced) != 1 || announced[0].Payload["count"] != 1 || announced[0].Payload["subject"] != "Your order is ready" {
+		t.Errorf("new mail events = %+v, want the order alone, once", announced)
+	}
+	var starred bool
+	if err := db.Read().QueryRowContext(ctx, `SELECT s.is_starred FROM messages m JOIN message_folder_state s ON s.message_id = m.id WHERE m.subject = 'Your order is ready'`).Scan(&starred); err != nil || !starred {
+		t.Errorf("the rule didn't star the new mail (starred %v, %v)", starred, err)
+	}
+	var kept int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM message_folder_state WHERE folder_id = 'acc_inbox' AND is_deleted = 0`).Scan(&kept); err != nil || kept != 2 {
+		t.Errorf("messages in the folder = %d, %v, want both", kept, err)
 	}
 }
 

@@ -33,11 +33,17 @@ var adminPolicyLists = map[string]string{
 	policy.MailPrivateServers.Key:     models.MailSecurityExceptionPrivateTarget,
 	// The proxies people may choose, with the default among them.
 	policy.MailProxies.Key: adminPolicyProxyList,
+	// The meeting servers people get.
+	policy.MeetingServers.Key: adminPolicyMeetingServerList,
 }
 
 // adminPolicyProxyList is the proxies list's name among the lists; its
 // changes go through ChangeProxyList, not ChangeMailList.
 const adminPolicyProxyList = "proxies"
+
+// adminPolicyMeetingServerList is the meeting servers' name among the
+// lists; changeAdminMeetingServers makes its changes.
+const adminPolicyMeetingServerList = "meeting_servers"
 
 // adminPolicyServerList reports whether setting is a list of servers,
 // whose entries are a protocol, a host and a port.
@@ -60,6 +66,9 @@ func adminPolicyListText(ctx context.Context, setting *policy.Setting, value any
 			return "Outlook"
 		}
 		return i18n.T(ctx, "admin.policies.providers.none")
+	}
+	if setting == policy.MeetingServers {
+		return adminMeetingServersText(ctx, value)
 	}
 	// The proxies are ids; the dialog shows their names.
 	if setting == policy.MailProxies {
@@ -107,7 +116,8 @@ func adminPolicyStoredList(setting *policy.Setting, values []policy.Value) ([]st
 		if err != nil {
 			return nil, true
 		}
-		return decoded.([]string), true
+		entries, _ := decoded.([]string)
+		return entries, true
 	}
 	return nil, false
 }
@@ -149,6 +159,10 @@ func adminPolicyListDialogFor(ctx context.Context, found policy.Policy, setting 
 		} else {
 			d.Confirm, d.ConfirmAction = i18n.T(ctx, "admin.security.private_confirm"), i18n.T(ctx, "admin.security.private_confirm_action")
 		}
+	case policy.MeetingServers:
+		d.Empty = i18n.T(ctx, "settings.meetings.none")
+		d.AddLabel = i18n.T(ctx, "settings.meetings.add")
+		d.MeetingServers, d.MeetingServerList = adminStoredMeetingServers(values), true
 	case policy.MailProxies:
 		d.Empty = i18n.T(ctx, "admin.policies.proxies.empty")
 		d.AddLabel = i18n.T(ctx, "admin.policies.proxies.add")
@@ -208,6 +222,10 @@ func (h *Handler) changeAdminPolicyList(w http.ResponseWriter, r *http.Request, 
 	op := auth.MailListOp(r.PostFormValue("op"))
 	if setting == policy.MailProxies {
 		h.changeAdminPolicyProxies(w, r, actor, policyID, op)
+		return
+	}
+	if setting == policy.MeetingServers {
+		h.changeAdminMeetingServers(w, r, actor, policyID, op)
 		return
 	}
 	list := adminPolicyLists[setting.Key]

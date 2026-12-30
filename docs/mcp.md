@@ -52,7 +52,11 @@ claude mcp add --transport http gofer https://your-gofer/mcp \
   --header "Authorization: Bearer gofer_mcp_…"
 ```
 
-Only a hash of a token is kept. Revoke it there when it is no longer needed.
+Only a hash of a token is kept. **Edit** changes its name, what it may do and
+which mailboxes it reaches, from its next request on; the token itself and its
+expiry stay the same. Some clients keep their list of tools until you reconnect
+them. Revoke it there when it is no longer needed. A token that no longer works
+stays in the list for 30 days, or until you remove it.
 
 Gofer must be reachable from the client. A client in the cloud, such as
 claude.ai, reaches it over the internet: check `GOFER_ALLOWED_CIDRS` if you set

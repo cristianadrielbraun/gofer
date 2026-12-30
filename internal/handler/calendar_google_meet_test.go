@@ -343,7 +343,7 @@ func TestGoogleMeetHandlerCacheReplayAndEdit(t *testing.T) {
 	r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "one"}))
 	w = httptest.NewRecorder()
 	h.handleCalendarTeamsOptions(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Google Meet meeting") || !strings.Contains(w.Body.String(), "checked") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "data-calendar-meet-existing") || !strings.Contains(w.Body.String(), "hidden checked") {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	r = httptest.NewRequest("GET", "/api/calendar/teams-options?source_id=one-source&event_id=other-user-event", nil)
@@ -386,7 +386,7 @@ func TestGoogleMeetInvitationsCanJoinAndRespondWithoutEditAccess(t *testing.T) {
 	r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "one"}))
 	w := httptest.NewRecorder()
 	h.handleCalendarEvent(w, r)
-	for _, want := range []string{"This is a Google Meet meeting", "https://meet.google.com/abc-defg-hij", "Accept", "Maybe", "Decline"} {
+	for _, want := range []string{`data-calendar-meeting-service="google-meet"`, "https://meet.google.com/abc-defg-hij", "Accept", "Maybe", "Decline"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("missing %s", want)
 		}
@@ -469,7 +469,7 @@ func TestGoogleMeetOptionsAreScopedAndRetryable(t *testing.T) {
 				}
 				return
 			}
-			if w.Code != 200 || w.Header().Get("X-Gofer-Calendar-Source") != "one-source" || !strings.Contains(w.Body.String(), "Google Meet meeting") {
+			if w.Code != 200 || w.Header().Get("X-Gofer-Calendar-Source") != "one-source" || !strings.Contains(w.Body.String(), "data-calendar-teams-toggle") || strings.Contains(w.Body.String(), "teams_meeting") {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
 			if mode == "available" && !strings.Contains(w.Body.String(), `data-calendar-teams-available="true"`) {
@@ -490,8 +490,10 @@ func TestCalendarListNamesOnlineMeetingProvider(t *testing.T) {
 		event storage.CalendarEvent
 		want  string
 	}{
-		{storage.CalendarEvent{SourceProvider: "gmail", OnlineMeetingJSON: testGoogleMeet}, "Google Meet meeting"},
-		{storage.CalendarEvent{SourceProvider: "outlook", OnlineMeetingJSON: `{"joinUrl":"https://teams.live.com/meet/123"}`}, "Microsoft Teams meeting"},
+		{storage.CalendarEvent{SourceProvider: "gmail", OnlineMeetingJSON: testGoogleMeet}, "Google Meet"},
+		{storage.CalendarEvent{SourceProvider: "outlook", OnlineMeetingJSON: `{"joinUrl":"https://teams.live.com/meet/123"}`}, "Microsoft Teams"},
+		{storage.CalendarEvent{SourceProvider: "caldav", OnlineMeetingJSON: `{}`, Location: "https://meet.jit.si/lunch-abc"}, "Jitsi"},
+		{storage.CalendarEvent{SourceProvider: "outlook", OnlineMeetingJSON: `{"isOnlineMeeting":false}`, Location: "Room 4, https://meet.jit.si/lunch-abc"}, "Jitsi"},
 		{storage.CalendarEvent{SourceProvider: "gmail", OnlineMeetingJSON: `{}`}, ""},
 	} {
 		if got := calendarViewEvent(context.Background(), tc.event).Meeting; got != tc.want {

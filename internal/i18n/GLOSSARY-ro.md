@@ -57,6 +57,6 @@ The Romanian text addresses the reader informally using **tu** ("Alege", "contul
 ## Style notes
 
 - Use informal address (tu, tău, ta) consistently when addressing the user.
-- Write counts as a label and the number, such as "Conturi: {count}". Gofer chooses only between a singular and a plural message, and Romanian needs a third form from 20 on ("20 de mesaje"); this wording reads correctly for any number.
+- Write counts as a label and the number, such as "Conturi: {count}". This wording reads correctly for any number, so `.one` and `.other` are enough. Where a sentence needs the number in front of the word, add a `.few` form as well: `.few` is for 0, 2 to 19 and numbers such as 101 to 119 ("5 mesaje"), and `.other` for the rest ("20 de mesaje").
 - Write ș and ț with a comma below, never ş or ţ with a cedilla.
 - Keep established technical terms such as *IMAP*, *SMTP*, *JMAP*, *CalDAV*, *CardDAV*, *IDLE*, *HTML* and *Markdown* unchanged.

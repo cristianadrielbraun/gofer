@@ -527,7 +527,7 @@ func contactSidebarBookName(ctx context.Context, book models.ContactAddressBook)
 }
 
 templ SettingsSidebar(activeTab string, width string) {
-	<aside class="app-drawer flex flex-col surface-leather text-sidebar-foreground h-full overflow-hidden" style={ "width:" + width }>
+	<aside data-settings-sidebar data-settings-search-root data-settings-search-source={ SettingsSearchPath } class="app-drawer flex flex-col surface-leather text-sidebar-foreground h-full overflow-hidden" style={ "width:" + width }>
 		<div class="px-4 pt-5 pb-4">
 			<div class="flex items-center gap-2.5 mb-5">
 				@GoferLogo("h-8 w-8 shrink-0", "Gofer")
@@ -539,7 +539,8 @@ templ SettingsSidebar(activeTab string, width string) {
 			</a>
 		</div>
 		<hr class="divider-etched mx-4"/>
-		<nav class="flex-1 overflow-y-auto px-3 pt-3 pb-3">
+		@settingsSearchField("settings-search", "")
+		<nav class="flex-1 overflow-y-auto px-3 pt-3 pb-3" data-settings-categories>
 			<div class="px-2.5 pb-2 text-[11px] text-sidebar-foreground uppercase tracking-wider font-semibold">{ i18n.T(ctx, "settings.categories") }</div>
 			@SettingsSidebarItem(activeTab, "accounts", i18n.T(ctx, "settings.section.accounts.title"))
 			@SettingsSidebarItem(activeTab, "sync", i18n.T(ctx, "settings.sidebar.sync"))
@@ -557,6 +558,7 @@ templ SettingsSidebar(activeTab string, width string) {
 			@SettingsSidebarItem(activeTab, "export-import", i18n.T(ctx, "settings.section.export-import.title"))
 			@SettingsSidebarItem(activeTab, "about", i18n.T(ctx, "settings.section.about.title"))
 		</nav>
+		@settingsSearchPanel("settings-search", "")
 		<div class="shrink-0 px-4 pb-3">
 			@WebmailSidebarLogout()
 		</div>

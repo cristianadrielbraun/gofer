@@ -100,12 +100,12 @@ templ settingsSwitchBox(label string) {
 
 templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []models.AccountSignatureData) {
 	<div class="mt-6 space-y-6">
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="compose-windows" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.compose.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.compose.description") }</p>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="compose-new" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.compose.new_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.new_description") }</p>
@@ -125,7 +125,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="compose-reply" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.compose.reply_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.reply_description") }</p>
@@ -145,7 +145,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="compose-format" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.compose.format_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.format_description") }</p>
@@ -165,7 +165,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="compose-autosave" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<span id="compose-autosave-enabled-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.compose.autosave.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.compose.autosave.description") }</p>
@@ -226,12 +226,12 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 			</div>
 		</div>
 		@AccountSignaturesSettings(signatureData)
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="list-view" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.list.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.list.description") }</p>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="list-navigation" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.navigation.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.navigation.description") }</p>
@@ -250,7 +250,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="sender-display" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.sender.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.sender.description") }</p>
@@ -270,7 +270,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="card-actions-on-hover" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<span id="mail-card-actions-on-hover-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.card_actions_hover.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.card_actions_hover.description") }</p>
@@ -286,7 +286,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="highlight-unread" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<span id="mail-highlight-unread-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.highlight_unread.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.highlight_unread.description") }</p>
@@ -302,7 +302,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="mark-read" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.mark_read.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.mark_read.description") }</p>
@@ -324,7 +324,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="group-conversations" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<span id="group-conversations-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.group.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.group.description") }</p>
@@ -343,7 +343,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="group-conversations" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !GroupConversations(uiSettings)) }>
+			<div data-setting-anchor="thread-order" data-setting-depends-on="group-conversations" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !GroupConversations(uiSettings)) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.thread_order.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.thread_order.description") }</p>
@@ -362,7 +362,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="subject-threading" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<span id="subject-threading-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.subject_threading.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.subject_threading.description") }</p>
@@ -378,7 +378,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
+			<div data-setting-anchor="subject-threading-window" data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
 				<div class="min-w-0">
 					<label for="subject-threading-window-days" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.subject_threading.window_title") }</label>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.subject_threading.window_description") }</p>
@@ -388,7 +388,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<span class="text-xs text-muted-foreground shrink-0">{ i18n.T(ctx, "settings.list.subject_threading.window_unit") }</span>
 				</div>
 			</div>
-			<div data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
+			<div data-setting-anchor="subject-threading-late-replies" data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
 				<div class="min-w-0">
 					<span id="subject-threading-late-replies-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.subject_threading.late_replies_title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.subject_threading.late_replies_description") }</p>
@@ -405,7 +405,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
+			<div data-setting-anchor="subject-threading-max" data-setting-depends-on="subject-threading" class={ "settings-row flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !SubjectThreadingEnabled(uiSettings)) }>
 				<div class="min-w-0">
 					<label for="subject-threading-max-messages" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.subject_threading.max_title") }</label>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.subject_threading.max_description") }</p>
@@ -415,7 +415,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					<span class="text-xs text-muted-foreground shrink-0">{ i18n.T(ctx, "settings.list.subject_threading.max_unit") }</span>
 				</div>
 			</div>
-			<div class="settings-row flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="regroup-conversations" class="settings-row flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.list.subject_threading.regroup_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.list.subject_threading.regroup_description") }</p>
@@ -432,7 +432,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 		// policies allow no translation service.
 		{{ translationOff := !TranslationAllowed(ctx) }}
 		{{ translationOn := !translationOff && uiSettingGet(uiSettings, "translation_button_enabled", "true") != "false" }}
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-translation-settings>
+		<div data-setting-anchor="translation" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-translation-settings>
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.translation.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.translation.description") }</p>
@@ -442,7 +442,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				}
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+			<div data-setting-anchor="translation-button" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 				<div class="min-w-0">
 					<span id="translation-button-enabled-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.button_title") }</span>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.button_description") }</p>
@@ -459,7 +459,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
+			<div data-setting-anchor="translation-service" data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.service_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.service_description") }</p>
@@ -482,7 +482,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 					}
 				</div>
 			</div>
-			<div data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
+			<div data-setting-anchor="translation-target" data-setting-depends-on="translation-button-enabled" class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between transition-opacity", templ.KV("opacity-50", !translationOn) }>
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.translation.target_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.translation.target_description") }</p>
@@ -510,7 +510,7 @@ templ SettingsComposeDisplayTab(uiSettings map[string]string, signatureData []mo
 
 templ SettingsAppearanceTab(uiSettings map[string]string) {
 		<div class="mt-6 space-y-6">
-			<div class="settings-card bg-card rounded-lg border p-6 space-y-6">
+			<div data-setting-anchor="visual-style" class="settings-card bg-card rounded-lg border p-6 space-y-6">
 				<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 					<div>
 						<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.appearance.style_title") }</h3>
@@ -520,6 +520,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 					<div
 						class="space-y-1 sm:text-right"
 						data-mode-picker
+						data-setting-anchor="color-mode"
 						if PreferenceLocked(ctx, "theme") {
 							data-mode-locked
 						}
@@ -688,13 +689,13 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 				@fontSettingsCard(uiSettings)
 			}
 			@textWeightSettingsCard(uiSettings)
-			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+			<div data-setting-anchor="messages" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 				<div>
 					<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.messages.title") }</h3>
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.messages.description") }</p>
 				</div>
 				{{ bodyStyle := EmailBodyStyle(uiSettings) }}
-				<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+				<div data-setting-anchor="message-style" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 					<div class="min-w-0">
 						<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.messages.style.title") }</h4>
 						<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.messages.style.description") }</p>
@@ -711,13 +712,14 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 								@selectcomp.Item(selectcomp.ItemProps{Value: "dark"}) { { i18n.T(ctx, "mail.body_style.dark") } }
 								@selectcomp.Item(selectcomp.ItemProps{Value: "light"}) { { i18n.T(ctx, "mail.body_style.light") } }
 								@selectcomp.Item(selectcomp.ItemProps{Value: "original"}) { { i18n.T(ctx, "mail.body_style.original") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "text"}) { { i18n.T(ctx, "settings.messages.style.text") } }
 							}
 						}
 					</div>
 				</div>
 				@attachmentPositionSettingRow(uiSettings)
 			</div>
-			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+			<div data-setting-anchor="pane-layout" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 				<div>
 					<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.panes.title") }</h3>
 					<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.panes.description") }</p>
@@ -737,7 +739,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 // library for every style but Express, which keeps its own font.
 templ fontSettingsCard(uiSettings map[string]string) {
 	{{ express := themeStyle(uiSettings) == "express" }}
-	<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-font-settings>
+	<div data-setting-anchor="fonts" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-font-settings>
 		<div>
 			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.appearance.fonts.title") }</h3>
 			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.fonts.description") }</p>
@@ -754,7 +756,7 @@ templ fontSettingsCard(uiSettings map[string]string) {
 // built-in font is "default" in the menu and "" when saved.
 templ fontSettingRow(setting, title, description, builtIn, value string, disabled bool) {
 	{{ defaultLabel := i18n.T(ctx, "settings.appearance.fonts.default", "font", builtIn) }}
-	<div class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between", templ.KV("opacity-50", disabled) } data-font-setting-row>
+	<div class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between", templ.KV("opacity-50", disabled) } data-font-setting-row data-setting-anchor={ strings.ReplaceAll(setting, "_", "-") }>
 		<div class="min-w-0">
 			<h4 class="text-sm font-medium text-foreground">{ title }</h4>
 			<p class="text-xs text-muted-foreground mt-1">{ description }</p>
@@ -788,7 +790,7 @@ templ fontSettingRow(setting, title, description, builtIn, value string, disable
 // style but Express, whose font has only regular and bold.
 templ textWeightSettingsCard(uiSettings map[string]string) {
 	{{ express := themeStyle(uiSettings) == "express" }}
-	<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-text-weight-settings>
+	<div data-setting-anchor="text-weight" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-text-weight-settings>
 		<div>
 			<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.appearance.weights.title") }</h3>
 			<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.appearance.weights.description") }</p>
@@ -801,7 +803,7 @@ templ textWeightSettingsCard(uiSettings map[string]string) {
 }
 
 templ textWeightSettingRow(role textweight.Role, step int, disabled bool) {
-	<div class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between", templ.KV("opacity-50", disabled) } data-text-weight-row>
+	<div class={ "settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between", templ.KV("opacity-50", disabled) } data-text-weight-row data-setting-anchor={ "text-weight-" + role.Name }>
 		<div class="min-w-0">
 			<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.appearance.weights."+role.Name) }</h4>
 			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.appearance.weights."+role.Name+"_description") }</p>
@@ -824,7 +826,7 @@ templ textWeightSettingRow(role textweight.Role, step int, disabled bool) {
 }
 
 templ mailSingleClickOpenSetting(uiSettings map[string]string) {
-	@settingsSubSwitch("mail-single-click-open", "mail_single_click_open", i18n.T(ctx, "settings.panes.single_click_title"), uiSettingGet(uiSettings, "mail_single_click_open", "false") == "true", PaneLayout(uiSettings, "mail") != "list", templ.Attributes{"data-mail-single-click-open-row": ""}) {
+	@settingsSubSwitch("mail-single-click-open", "mail_single_click_open", i18n.T(ctx, "settings.panes.single_click_title"), uiSettingGet(uiSettings, "mail_single_click_open", "false") == "true", PaneLayout(uiSettings, "mail") != "list", templ.Attributes{"data-mail-single-click-open-row": "", "data-setting-anchor": "single-click-open"}) {
 		{ i18n.T(ctx, "settings.panes.single_click_description") }<br/>{ i18n.T(ctx, "settings.panes.single_click_only_list") }
 	}
 }
@@ -852,7 +854,7 @@ templ settingsSubSwitch(id, setting, title string, checked, disabled bool, rowAt
 }
 
 templ paneLayoutSettingRow(name string, title string, description string, layout string) {
-	<div class="settings-row border-t border-border/60 pt-5">
+	<div class="settings-row border-t border-border/60 pt-5" data-setting-anchor={ "pane-layout-" + strings.TrimSuffix(name, "_pane_layout") }>
 	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div class="min-w-0">
 			<h4 class="text-sm font-medium text-foreground">{ title }</h4>
@@ -886,7 +888,7 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.regional.card.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.regional.card.description") }</p>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="language" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.language.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.language.description") }</p>
@@ -912,7 +914,7 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="date-format" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.date_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.date_format.description") }</p>
@@ -935,7 +937,7 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="time-format" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.time_format.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.time_format.description") }</p>
@@ -958,7 +960,7 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="week-start" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.week_start.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.week_start.description") }</p>
@@ -982,7 +984,7 @@ templ SettingsRegionalTab(uiSettings map[string]string) {
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+			<div data-setting-anchor="timezone" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.regional.timezone.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.regional.timezone.description") }</p>
@@ -1077,13 +1079,14 @@ func weekStartLabel(ctx context.Context, day time.Weekday) string {
 templ SettingsAdvancedTab(uiSettings map[string]string) {
 	<div class="mt-6 space-y-6">
 		@SharedMailboxSettingsCard(uiSettings)
+		@OnlineMeetingSettingsCard(nil)
 		@MCPSettingsCard()
 		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.advanced.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.advanced.description") }</p>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex items-start justify-between gap-6">
+			<div data-setting-anchor="prefetch-on-hover" class="settings-row border-t border-border/60 pt-5 flex items-start justify-between gap-6">
 				<div class="min-w-0">
 					<span id="prefetch-on-hover-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.advanced.prefetch_title") }</span>
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.advanced.prefetch_description") }</p>
@@ -1095,7 +1098,7 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					Attributes:     templ.Attributes{"aria-labelledby": "prefetch-on-hover-label", "data-ui-setting-switch": "prefetch_on_hover"},
 				})
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+			<div data-setting-anchor="desktop-notifications" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
 				<div class="min-w-0">
 					<span id="desktop-notifications-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.notifications.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.notifications.description") }</p>
@@ -1142,7 +1145,7 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 				</div>
 			</div>
 
-			<div class="settings-row border-t border-border/60 pt-5 space-y-4" data-notification-appearance>
+			<div data-setting-anchor="notification-appearance" class="settings-row border-t border-border/60 pt-5 space-y-4" data-notification-appearance>
 				<div>
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.notifications.appearance_title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.notifications.appearance_description") }</p>
@@ -1210,7 +1213,7 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					<p class="text-xs text-muted-foreground mt-2">{ i18n.T(ctx, "settings.notifications.sample_avatar") } <a href="https://github.com/golang-samples/gopher-vector" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">{ i18n.T(ctx, "settings.notifications.sample_avatar_credit") }</a> · <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">CC BY 3.0</a>.</p>
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+			<div data-setting-anchor="title-unread-count" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
 				<div class="min-w-0">
 					<span id="title_unread_count-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.title_unread.title") }</span>
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.title_unread.description") }</p>
@@ -1230,7 +1233,7 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 					}
 				</div>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+			<div data-setting-anchor="email-links" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 				<div class="min-w-0">
 					<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.mailto.title") }</h4>
 					<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.mailto.description_before") }<span class="font-mono">mailto:</span>{ i18n.T(ctx, "settings.mailto.description_after") }</p>
@@ -1259,13 +1262,13 @@ templ SettingsAdvancedTab(uiSettings map[string]string) {
 
 templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]string) {
 	<div class="mt-6 space-y-6">
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="local-contacts" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.contacts.local_title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.contacts.local_description") }</p>
 			</div>
 			<div class="settings-row border-t border-border/60 pt-5 space-y-5">
-				<div class="flex items-start justify-between gap-6">
+				<div data-setting-anchor="auto-create-contacts" class="flex items-start justify-between gap-6">
 					<div class="min-w-0">
 						<span id="contacts-auto-create-observed-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.contacts.auto_create_title") }</span>
 						<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.auto_create_description") }</p>
@@ -1285,7 +1288,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 						templ.KV("opacity-45 pointer-events-none saturate-50", uiSettingGet(uiSettings, "contacts_auto_create_observed", "true") == "false"),
 					}
 				>
-					<div class="space-y-4">
+					<div data-setting-anchor="contact-sources" class="space-y-4">
 						<div class="min-w-0">
 							<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.contacts.sources_title") }</h4>
 							<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.sources_description") }</p>
@@ -1317,7 +1320,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 							</div>
 						</div>
 					</div>
-					<div class="flex items-start justify-between gap-6 border-t border-border/60 pt-5">
+					<div data-setting-anchor="recreate-contacts" class="flex items-start justify-between gap-6 border-t border-border/60 pt-5">
 						<div class="min-w-0">
 							<span id="contacts-prevent-recreate-deleted-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.contacts.no_recreate_title") }</span>
 							<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.no_recreate_description") }</p>
@@ -1329,7 +1332,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 							Attributes:     templ.Attributes{"aria-labelledby": "contacts-prevent-recreate-deleted-label", "data-ui-setting-switch": "contacts_prevent_recreate_deleted"},
 						})
 					</div>
-					<div class="flex items-start justify-between gap-6 border-t border-border/60 pt-5">
+					<div data-setting-anchor="delete-discovered-contacts" class="flex items-start justify-between gap-6 border-t border-border/60 pt-5">
 						<div class="min-w-0">
 							<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.contacts.delete_discovered_title") }</h4>
 							<p class="text-xs text-muted-foreground mt-1 leading-relaxed">{ i18n.T(ctx, "settings.contacts.delete_discovered_description") }</p>
@@ -1362,7 +1365,7 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 						}
 					}
 				}
-				<div id="contacts-suppressed-settings" hx-get="/api/settings/contacts/suppressed" hx-trigger="load" hx-swap="outerHTML" class="settings-row border-t border-border/60 pt-5">
+				<div data-setting-anchor="suppressed-contacts" id="contacts-suppressed-settings" hx-get="/api/settings/contacts/suppressed" hx-trigger="load" hx-swap="outerHTML" class="settings-row border-t border-border/60 pt-5">
 					<div class="flex items-center justify-between gap-4">
 						<div class="min-w-0">
 							<div class="h-4 w-40 rounded bg-muted animate-pulse"></div>
@@ -1373,12 +1376,12 @@ templ SettingsContactsTab(accounts []models.Account, uiSettings map[string]strin
 				</div>
 			</div>
 		</div>
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+		<div data-setting-anchor="contact-sync" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.contacts.provider_title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.contacts.provider_description") }</p>
 			</div>
-			<div class="settings-row border-t border-border/60 pt-5 space-y-3">
+			<div data-setting-anchor="account-contacts" class="settings-row border-t border-border/60 pt-5 space-y-3">
 				<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<div class="min-w-0">
 						<div class="flex flex-wrap items-center gap-2">
@@ -1504,7 +1507,7 @@ switch account.ContactSyncProvider {
 }
 
 templ SettingsSuppressedContacts(contacts []models.Contact, totalCount int) {
-	<div id="contacts-suppressed-settings" class="settings-row border-t border-border/60 pt-5">
+	<div data-setting-anchor="suppressed-contacts" id="contacts-suppressed-settings" class="settings-row border-t border-border/60 pt-5">
 		<div class="flex items-start justify-between gap-6">
 			<div class="min-w-0">
 				<div class="flex items-center gap-2">
@@ -1621,7 +1624,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 		}
 		@tabs.Content(tabs.ContentProps{Value: "sync"}) {
 			<form id="sync-settings-form" action="/api/settings/sync" method="POST" class="space-y-4">
-				<div class="settings-card bg-card rounded-lg border p-6">
+				<div data-setting-anchor="sync-frequency" class="settings-card bg-card rounded-lg border p-6">
 					<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 						<div class="min-w-0">
 							<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.sync.frequency_title") }</h3>
@@ -1653,7 +1656,7 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 					</div>
 
 				if len(settings.Accounts) > 0 {
-					<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+					<div data-setting-anchor="sync-mode" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 						<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 							<div>
 								<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.sync.mode_title") }</h3>
@@ -1738,12 +1741,12 @@ templ SettingsSyncTab(settings models.SyncSettings, uiSettings map[string]string
 				}
 		}
 		@tabs.Content(tabs.ContentProps{Value: "unified", Class: "space-y-5"}) {
-			<div class="settings-card bg-card rounded-lg border p-6 space-y-5">
+			<div data-setting-anchor="unified-folders" class="settings-card bg-card rounded-lg border p-6 space-y-5">
 				<div>
 					<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.unified.title") }</h3>
 					<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.unified.description") }</p>
 				</div>
-				<div class="settings-row border-t border-border/60 pt-5">
+				<div data-setting-anchor="unified-folders-enabled" class="settings-row border-t border-border/60 pt-5">
 					<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 						<div class="min-w-0">
 								<span id="unified-folders-enabled-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.unified.enable_title") }</span>
@@ -1861,7 +1864,7 @@ templ unifiedSettingRow(row unifiedRow) {
 templ UnifiedTagSettings(tags []models.Label, uiSettings map[string]string) {
 	if len(tags) > 0 {
 		{{ masterEnabled := uiSettingGet(uiSettings, "unified_folders_enabled", "true") != "false" }}
-		<div class="settings-card bg-card rounded-lg border p-6 space-y-5" data-unified-tag-settings>
+		<div data-setting-anchor="unified-tags" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-unified-tag-settings>
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.unified.tags_title") }</h3>
 				<p class="text-xs text-muted-foreground leading-relaxed">{ i18n.T(ctx, "settings.unified.tags_description") }</p>
@@ -3154,7 +3157,7 @@ templ customThemeEditMenu(id string, full bool) {
 templ customThemesSection(uiSettings map[string]string) {
 	{{ themes := themebuilder.ListFromSettings(uiSettings) }}
 	{{ full := len(themes) >= themebuilder.MaxThemes }}
-	<div class="space-y-4 border-t border-border/60 pt-5" data-custom-themes>
+	<div class="space-y-4 border-t border-border/60 pt-5" data-custom-themes data-setting-anchor="own-themes">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 			<div class="min-w-0">
 				<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.theme.own_title") }</h4>
@@ -3755,7 +3758,7 @@ templ ThemeColorsDiscardDialog() {
 }
 
 templ AccountSignaturesSettings(accounts []models.AccountSignatureData) {
-	<div class="settings-card bg-card rounded-lg border p-6">
+	<div data-setting-anchor="signatures" class="settings-card bg-card rounded-lg border p-6">
 		<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 			<div class="min-w-0">
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.signatures.title") }</h3>
@@ -7797,7 +7800,7 @@ templ mailOperationRow(operation models.MailOperationSummary) {
 
 templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 	{{ enabled := uiSettingGet(uiSettings, "mail_calendar_sidebar_enabled", "false") == "true" }}
-	<div class="settings-row border-t border-border/60 pt-5">
+	<div data-setting-anchor="mail-calendar-sidebar" class="settings-row border-t border-border/60 pt-5">
 		<div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
 			<div class="min-w-0">
 				<span id="mail-calendar-sidebar-enabled-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.panes.mail_calendar_sidebar_title") }</span>
@@ -7814,7 +7817,7 @@ templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 				}
 			</div>
 		</div>
-		@settingsSubSwitch("mail-calendar-sidebar-phones", "mail_calendar_sidebar_phones", i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_title"), uiSettingGet(uiSettings, "mail_calendar_sidebar_phones", "false") == "true", !enabled, templ.Attributes{"data-mail-calendar-sidebar-phones-row": ""}) {
+		@settingsSubSwitch("mail-calendar-sidebar-phones", "mail_calendar_sidebar_phones", i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_title"), uiSettingGet(uiSettings, "mail_calendar_sidebar_phones", "false") == "true", !enabled, templ.Attributes{"data-mail-calendar-sidebar-phones-row": "", "data-setting-anchor": "mail-calendar-sidebar-phones"}) {
 			{ i18n.T(ctx, "settings.panes.mail_calendar_sidebar_phones_description") }
 		}
 	</div>
@@ -7823,7 +7826,7 @@ templ mailCalendarSidebarSetting(uiSettings map[string]string) {
 // scrollbarsSetting chooses how scrollbars show throughout Gofer.
 templ scrollbarsSetting(uiSettings map[string]string) {
 	{{ value := ScrollbarsSetting(uiSettings) }}
-	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+	<div data-setting-anchor="scrollbars" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div class="min-w-0">
 			<h4 class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.panes.scrollbars_title") }</h4>
 			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.panes.scrollbars_description") }</p>
@@ -7847,7 +7850,7 @@ templ scrollbarsSetting(uiSettings map[string]string) {
 
 templ attachmentPositionSettingRow(uiSettings map[string]string) {
 	{{ position := attachmentPosition(uiSettings) }}
-	<div class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+	<div data-setting-anchor="attachment-position" class="settings-row border-t border-border/60 pt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div class="min-w-0">
 			<h4 id="attachment-position-label" class="text-sm font-medium text-foreground">{ i18n.T(ctx, "settings.messages.attachment_position.title") }</h4>
 			<p class="text-xs text-muted-foreground mt-1">{ i18n.T(ctx, "settings.messages.attachment_position.description") }</p>

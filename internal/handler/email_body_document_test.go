@@ -138,6 +138,25 @@ func TestOwnedEmailBodyRunsOnlyReaderScriptsAndHoldsRemoteContent(t *testing.T) 
 	}
 }
 
+func TestOwnedEmailTextViewKeepsRemoteContentOff(t *testing.T) {
+	f := newOwnedMessageContentFixture(t)
+	if err := f.h.withUserDB(t.Context(), "alice", func(db *storage.DB) error {
+		return db.AllowRemoteContentForMessageForUser(t.Context(), 1, "alice")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	f.h.handleUserEmailBody(rec, ownedContentRequest("alice", "/email/1/body?mode=text&remote=true", ""))
+	page := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(page, "alice private body</pre>") {
+		t.Fatalf("TXT status = %d, body = %q", rec.Code, page)
+	}
+	if strings.Contains(page, "<img") || strings.Contains(page, "images.example") || strings.Contains(page, "remoteContentBlocked") {
+		t.Fatalf("TXT includes remote content or its prompt: %q", page)
+	}
+	assertOnlyNoncedScripts(t, rec)
+}
+
 func TestEmailBodyErrorScriptCarriesNonce(t *testing.T) {
 	rec := httptest.NewRecorder()
 	(&Handler{}).writeEmailBodyError(rec, context.Background(), "owner", "42", "", sql.ErrNoRows)

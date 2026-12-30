@@ -9,87 +9,99 @@ import (
 	"strconv"
 )
 
+// CalendarTeamsOption is what the event form shows for the meeting service of
+// the chosen calendar, Teams or Google Meet, under the Online meeting
+// dropdown. The dropdown turns the service on and off through a checkbox kept
+// here, which the server reads. A meeting that can't be chosen freely, one
+// Microsoft already made, has a switch instead of the dropdown.
 templ CalendarTeamsOption(data CalendarTeamsData) {
 	{{ available := data.State == "available" || data.State == "available-default" }}
 	{{ name := "teams_meeting" }}
-	{{ title := i18n.T(ctx, "calendar.teams.title") }}
-	{{ id := "calendar-create-teams" }}
 	{{ retryLabel := i18n.T(ctx, "calendar.teams.retry") }}
 	if data.Provider == "gmail" {
-		{{ name, title, id = "google_meet_meeting", i18n.T(ctx, "calendar.meet.title"), "calendar-create-google-meet" }}
+		{{ name = "google_meet_meeting" }}
 		{{ retryLabel = i18n.T(ctx, "calendar.meet.retry") }}
 	}
-	// An existing Meet conference can be removed: the switch drives a hidden
+	// An existing Meet conference can be removed: the checkbox drives a hidden
 	// field so turning it off submits false. Teams cannot be turned off.
 	{{ removable := data.State == "existing" && data.Provider == "gmail" }}
 	{{ replaceable := data.State == "existing" && data.Provider == "outlook" && data.Replaceable }}
-	// A switch that can't be used carries no field name: the form must not
-	// look as if it offered a meeting, and scripts find the meeting switch
-	// by its name.
-	if data.State == "existing" || data.State == "other-online" || !available {
-		{{ name = "" }}
-	}
-	@calendarDialogRow(icon.Video(icon.Props{Class: "size-4"}), "pt-0.5") {
-		<div class="flex items-center justify-between gap-3">
-			@label.Label(label.Props{For: id, Class: "font-normal"}) {
-				{ title }
+	if data.fixedMeeting() {
+		<div class="flex min-h-9 items-center justify-between gap-3" data-calendar-meeting-fixed>
+			@label.Label(label.Props{For: "calendar-create-teams", Class: "font-normal"}) {
+				{ i18n.T(ctx, "calendar.teams.title") }
 			}
-			<div class="flex items-center gap-2">
-				if data.State == "error" || data.State == "checking" {
-					@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeIcon, Class: "size-7", Attributes: templ.Attributes{"data-calendar-teams-retry": "", "hidden": data.State != "error", "aria-label": retryLabel, "title": retryLabel, "data-on-click": onAction("retryCalendarTeams", actionClosest("[data-calendar-create-form]"))}}) {
-						@icon.RefreshCw(icon.Props{Class: "size-3.5"})
-					}
-				}
-				if removable {
-					<input type="hidden" name="google_meet_meeting" value="true" data-calendar-meet-existing/>
-					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", DefaultChecked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-on-change": onAction("toggleCalendarMeetRemoval", actionElement)}})
-				} else if replaceable {
-					@switchcomp.Switch(switchcomp.Props{ID: id, Value: "true", DefaultChecked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-calendar-teams-replace-toggle": "", "data-on-change": onAction("toggleCalendarTeamsReplacement", actionElement)}})
-				} else {
-					@switchcomp.Switch(switchcomp.Props{ID: id, Name: name, Value: "true", DefaultChecked: data.State == "existing", Disabled: !available, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": strconv.FormatBool(available)}})
-				}
-			</div>
+			// The switch carries no field name: the form must not look as if it
+			// offered a meeting.
+			if replaceable {
+				@switchcomp.Switch(switchcomp.Props{ID: "calendar-create-teams", Value: "true", DefaultChecked: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "true", "data-calendar-teams-replace-toggle": "", "data-on-change": onAction("toggleCalendarTeamsReplacement", actionElement)}})
+			} else {
+				@switchcomp.Switch(switchcomp.Props{ID: "calendar-create-teams", Value: "true", DefaultChecked: data.State == "existing", Disabled: true, Attributes: templ.Attributes{"data-calendar-teams-toggle": "", "data-calendar-teams-available": "false"}})
+			}
 		</div>
-		if available && (data.Provider == "gmail" || data.EventID == "") {
-   {{ draftName, retryAction := "google_meet_draft_id", onAction("retryCalendarMeetPreview", actionClosest("[data-calendar-create-form]")) }}
-   if data.Provider != "gmail" {
-    {{ draftName, retryAction = "teams_draft_id", onAction("retryCalendarTeamsPreview", actionClosest("[data-calendar-create-form]")) }}
-   }
-			<div data-calendar-meet-preview data-calendar-meeting-provider={ name } hidden class="mt-2 space-y-2">
-				<input type="hidden" name={ draftName } value=""/>
-				<p data-calendar-meet-status role="status" aria-live="polite" class="text-xs text-muted-foreground"></p>
-				<div data-calendar-meet-link hidden class="flex min-w-0 items-center gap-2">
-					<a data-calendar-meet-url target="_blank" rel="noopener noreferrer" class="min-w-0 break-all text-sm underline underline-offset-4"></a>
-					@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"data-calendar-meet-copy": "", "data-on-click": onAction("copyCalendarMeetLink", actionElement)}}) {
-						{ i18n.T(ctx, "calendar.meet.copy_link") }
-					}
-				</div>
-				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"data-calendar-meet-prepare-retry": "", "hidden": true, "data-on-click": retryAction}}) {
-					{ i18n.T(ctx, "calendar.retry") }
+	} else if removable {
+		<input type="hidden" name="google_meet_meeting" value="true" data-calendar-meet-existing/>
+		<input type="checkbox" hidden checked value="true" data-calendar-teams-toggle data-calendar-teams-available="true"/>
+	} else {
+		// One that can't be used carries no field name either, as scripts
+		// find the checkbox by it.
+		<input
+			type="checkbox"
+			hidden
+			if available {
+				name={ name }
+			}
+			value="true"
+			disabled?={ !available }
+			data-calendar-teams-toggle
+			data-calendar-teams-available={ strconv.FormatBool(available) }
+		/>
+	}
+	if data.State == "error" || data.State == "checking" {
+		@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Class: "mt-1 text-muted-foreground", Attributes: templ.Attributes{"data-calendar-teams-retry": "", "hidden": data.State != "error", "data-on-click": onAction("retryCalendarTeams", actionClosest("[data-calendar-create-form]"))}}) {
+			@icon.RefreshCw(icon.Props{Class: "size-3.5"})
+			{ retryLabel }
+		}
+	}
+	if available && (data.Provider == "gmail" || data.EventID == "") {
+		{{ draftName, retryAction := "google_meet_draft_id", onAction("retryCalendarMeetPreview", actionClosest("[data-calendar-create-form]")) }}
+		if data.Provider != "gmail" {
+			{{ draftName, retryAction = "teams_draft_id", onAction("retryCalendarTeamsPreview", actionClosest("[data-calendar-create-form]")) }}
+		}
+		<div data-calendar-meet-preview data-calendar-meeting-provider={ name } hidden class="mt-2 space-y-2">
+			<input type="hidden" name={ draftName } value=""/>
+			<p data-calendar-meet-status role="status" aria-live="polite" class="text-xs text-muted-foreground"></p>
+			<div data-calendar-meet-link hidden class="flex min-w-0 items-center gap-2">
+				<a data-calendar-meet-url target="_blank" rel="noopener noreferrer" class="min-w-0 break-all text-sm underline underline-offset-4"></a>
+				@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"data-calendar-meet-copy": "", "data-on-click": onAction("copyCalendarMeetLink", actionElement)}}) {
+					{ i18n.T(ctx, "calendar.meet.copy_link") }
 				}
 			</div>
-		} else if data.Provider == "gmail" && data.JoinURL != "" {
-			<a data-calendar-meet-existing-link href={ templ.SafeURL(data.JoinURL) } target="_blank" rel="noopener noreferrer" class="mt-2 block break-all text-sm underline underline-offset-4">{ data.JoinURL }</a>
-		}
-		if removable {
-			<p data-calendar-meet-removal hidden role="status" class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.meet.removal") }</p>
-		}
-		if replaceable {
-			<div data-calendar-teams-replace hidden role="status" class="mt-2 space-y-2 rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
-				<p class="font-medium text-foreground">{ i18n.T(ctx, "calendar.teams.replace.title") }</p>
-				<p>{ i18n.T(ctx, "calendar.teams.replace.intro") }</p>
-				<ul class="list-disc space-y-1 pl-4">
-					<li>{ i18n.T(ctx, "calendar.teams.replace.guests") }</li>
-					if data.Series {
-						<li>{ i18n.T(ctx, "calendar.teams.replace.series") }</li>
-					}
-					<li>{ i18n.T(ctx, "calendar.teams.replace.description") }</li>
-				</ul>
-				<label class="flex items-start gap-2 text-foreground">
-					<input type="checkbox" class="mt-0.5" data-calendar-teams-replace-confirm/>
-					<span>{ i18n.T(ctx, "calendar.teams.replace.confirm") }</span>
-				</label>
-			</div>
-		}
+			@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Attributes: templ.Attributes{"data-calendar-meet-prepare-retry": "", "hidden": true, "data-on-click": retryAction}}) {
+				{ i18n.T(ctx, "calendar.retry") }
+			}
+		</div>
+	} else if data.Provider == "gmail" && data.JoinURL != "" {
+		<a data-calendar-meet-existing-link href={ templ.SafeURL(data.JoinURL) } target="_blank" rel="noopener noreferrer" class="mt-2 block break-all text-sm underline underline-offset-4">{ data.JoinURL }</a>
+	}
+	if removable {
+		<p data-calendar-meet-removal hidden role="status" class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.meet.removal") }</p>
+	}
+	if replaceable {
+		<div data-calendar-teams-replace hidden role="status" class="mt-2 space-y-2 rounded-md border border-border bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground">
+			<p class="font-medium text-foreground">{ i18n.T(ctx, "calendar.teams.replace.title") }</p>
+			<p>{ i18n.T(ctx, "calendar.teams.replace.intro") }</p>
+			<ul class="list-disc space-y-1 pl-4">
+				<li>{ i18n.T(ctx, "calendar.teams.replace.guests") }</li>
+				if data.Series {
+					<li>{ i18n.T(ctx, "calendar.teams.replace.series") }</li>
+				}
+				<li>{ i18n.T(ctx, "calendar.teams.replace.description") }</li>
+			</ul>
+			<label class="flex items-start gap-2 text-foreground">
+				<input type="checkbox" class="mt-0.5" data-calendar-teams-replace-confirm/>
+				<span>{ i18n.T(ctx, "calendar.teams.replace.confirm") }</span>
+			</label>
+		</div>
 	}
 }

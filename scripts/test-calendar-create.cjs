@@ -61,7 +61,7 @@ const context = vm.createContext({initializeCalendarDialogResize(){},
 loadI18n(context)
 vm.runInContext(['popoverPositioner', 'popoverShown', 'closePopoverAround', 'dialogOf'].map(helper).join('\n'), context)
 vm.runInContext('var _calendarSelectedDay = {period: "week:2026-09-28", date: "2026-10-03"}, _calendarCreateRange = null;\n' +
-  ['configureCalendarCreateDialog', 'adjustCalendarCreateAllDayRange', 'updateCalendarRecurrenceForm', 'updateCalendarTeamsForm', 'calendarTeamsReplacing', 'updateCalendarCreateForm', 'initializeCalendarCreateForm', 'validateCalendarCreatePickers', 'setCalendarCreateError', 'syncCalendarDescription', 'submitCalendarCreate'].map(helper).join('\n'), context)
+  ['configureCalendarCreateDialog', 'adjustCalendarCreateAllDayRange', 'updateCalendarRecurrenceForm', 'updateCalendarTeamsForm', 'updateCalendarMeetingChoice', 'calendarTeamsReplacing', 'updateCalendarCreateForm', 'initializeCalendarCreateForm', 'validateCalendarCreatePickers', 'setCalendarCreateError', 'syncCalendarDescription', 'submitCalendarCreate'].map(helper).join('\n'), context)
 vm.runInContext(source.slice(source.indexOf('document.addEventListener("submit",', source.indexOf('function submitCalendarCreate(')), source.indexOf('function updateCalendarResponseForm(')), context)
 function testDialogLifecycle() {
   const handlers = {}, calls = [], notices = [], animations = [], reveals = [], timers = [], microtasks = []

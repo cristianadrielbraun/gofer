@@ -5,6 +5,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/checkbox"
 	"github.com/cristianadrielbraun/gofer/components/dialog"
 	"github.com/cristianadrielbraun/gofer/components/icon"
+	"strings"
 )
 
 // The Export and import tab lists each action as a short row; an action that
@@ -85,7 +86,7 @@ func dataDialogBodyID(dialogID, bodyID string) string {
 // dataActionRow is one action: its name, what it does, and the button that
 // opens its dialog, loading the dialog's content from load when set.
 templ dataActionRow(title, description, dialogID, bodyID, load, label string, buttonIcon templ.Component, off dataActionOff) {
-	<div class="settings-row border-t border-border/60 pt-5 space-y-3" data-data-action={ dialogID }>
+	<div class="settings-row border-t border-border/60 pt-5 space-y-3" data-data-action={ dialogID } data-setting-anchor={ strings.TrimSuffix(dialogID, "-dialog") }>
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
 			<div class="min-w-0">
 				<h4 class="text-sm font-medium text-foreground">{ title }</h4>

@@ -1407,10 +1407,10 @@ func attachmentPosition(settings map[string]string) string {
 
 // EmailBodyStyle is how message bodies look until one is switched in the
 // reading pane: "theme" follows the app's color mode, "dark" and "light"
-// recolor the message, and "original" shows it as sent.
+// recolor the message, "original" shows it as sent, and "text" shows plain text.
 func EmailBodyStyle(settings map[string]string) string {
 	switch value := uiSettingGet(settings, "email_body_style", "theme"); value {
-	case "dark", "light", "original":
+	case "dark", "light", "original", "text":
 		return value
 	}
 	return "theme"

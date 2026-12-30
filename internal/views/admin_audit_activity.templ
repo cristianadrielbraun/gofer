@@ -68,7 +68,7 @@ templ AdminAuditActivityPage(data AdminAuditActivityData, verification ...AdminS
 						<p class="mt-1 text-sm text-muted-foreground">{ i18n.T(ctx, "admin.activity.unmanaged") }</p>
 					</div>
 				} else if data.StepUpRequired {
-					<div role="alert" class="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 px-5 py-5 text-amber-900 dark:text-amber-100" data-admin-audit-activity-locked>
+					<div role="alert" class="mt-6 rounded-lg border border-amber-500/30 bg-amber-500/10 px-5 py-5 text-amber-900 dark:text-amber-100" data-admin-audit-activity-locked data-security-step-up>
 						<p class="font-semibold">{ i18n.T(ctx, "admin.verify.required") }</p>
 						<p class="mt-1 text-sm">{ i18n.T(ctx, "admin.audit.verify") }</p>
 						<div class="mt-4">
@@ -187,7 +187,7 @@ templ adminAuditHeaderActions(data AdminAuditActivityData) {
 		}
 	}
 	if AdminCan(ctx, authz.ActivityRetention) {
-		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor("admin-audit-retention-dialog"), templ.Attributes{"aria-haspopup": "dialog"})}) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor("admin-audit-retention-dialog"), templ.Attributes{"aria-haspopup": "dialog", "data-setting-anchor": "audit-retention"})}) {
 			@icon.Settings(icon.Props{Class: "size-4"})
 			{ i18n.T(ctx, "admin.activity.settings") }
 		}

@@ -638,14 +638,19 @@ templ EmailBodyStyleTabs(emailID string, global bool, listHeight string, trigger
 				@icon.FileText(icon.Props{Class: "size-3"})
 				{ i18n.T(ctx, "mail.body_style.original") }
 			}
+			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "text", Attributes: templ.Attributes{"data-email-body-mode-button": "text", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.text_label")}}) {
+				@icon.TextAlignStart(icon.Props{Class: "size-3"})
+				{ i18n.T(ctx, "mail.body_style.text") }
+			}
 		}
 		@tabs.Content(tabs.ContentProps{Value: "dark", Class: "sr-only"}) {}
 		@tabs.Content(tabs.ContentProps{Value: "light", Class: "sr-only"}) {}
 		@tabs.Content(tabs.ContentProps{Value: "original", Class: "sr-only"}) {}
+		@tabs.Content(tabs.ContentProps{Value: "text", Class: "sr-only"}) {}
 	}
 }
 
-// EmailBodyStyleCycleButton steps the message body through dark, light and original. Small
+// EmailBodyStyleCycleButton steps the message body through its four styles. Small
 // screens show it above the body, in mailViewBodyTools.
 templ EmailBodyStyleCycleButton(emailID string) {
 	@button.Button(button.Props{
@@ -667,6 +672,9 @@ templ EmailBodyStyleCycleButton(emailID string) {
 		</span>
 		<span class="contents" data-email-body-mode-icon="original">
 			@icon.FileText(icon.Props{Class: "size-3.5"})
+		</span>
+		<span class="contents" data-email-body-mode-icon="text">
+			@icon.TextAlignStart(icon.Props{Class: "size-3.5"})
 		</span>
 	}
 }

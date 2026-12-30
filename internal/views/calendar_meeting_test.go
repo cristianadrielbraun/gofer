@@ -39,7 +39,7 @@ func TestCalendarEventTeamsLabelAndResponsiveJoinButton(t *testing.T) {
 			}
 		}
 		teams := strings.Contains(link, "teams.")
-		if strings.Contains(html, "This is a Microsoft Teams meeting") != teams {
+		if strings.Contains(html, `data-calendar-meeting-service="teams">Microsoft Teams<`) != teams {
 			t.Errorf("Teams label incorrectly rendered for %s", link)
 		}
 	}
@@ -50,7 +50,7 @@ func TestCalendarEventGoogleMeetLabel(t *testing.T) {
 	if err := CalendarEventDialog(CalendarEventDetails{JoinURL: "https://meet.google.com/abc-defg-hij"}, nil).Render(t.Context(), &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"This is a Google Meet meeting", `href="https://meet.google.com/abc-defg-hij"`, "data-calendar-join-meeting"} {
+	for _, want := range []string{`data-calendar-meeting-service="google-meet">Google Meet<`, `data-meeting-service-icon="google-meet"`, `href="https://meet.google.com/abc-defg-hij"`, "data-calendar-join-meeting"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %s", want)
 		}

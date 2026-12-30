@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -524,9 +525,136 @@ func TestMCPTokenChangesShowInSignInActivity(t *testing.T) {
 		t.Fatalf("AI access events = %v", events)
 	}
 	generic := securityEventTitle(t.Context(), "something_else", true)
-	for _, kind := range []auth.AuthEventType{auth.AuthEventAITokenCreated, auth.AuthEventAITokenRevoked, auth.AuthEventAIAppAllowed, auth.AuthEventAIAppRevoked} {
+	for _, kind := range []auth.AuthEventType{auth.AuthEventAITokenCreated, auth.AuthEventAITokenChanged, auth.AuthEventAITokenRevoked, auth.AuthEventAIAppAllowed, auth.AuthEventAIAppRevoked} {
 		if title := securityEventTitle(t.Context(), kind, true); title == generic {
 			t.Errorf("%s shows as %q", kind, title)
+		}
+	}
+}
+
+// mcpTokenPost sends a form to one of the owner's tokens and returns the
+// panel it answers with.
+func mcpTokenPost(t *testing.T, handle http.HandlerFunc, session *http.Cookie, id string, form url.Values) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens/"+id, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+	req.SetPathValue("id", id)
+	req.AddCookie(session)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+	rec := httptest.NewRecorder()
+	handle(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// A token can be changed in Settings: its name, what it may do and which
+// mailboxes it reaches, but not its text or expiry. That takes a recent
+// verification, a mistake opens the dialog again, and a real change shows in
+// the security activity once.
+func TestMCPSettingsEditToken(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	ctx := t.Context()
+	expires := time.Now().UTC().Add(48 * time.Hour)
+	mailbox := mcpOwnMailboxKey("victim-account")
+	made, secret, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Name: "Laptop", Scopes: []string{MCPScopeMailRead}, Mailboxes: []string{mailbox, "account:removed-account"}, ExpiresAt: &expires})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() storage.MCPToken {
+		t.Helper()
+		token, err := db.VerifyMCPToken(ctx, secret, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	edit := func(session *http.Cookie, form url.Values) string {
+		t.Helper()
+		return mcpTokenPost(t, h.handleUpdateMCPToken, session, made.ID, form)
+	}
+	opened := regexp.MustCompile(`id="mcp-token-edit-` + made.ID + `"[^>]*data-templ-default-open`)
+
+	body := edit(mcpOwnerSession(t, h, false), url.Values{"name": {"Phone"}, "scope": {MCPScopeMailSend}})
+	if now().Name != "Laptop" || strings.Contains(body, "data-mcp-edit=") || !strings.Contains(body, "data-mcp-edit-verify") {
+		t.Fatalf("token changed, or its form offered, without a recent verification:\n%s", body)
+	}
+
+	// Without anything it may do: the dialog opens again with the new name.
+	body = edit(session, url.Values{"name": {"Phone"}, "mailbox_choice": {"1"}, "mailbox": {mailbox}})
+	if now().Name != "Laptop" || !opened.MatchString(body) || !strings.Contains(body, "data-mcp-edit-error") || !strings.Contains(body, `value="Phone"`) {
+		t.Fatalf("panel after a mistake:\n%s", body)
+	}
+
+	// Only a new name: the mailbox that is gone from Gofer is still offered,
+	// under a name people know, and stays with the token.
+	rename := url.Values{"name": {"Phone"}, "scope": {MCPScopeMailRead}, "mailbox_choice": {"1"}, "mailbox": {mailbox, "account:removed-account"}}
+	body = edit(session, rename)
+	if got := now(); got.Name != "Phone" || !slices.Equal(got.Mailboxes, made.Mailboxes) || opened.MatchString(body) ||
+		!strings.Contains(body, `value="account:removed-account"`) || !strings.Contains(body, "Its account was removed") {
+		t.Fatalf("after renaming: %+v\n%s", got, body)
+	}
+	edit(session, rename) // nothing changes, so nothing is recorded
+
+	// A mailbox the token didn't have and that isn't the user's is left out.
+	edit(session, url.Values{"name": {"Phone"}, "scope": {MCPScopeMailRead, MCPScopeMailSend, "made.up"}, "mailbox_choice": {"1"}, "mailbox": {mailbox, "account:someone-else"}})
+	got := now()
+	if strings.Join(got.Scopes, " ") != MCPScopeMailRead+" "+MCPScopeMailSend || !slices.Equal(got.Mailboxes, []string{mailbox}) ||
+		got.ExpiresAt == nil || !got.ExpiresAt.Equal(expires) {
+		t.Fatalf("after changing what it may do: %+v", got)
+	}
+	if events := mcpAccessEvents(t, h); len(events) != 1 || events[auth.AuthEventAITokenChanged] != 2 {
+		t.Fatalf("AI access events = %v", events)
+	}
+
+	if err := db.RevokeMCPToken(ctx, "owner", made.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	body = edit(session, url.Values{"name": {"Back"}, "scope": {MCPScopeMailRead}})
+	if tokens, err := db.ListMCPTokens(ctx, "owner"); err != nil || len(tokens) != 1 || tokens[0].Name != "Phone" || tokens[0].RevokedAt == nil ||
+		!strings.Contains(body, "data-mcp-error") || strings.Contains(body, "data-mcp-edit=") {
+		t.Fatalf("editing a revoked token: %+v, %v\n%s", tokens, err, body)
+	}
+}
+
+// A token that no longer works can be removed from the list, after a dialog;
+// one that works offers to revoke it instead, and stays when asked anyway.
+func TestMCPSettingsRemoveEndedToken(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	ctx := t.Context()
+	make := func(name string) string {
+		t.Helper()
+		token, _, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Name: name, Scopes: []string{MCPScopeMailRead}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token.ID
+	}
+	works, ended := make("Laptop"), make("Old laptop")
+	if err := db.RevokeMCPToken(ctx, "owner", ended, nil); err != nil {
+		t.Fatal(err)
+	}
+	panel := mcpTokenPost(t, h.handleRemoveMCPToken, session, works, nil)
+	for what, ok := range map[string]bool{
+		"the working token stays":       strings.Contains(panel, `data-mcp-token="`+works+`"`),
+		"it can be revoked and edited":  strings.Contains(panel, `id="mcp-token-revoke-`+works+`"`) && strings.Contains(panel, `id="mcp-token-edit-`+works+`"`),
+		"it can't be removed":           !strings.Contains(panel, `id="mcp-token-remove-`+works+`"`),
+		"the revoked one can":           regexp.MustCompile(`hx-post="/api/settings/mcp/tokens/` + ended + `/remove"[^>]*>\s*<input type="hidden" name="_csrf"`).MatchString(panel),
+		"with a question":               strings.Contains(panel, "Remove the token Old laptop?"),
+		"but not be revoked or changed": !strings.Contains(panel, `id="mcp-token-revoke-`+ended+`"`) && !strings.Contains(panel, `id="mcp-token-edit-`+ended+`"`),
+	} {
+		if !ok {
+			t.Errorf("%s: false", what)
+		}
+	}
+	for range 2 { // once more, as from a page that still shows it
+		panel = mcpTokenPost(t, h.handleRemoveMCPToken, session, ended, nil)
+		if strings.Contains(panel, ended) || !strings.Contains(panel, works) || strings.Contains(panel, "data-mcp-error") {
+			t.Fatalf("panel after removing:\n%s", panel)
 		}
 	}
 }
@@ -615,11 +743,13 @@ func TestMCPSettingsShowNamesNotKeys(t *testing.T) {
 		}
 		return m[1]
 	}
+	// The checkboxes send the keys, but nobody sees those.
+	shown := regexp.MustCompile(`<input[^>]*>`).ReplaceAllString(panel, "")
 	for what, ok := range map[string]bool{
 		"the token's scopes are named":      text("data-mcp-token-scopes") == "Read mail · Send mail",
 		"the app's scopes are named":        text("data-mcp-grant-scopes") == "Read mail",
 		"a removed mailbox says so":         text("data-mcp-token-mailboxes") == "Removed mailbox",
-		"no mailbox key shows":              !strings.Contains(panel, "removed-account"),
+		"no mailbox key shows":              !strings.Contains(shown, "removed-account"),
 		"the app is signed out":             strings.Contains(panel, `aria-label="Sign Notes app out"`) && strings.Contains(panel, "Sign Notes app out?"),
 		"the token is revoked":              strings.Contains(panel, `aria-label="Revoke Laptop"`) && strings.Contains(panel, "Revoke the token Laptop?"),
 		"no service account title borrowed": !strings.Contains(panel, "Revoke Notes app?"),

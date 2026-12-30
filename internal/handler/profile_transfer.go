@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mailrules"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -1344,6 +1345,13 @@ func importProfilePreferences(ctx context.Context, db *storage.DB, owner string,
 		for key, value := range preferences.UI {
 			resolvedKey, ok := resolveProfileRefs(key, accountIDs)
 			if !ok {
+				continue
+			}
+			// The meeting servers already here stay, beside the imported ones.
+			if resolvedKey == calendar.MeetingServersSetting {
+				if merged, err := calendar.MergeMeetingServers(current[resolvedKey], value); err == nil {
+					updates[resolvedKey] = merged
+				}
 				continue
 			}
 			if merged, ok := mergeProfileSetting(current[resolvedKey], value, accountIDs); ok {

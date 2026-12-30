@@ -118,6 +118,8 @@ func bodyStyleLabel(ctx context.Context, value string) string {
 	switch value {
 	case "dark", "light", "original":
 		return i18n.T(ctx, "mail.body_style."+value)
+	case "text":
+		return i18n.T(ctx, "settings.messages.style.text")
 	}
 	return i18n.T(ctx, "settings.messages.style.theme")
 }

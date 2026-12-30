@@ -982,7 +982,7 @@ func ScheduledViewAppearanceSetting(uiSettings map[string]string) templ.Componen
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		folder := virtualFolderAppearance("scheduled", uiSettings)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<div class=\"settings-card bg-card rounded-lg border p-6\" data-virtual-view-appearance-setting><div class=\"flex items-center gap-3\"><span class=\"flex size-8 shrink-0 items-center justify-center text-muted-foreground\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "<div class=\"settings-card bg-card rounded-lg border p-6\" data-virtual-view-appearance-setting data-setting-anchor=\"scheduled-view\"><div class=\"flex items-center gap-3\"><span class=\"flex size-8 shrink-0 items-center justify-center text-muted-foreground\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

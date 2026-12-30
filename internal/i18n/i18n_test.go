@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -116,44 +117,213 @@ func placeholders(message string) []string {
 	return slices.Compact(found)
 }
 
+// Forms a language has a category for but words like ".other", so its catalog
+// may leave them out.
+var optionalPluralForms = map[Locale][]string{
+	"es":    {"many"},
+	"it":    {"many"},
+	"pt-br": {"many"},
+	"ro":    {"few"},
+}
+
+// pluralForms returns the forms counted messages take in locale.
+func pluralForms(locale Locale) []string {
+	forms := []string{pluralForm(locale, 1_000_000)}
+	for count := 0; count <= 200; count++ {
+		forms = append(forms, pluralForm(locale, count))
+	}
+	sort.Strings(forms)
+	return slices.Compact(forms)
+}
+
+// pluralBase returns the key of the counted message that key is a form of.
+// A key such as "rules.accounts.many", with no English ".one" and ".other"
+// beside it, is an ordinary message.
+func pluralBase(key string) (base, form string, ok bool) {
+	dot := strings.LastIndex(key, ".")
+	if dot < 0 {
+		return "", "", false
+	}
+	base, form = key[:dot], key[dot+1:]
+	_, one := catalogs[English][base+".one"]
+	_, other := catalogs[English][base+".other"]
+	switch form {
+	case "zero", "one", "two", "few", "many", "other":
+		return base, form, one && other
+	}
+	return "", "", false
+}
+
+// catalogProblems lists where locale's catalog differs from English's: it has
+// English's messages and its own plural forms, using only English's
+// placeholders.
+func catalogProblems(locale Locale) []string {
+	english, messages := catalogs[English], catalogs[locale]
+	forms := pluralForms(locale)
+	var problems []string
+	report := func(format string, args ...any) {
+		problems = append(problems, fmt.Sprintf(string(locale)+": "+format, args...))
+	}
+	for key, message := range messages {
+		if strings.TrimSpace(message) == "" {
+			report("%s is empty", key)
+		}
+		base, form, counted := pluralBase(key)
+		var allowed []string
+		if counted {
+			if form != "one" && form != "other" && !slices.Contains(forms, form) {
+				report("%s is a form the language doesn't have", key)
+			}
+			// ".one" may need the number English leaves out of its own, as
+			// Russian does, where it is also used for 21.
+			allowed = append(placeholders(english[base+".one"]), placeholders(english[base+".other"])...)
+			if form == "one" && locale != English && pluralForm(locale, 21) == "one" &&
+				slices.Contains(placeholders(english[base+".other"]), "{count}") &&
+				!slices.Contains(placeholders(message), "{count}") {
+				report("%s needs {count}, as it is also used for 21", key)
+			}
+		} else if _, ok := english[key]; ok {
+			allowed = placeholders(english[key])
+		} else {
+			report("%s is not an English message", key)
+			continue
+		}
+		// A translation may leave a value out, as "el único mensaje" does
+		// with {count}, but can't use one English doesn't fill in.
+		if locale != English {
+			for _, name := range placeholders(message) {
+				if !slices.Contains(allowed, name) {
+					report("%s uses %s, which English doesn't have", key, name)
+				}
+			}
+		}
+		if base, ok := strings.CutSuffix(key, ".one"); ok && messages[base+".other"] == "" {
+			report("%s has no .other form", key)
+		}
+	}
+	if locale == English {
+		return problems
+	}
+	for key := range english {
+		if _, ok := messages[key]; !ok {
+			report("%s is missing", key)
+		}
+		base, form, counted := pluralBase(key)
+		if !counted || form != "other" {
+			continue
+		}
+		for _, form := range forms {
+			if form != "one" && form != "other" && !slices.Contains(optionalPluralForms[locale], form) && messages[base+"."+form] == "" {
+				report("%s.%s is missing", base, form)
+			}
+		}
+	}
+	return problems
+}
+
 // Every catalog has exactly English's messages, using only its placeholders,
 // so a language can't silently fall behind.
 func TestCatalogsMatchEnglish(t *testing.T) {
-	english := catalogs[English]
 	for _, locale := range Locales() {
-		messages := catalogs[locale]
-		if messages["language.native_name"] == "" {
+		if catalogs[locale]["language.native_name"] == "" {
 			t.Errorf("%s: language.native_name is empty", locale)
 		}
-		for key, message := range messages {
-			if strings.TrimSpace(message) == "" {
-				t.Errorf("%s: %s is empty", locale, key)
+		for _, problem := range catalogProblems(locale) {
+			t.Error(problem)
+		}
+	}
+}
+
+func TestPluralFormFollowsTheLanguage(t *testing.T) {
+	cases := map[Locale]map[int]string{
+		"en":    {0: "other", 1: "one", 2: "other", 21: "other"},
+		"ru":    {0: "many", 1: "one", 2: "few", 5: "many", 11: "many", 21: "one", 22: "few", 112: "many"},
+		"uk":    {1: "one", 3: "few", 12: "many", 101: "one"},
+		"sk":    {1: "one", 2: "few", 4: "few", 5: "other", 22: "other"},
+		"pt-br": {0: "other", 1: "one", 2: "other"},
+		"zh-cn": {0: "other", 1: "one", 2: "other"},
+	}
+	for locale, counts := range cases {
+		for count, want := range counts {
+			if got := pluralForm(locale, count); got != want {
+				t.Errorf("pluralForm(%s, %d) = %q, want %q", locale, count, got, want)
 			}
-			if _, ok := english[key]; !ok {
-				t.Errorf("%s: %s is not an English message", locale, key)
+		}
+	}
+}
+
+// The languages Gofer already had keep their text: ".one" for 1 and ".other"
+// for every other count.
+func TestEarlierLanguagesKeepTheirCountedText(t *testing.T) {
+	counts := []int{1_000_000}
+	for count := 0; count <= 200; count++ {
+		counts = append(counts, count)
+	}
+	for _, locale := range []Locale{"de", "en", "es", "it", "pt-br", "ro", "zh-cn"} {
+		for key := range catalogs[English] {
+			base, ok := strings.CutSuffix(key, ".one")
+			if !ok {
 				continue
 			}
-			// A translation may leave a value out, as "el único mensaje" does
-			// with {count}, but can't use one English doesn't fill in.
-			if locale != English {
-				for _, name := range placeholders(message) {
-					if !slices.Contains(placeholders(english[key]), name) {
-						t.Errorf("%s: %s uses %s, which English doesn't have", locale, key, name)
-					}
+			for _, count := range counts {
+				form := ".other"
+				if count == 1 {
+					form = ".one"
+				}
+				want := format(catalogs[locale][base+form], []any{"count", count})
+				if got := TranslateCount(locale, base, count); got != want {
+					t.Fatalf("%s: %s for %d = %q, want %q", locale, base, count, got, want)
 				}
 			}
-			if base, ok := strings.CutSuffix(key, ".one"); ok && messages[base+".other"] == "" {
-				t.Errorf("%s: %s has no .other form", locale, key)
-			}
 		}
-		if locale == English {
-			continue
+	}
+}
+
+func TestTranslateCountPicksTheLanguagesForm(t *testing.T) {
+	saved := catalogs
+	defer func() { catalogs = saved }()
+	catalogs = map[Locale]map[string]string{
+		English: {"msg.one": "{count} message", "msg.other": "{count} messages", "new.one": "{count} file", "new.other": "{count} files"},
+		"ru":    {"msg.one": "{count} письмо", "msg.few": "{count} письма", "msg.many": "{count} писем", "msg.other": "{count} письма"},
+		"sk":    {"msg.one": "{count} správa", "msg.other": "{count} správ"},
+	}
+	cases := []struct {
+		locale Locale
+		key    string
+		count  int
+		want   string
+	}{
+		{"ru", "msg", 21, "21 письмо"},
+		{"ru", "msg", 3, "3 письма"},
+		{"ru", "msg", 5, "5 писем"},
+		{"sk", "msg", 3, "3 správ"},
+		{"ru", "new", 21, "21 files"},
+		{"ru", "new", 1, "1 file"},
+		{"ru", "none", 2, "none.other"},
+	}
+	for _, c := range cases {
+		if got := TranslateCount(c.locale, c.key, c.count); got != c.want {
+			t.Errorf("TranslateCount(%s, %s, %d) = %q, want %q", c.locale, c.key, c.count, got, c.want)
 		}
-		for key := range english {
-			if _, ok := messages[key]; !ok {
-				t.Errorf("%s: %s is missing", locale, key)
-			}
-		}
+	}
+}
+
+func TestCatalogCheckAsksForTheLanguagesPluralForms(t *testing.T) {
+	saved := catalogs
+	defer func() { catalogs = saved }()
+	english := map[string]string{"off.one": "Disable 1 person", "off.other": "Disable {count} people", "rules.accounts.many": "{count} accounts"}
+	russian := map[string]string{"off.one": "Отключить {count} человека", "off.few": "Отключить {count} человек", "off.many": "Отключить {count} человек", "off.other": "Отключить {count} человека", "rules.accounts.many": "Учётных записей: {count}"}
+	catalogs = map[Locale]map[string]string{English: english, "ru": russian}
+	if got := catalogProblems("ru"); len(got) != 0 {
+		t.Fatalf("complete Russian catalog: %v", got)
+	}
+	delete(russian, "off.few")
+	russian["off.one"] = "Отключить одного человека"
+	got := catalogProblems("ru")
+	sort.Strings(got)
+	want := []string{"ru: off.few is missing", "ru: off.one needs {count}, as it is also used for 21"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("problems = %v, want %v", got, want)
 	}
 }
 

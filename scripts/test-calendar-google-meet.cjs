@@ -17,7 +17,7 @@ const requests=[],timers=[],copied=[]
 let ids=0,error=''
 const context=vm.createContext({URLSearchParams,AbortController,window:{crypto:{randomUUID(){return 'draft-'+(++ids)}}},navigator:{clipboard:{writeText(value){copied.push(value);return Promise.resolve()}}},setTimeout(fn,ms){const timer={fn,ms};timers.push(timer);return timer},clearTimeout(timer){const i=timers.indexOf(timer);if(i!==-1)timers.splice(i,1)},fetch(url,options){return new Promise((resolve,reject)=>requests.push({url,options,resolve,reject}))},updateCalendarCreateForm(){context.updateCalendarMeetPreview(form,false)},adjustCalendarCreateAllDayRange(){},setCalendarCreateError(_form,message){error=message}})
 loadI18n(context)
-vm.runInContext(['updateCalendarMeetPreview','prepareCalendarMeetPreview','retryCalendarMeetPreview','copyCalendarMeetLink','validateCalendarCreatePickers'].map(helper).join('\n'),context)
+vm.runInContext(['updateCalendarMeetPreview','prepareCalendarMeetPreview','retryCalendarMeetPreview','copyCalendarMeetLink','copyCalendarLink','validateCalendarCreatePickers'].map(helper).join('\n'),context)
 function respond(request,data,ok=true){request.resolve({ok,json(){return Promise.resolve(data)}})}
 async function settle(){await new Promise(resolve=>setImmediate(resolve))}
 ;(async()=>{
