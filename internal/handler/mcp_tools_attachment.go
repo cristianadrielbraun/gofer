@@ -1,14 +1,15 @@
 package handler
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,7 +26,11 @@ const mcpReadAttachmentMaxBytes = composeAttachmentMaxBytes
 type mcpAttachmentID int64
 
 func (id *mcpAttachmentID) UnmarshalJSON(raw []byte) error {
-	n, err := strconv.ParseInt(strings.Trim(string(raw), `"`), 10, 64)
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		text = string(raw)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
 	if err != nil {
 		return errors.New("attachment_id is an attachment's id from read_message")
 	}
@@ -78,13 +83,7 @@ func (h *Handler) addMCPAttachmentTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpReadAttachmentOut{}, err
 			}
-			out := mcpReadAttachmentOut{Filename: info.Filename, SizeBytes: int64(len(content)),
-				ContentType: cmp.Or(strings.TrimSpace(info.ContentType), "application/octet-stream")}
-			// A client may name the file after the end of its address, where
-			// nothing, "." and ".." are not names.
-			if strings.Trim(out.Filename, ". ") == "" {
-				out.Filename = "attachment"
-			}
+			out := mcpReadAttachmentOut{Filename: mcpAttachmentName(info.Filename), ContentType: mailFileMediaType(info.ContentType), SizeBytes: int64(len(content))}
 			return &mcp.CallToolResult{Content: []mcp.Content{
 				&mcp.TextContent{Text: fmt.Sprintf("%s (%s, %d bytes)", out.Filename, out.ContentType, out.SizeBytes)},
 				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
@@ -93,6 +92,17 @@ func (h *Handler) addMCPAttachmentTools(server *mcp.Server) {
 				}},
 			}}, out, nil
 		})
+}
+
+// mcpAttachmentName is the name the sender gave a file, as valid text. A
+// client may name the file after the end of its address, where nothing, "."
+// and ".." are not names.
+func mcpAttachmentName(filename string) string {
+	name := strings.ToValidUTF8(filename, "\uFFFD")
+	if strings.TrimFunc(name, func(r rune) bool { return r == '.' || unicode.IsSpace(r) }) == "" {
+		return "attachment"
+	}
+	return name
 }
 
 // mcpMessageAttachment looks up an attachment of a message the token may
@@ -136,7 +146,13 @@ func (h *Handler) mcpAttachmentFile(ctx context.Context, info *storage.Attachmen
 	if err := resp.Err(); err != nil {
 		return nil, fmt.Errorf("the attachment couldn't be downloaded from the mail server: %w", err)
 	}
-	if size := int64(len(resp.Body)); size > mcpReadAttachmentMaxBytes {
+	size := int64(len(resp.Body))
+	// The route can't take back its answer when reading the file fails
+	// halfway: all that shows is that less came than it declared.
+	if declared, err := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64); err == nil && size < declared {
+		return nil, errors.New("the attachment couldn't be downloaded whole")
+	}
+	if size > mcpReadAttachmentMaxBytes {
 		return nil, errMCPAttachmentTooLarge(size)
 	}
 	if resp.Body == nil {

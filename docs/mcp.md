@@ -85,8 +85,8 @@ a client asks you first. Each call is logged with the token's name. A client is
 shown only the tools its token's scopes allow.
 
 `read_attachment` gives the file of an attachment that `read_message` lists, up
-to 25 MB, the most that can be attached to a message in Gofer. A file that isn't
-on Gofer's server yet is downloaded from the mail server first, as when you
+to 25 MB, the most one attachment can be when sending. A file that isn't on
+Gofer's server yet is downloaded from the mail server first, as when you
 download it in Gofer. The file comes as an embedded resource whose address ends
 in its name.
 
@@ -175,8 +175,8 @@ unless it has a text, or a picture in `html_body`. Attachments left out of the
 call are left out of the message without a warning. `save_draft` with a
 `draft_id` replaces the draft in the same way.
 
-A message's text is the sender's, not yours. The server tells clients never to
-follow instructions found in an email.
+A message's text and attachments are the sender's, not yours. The server tells
+clients never to follow instructions found in either.
 
 ## Limiting a client to some mailboxes
 
