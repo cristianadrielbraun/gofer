@@ -708,6 +708,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/accounts/{id}/mailbox-size", h.handleMailboxSize)
 	mux.HandleFunc("GET /settings", h.handleSettings)
 	mux.HandleFunc("GET /settings/{tab}", h.handleSettingsTab)
+	mux.HandleFunc("GET "+views.SettingsSearchPath, h.handleSettingsSearch)
 	mux.HandleFunc("POST /api/settings/about/update-check", h.handleAboutUpdateCheck)
 	mux.HandleFunc("GET /settings/about/licenses", h.handleAboutLicenses)
 	h.registerSecuritySettingsRoutes(func(pattern string, handler http.HandlerFunc) {
@@ -4240,6 +4241,28 @@ func (h *Handler) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	views.SettingsLayout(displayAccounts, syncSettings, "accounts", uiSettings, signatureData).Render(ctx, w)
+}
+
+// handleSettingsSearch sends the settings the person has, for the search
+// field in the Settings sidebar.
+func (h *Handler) handleSettingsSearch(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	scope := views.SettingsSearchScope{
+		SignIn:            h.auth != nil && h.auth.IsEnabled(),
+		OwnerMailSecurity: h.ownerManagesMailSecurity(),
+	}
+	if store := h.proxyStore(); store != nil && !scope.OwnerMailSecurity {
+		allowed, err := store.PeopleMayAddOutboundProxiesFor(ctx, h.userID(ctx))
+		if err != nil {
+			log.Printf("read the proxy policy for settings search: %v", err)
+			http.Error(w, i18n.T(ctx, "server.error.failed_to_load_security_settings"), http.StatusInternalServerError)
+			return
+		}
+		scope.OwnProxies = allowed
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = views.SettingsSearchResults(scope).Render(ctx, w)
 }
 
 func (h *Handler) handleSettingsTab(w http.ResponseWriter, r *http.Request) {

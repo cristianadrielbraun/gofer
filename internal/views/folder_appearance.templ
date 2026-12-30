@@ -128,7 +128,7 @@ templ VirtualFolderAppearanceButton(id, name string) {
 
 templ ScheduledViewAppearanceSetting(uiSettings map[string]string) {
 	{{ folder := virtualFolderAppearance("scheduled", uiSettings) }}
-	<div class="settings-card bg-card rounded-lg border p-6" data-virtual-view-appearance-setting>
+	<div class="settings-card bg-card rounded-lg border p-6" data-virtual-view-appearance-setting data-setting-anchor="scheduled-view">
 		<div class="flex items-center gap-3">
 			<span class="flex size-8 shrink-0 items-center justify-center text-muted-foreground">
 				@FolderAppearanceIcon(folder)

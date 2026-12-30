@@ -7521,6 +7521,77 @@ body:has(> #app-shell) {
   }
 }
 
+/* === SETTINGS SEARCH ===
+   What was typed stands out in each result, and the setting a result opens
+   is marked for a moment (settings-search.js, MARK_MS). */
+
+[data-settings-search-results] mark {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--sidebar-primary) 28%, transparent);
+  color: inherit;
+}
+
+/* The field's ring is as thin as the other inputs'. */
+[data-settings-sidebar] [data-slot="input-group"]:has([data-settings-search-input]:focus-visible) {
+  --tw-ring-shadow: 0 0 0 var(--ring-width) var(--tw-ring-color, currentcolor);
+}
+
+@keyframes setting-found {
+  0%, 60% {
+    border-color: color-mix(in oklab, var(--ring) 75%, transparent);
+    background-color: color-mix(in oklab, var(--ring) 10%, transparent);
+  }
+
+  100% {
+    border-color: transparent;
+    background-color: transparent;
+  }
+}
+
+[data-setting-anchor]:focus {
+  outline: none;
+}
+
+/* A row's own box starts at the line above it. The mark is drawn over the
+   row instead, as far from its text at the top as at the bottom, so that it
+   sits between the two lines. --setting-found-top is the space the row keeps
+   under its line (settings-search.js). */
+[data-setting-found]:not(.settings-card, [data-security-step-up]) {
+  position: relative;
+}
+
+[data-setting-found]:not(.settings-card, [data-security-step-up])::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--setting-found-top, 0px) - 10px) -10px -10px;
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  animation: setting-found 2.6s ease-out;
+}
+
+[data-setting-found]:is(.settings-card, [data-security-step-up]) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  animation: setting-card-found 2.6s ease-out;
+}
+
+/* The section is still loading: the mark waits before it fades. */
+[data-setting-found="loading"],
+[data-setting-found="loading"]::after {
+  animation-play-state: paused !important;
+}
+
+@keyframes setting-card-found {
+  0%, 60% {
+    outline-color: color-mix(in oklab, var(--ring) 75%, transparent);
+  }
+
+  100% {
+    outline-color: transparent;
+  }
+}
+
 /* === SMALL SCREENS: SETTINGS ===
    Each settings page reads like an app screen: the top bar names the page, the
    categories live in the drawer, and the section cards and item boxes (see

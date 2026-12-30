@@ -44,6 +44,12 @@ type MeetingServerForm struct {
 	Field     string
 }
 
+// onlineMeetingSettingsShown says whether the person has servers to see or
+// may add their own.
+func onlineMeetingSettingsShown(meetings calendar.MeetingPreferences) bool {
+	return meetings.Jitsi && (meetings.AddOwn || len(meetings.Offered()) > 0)
+}
+
 // OnlineMeetingSettingsCard is where people keep the servers they hold
 // online meetings on. Google Meet and Microsoft Teams have nothing to set
 // up: their calendars make the meetings. refused, if any, is a server that
@@ -51,8 +57,8 @@ type MeetingServerForm struct {
 templ OnlineMeetingSettingsCard(refused *MeetingServerForm) {
 	{{ meetings := calendar.MeetingPreferencesFrom(ctx) }}
 	{{ servers := meetings.Offered() }}
-	if meetings.Jitsi && (meetings.AddOwn || len(servers) > 0) {
-		<div id="online-meeting-settings" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-meeting-settings>
+	if onlineMeetingSettingsShown(meetings) {
+		<div id="online-meeting-settings" class="settings-card bg-card rounded-lg border p-6 space-y-5" data-meeting-settings data-setting-anchor="online-meetings">
 			<div>
 				<h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-1">{ i18n.T(ctx, "settings.meetings.title") }</h3>
 				<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "settings.meetings.description") }</p>
