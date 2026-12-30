@@ -69,7 +69,7 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 										}
 									</p>
 								</div>
-								@mcpRevokeButton("mcp-grant-revoke-"+grant.ID, i18n.T(ctx, "settings.mcp.sign_out"), i18n.T(ctx, "settings.mcp.sign_out_label", "name", grant.ClientName), "data-mcp-grant-revoke")
+								@mcpDialogButton("mcp-grant-revoke-"+grant.ID, i18n.T(ctx, "settings.mcp.sign_out"), i18n.T(ctx, "settings.mcp.sign_out_label", "name", grant.ClientName), "data-mcp-grant-revoke")
 								@mcpRevokeDialog("mcp-grant-revoke-"+grant.ID, "/api/settings/mcp/grants/"+grant.ID+"/revoke", grant.RevokeCSRF, i18n.T(ctx, "settings.mcp.sign_out_title", "app", grant.ClientName), i18n.T(ctx, "settings.mcp.revoke_app_detail", "app", grant.ClientName), i18n.T(ctx, "settings.mcp.sign_out"))
 							</li>
 						}
@@ -104,8 +104,8 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 				} else {
 					<ul class="divide-y divide-border/60 rounded-md border border-border/60">
 						for _, token := range data.Tokens {
-							<li class={ "flex items-start gap-3 p-3", templ.KV("opacity-60", token.Revoked || token.Expired) } data-mcp-token={ token.ID }>
-								<div class="min-w-0 flex-1 space-y-0.5">
+							<li class="flex items-start gap-3 p-3" data-mcp-token={ token.ID }>
+								<div class={ "min-w-0 flex-1 space-y-0.5", templ.KV("opacity-60", token.Revoked || token.Expired) }>
 									<p class="flex min-w-0 items-baseline gap-2">
 										<span class="truncate text-sm font-medium text-foreground">{ token.Name }</span>
 										if token.Hint != "" {
@@ -122,8 +122,11 @@ templ MCPSettingsPanel(data MCPSettingsData) {
 										· { mcpTokenStatus(ctx, token) }
 									</p>
 								</div>
-								if !token.Revoked && !token.Expired {
-									@mcpRevokeButton("mcp-token-revoke-"+token.ID, i18n.T(ctx, "settings.mcp.revoke"), i18n.T(ctx, "settings.mcp.revoke_label", "name", token.Name), "data-mcp-revoke")
+								if token.Revoked || token.Expired {
+									@mcpDialogButton("mcp-token-remove-"+token.ID, i18n.T(ctx, "settings.mcp.remove"), i18n.T(ctx, "settings.mcp.remove_label", "name", token.Name), "data-mcp-remove")
+									@mcpRevokeDialog("mcp-token-remove-"+token.ID, "/api/settings/mcp/tokens/"+token.ID+"/remove", token.RemoveCSRF, i18n.T(ctx, "settings.mcp.remove_title", "name", token.Name), i18n.T(ctx, "settings.mcp.remove_detail"), i18n.T(ctx, "settings.mcp.remove"))
+								} else {
+									@mcpDialogButton("mcp-token-revoke-"+token.ID, i18n.T(ctx, "settings.mcp.revoke"), i18n.T(ctx, "settings.mcp.revoke_label", "name", token.Name), "data-mcp-revoke")
 									@mcpRevokeDialog("mcp-token-revoke-"+token.ID, "/api/settings/mcp/tokens/"+token.ID+"/revoke", token.RevokeCSRF, i18n.T(ctx, "settings.mcp.revoke_token_title", "name", token.Name), i18n.T(ctx, "settings.mcp.revoke_token_detail"), i18n.T(ctx, "settings.mcp.revoke"))
 								}
 							</li>
@@ -187,17 +190,16 @@ templ mcpCreateDialog(data MCPSettingsData) {
 	}
 }
 
-// mcpRevokeButton opens the dialog that revokes a token or an app.
-// mcpRevokeButton opens the dialog that revokes a token or signs an app
-// out; ariaLabel names which one.
-templ mcpRevokeButton(dialogID, label, ariaLabel, marker string) {
+// mcpDialogButton opens the dialog that revokes or removes a token, or signs
+// an app out; ariaLabel names which one.
+templ mcpDialogButton(dialogID, label, ariaLabel, marker string) {
 	@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Attributes: utils.MergeAttributes(dialog.TriggerFor(dialogID), templ.Attributes{marker: "", "aria-label": ariaLabel})}) {
 		{ label }
 	}
 }
 
-// mcpRevokeDialog asks before revoking a token or signing an app out,
-// which can't be undone.
+// mcpRevokeDialog asks before revoking or removing a token or signing an app
+// out, which can't be undone.
 templ mcpRevokeDialog(id, action, csrf, title, detail, confirm string) {
 	@formDialog(id, title, detail, false) {
 		<form hx-post={ action } hx-target="#mcp-settings-panel" hx-swap="outerHTML" class={ dataDialogFormClass }>

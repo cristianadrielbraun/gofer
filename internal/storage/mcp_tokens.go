@@ -389,6 +389,36 @@ func (db *DB) RevokeMCPToken(ctx context.Context, userID, id string, audit MCPAc
 	return tx.Commit()
 }
 
+// personalMCPToken reads, in tx, one of the tokens the user made in Settings.
+// Any other is sql.ErrNoRows.
+func personalMCPToken(ctx context.Context, tx *sql.Tx, userID, id string) (MCPToken, error) {
+	return scanMCPToken(tx.QueryRowContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.id = ? AND t.user_id = ? AND t.kind = 'personal'`, id, userID).Scan)
+}
+
+// RemoveEndedMCPToken deletes one of the user's tokens that no longer works,
+// before MCPTokenKeptAfterEnd has passed. Sign-in activity keeps the record
+// that it was made and revoked. A token that isn't theirs, was given to an
+// app, or still works is sql.ErrNoRows and stays.
+func (db *DB) RemoveEndedMCPToken(ctx context.Context, userID, id string) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	token, err := personalMCPToken(ctx, tx, userID, id)
+	if err != nil {
+		return err
+	}
+	if token.Active(time.Now().UTC()) {
+		return sql.ErrNoRows
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_tokens WHERE id = ?`, token.ID); err != nil {
+		return fmt.Errorf("remove MCP token: %w", err)
+	}
+	return tx.Commit()
+}
+
 // Mailbox keys are stored one a line, since a shared mailbox's key holds its
 // address and could in principle hold any other separator.
 func joinMailboxKeys(keys []string) string { return strings.Join(keys, "\n") }

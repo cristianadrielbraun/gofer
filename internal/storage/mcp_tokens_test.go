@@ -493,3 +493,38 @@ func TestOldEndedMCPTokensLeaveTheList(t *testing.T) {
 		t.Fatalf("30 days on: listed %v with %d stored", got, stored())
 	}
 }
+
+// Only the owner can remove a token, and only once it no longer works. Tokens
+// given to apps belong to the app's sign-in and stay.
+func TestMCPTokenRemove(t *testing.T) {
+	ctx := context.Background()
+	db := newIdentitiesTestDB(t)
+	past := time.Now().UTC().Add(-time.Hour)
+	ids := map[string]string{}
+	for _, in := range []MCPTokenInput{{Name: "Laptop"}, {Name: "Old", ExpiresAt: &past}, {Name: "App", Kind: "oauth", ExpiresAt: &past}} {
+		in.UserID, in.Scopes = "default", []string{"mail.read"}
+		token, _, err := db.CreateMCPToken(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[in.Name] = token.ID
+	}
+	for _, try := range []struct{ user, id string }{{"default", ids["Laptop"]}, {"someone-else", ids["Old"]}, {"default", ids["App"]}} {
+		if err := db.RemoveEndedMCPToken(ctx, try.user, try.id); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("remove %+v = %v", try, err)
+		}
+	}
+	// A password change ends a token without revoking it.
+	if _, err := db.Write().Exec(`UPDATE users SET auth_version = auth_version + 1 WHERE id = 'default'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Laptop", "Old"} {
+		if err := db.RemoveEndedMCPToken(ctx, "default", ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var left string
+	if err := db.Read().QueryRow(`SELECT group_concat(id) FROM mcp_tokens`).Scan(&left); err != nil || left != ids["App"] {
+		t.Fatalf("tokens left = %q, %v", left, err)
+	}
+}

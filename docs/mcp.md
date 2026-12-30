@@ -53,6 +53,8 @@ claude mcp add --transport http gofer https://your-gofer/mcp \
 ```
 
 Only a hash of a token is kept. Revoke it there when it is no longer needed.
+A token that no longer works stays in the list for 30 days, or until you remove
+it.
 
 Gofer must be reachable from the client. A client in the cloud, such as
 claude.ai, reaches it over the internet: check `GOFER_ALLOWED_CIDRS` if you set

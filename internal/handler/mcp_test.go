@@ -531,6 +531,63 @@ func TestMCPTokenChangesShowInSignInActivity(t *testing.T) {
 	}
 }
 
+// mcpTokenPost sends a form to one of the owner's tokens and returns the
+// panel it answers with.
+func mcpTokenPost(t *testing.T, handle http.HandlerFunc, session *http.Cookie, id string, form url.Values) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/settings/mcp/tokens/"+id, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0")
+	req.SetPathValue("id", id)
+	req.AddCookie(session)
+	req = req.WithContext(auth.ContextWithUser(req.Context(), &auth.User{ID: "owner"}))
+	rec := httptest.NewRecorder()
+	handle(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// A token that no longer works can be removed from the list, after a dialog;
+// one that works offers to revoke it instead, and stays when asked anyway.
+func TestMCPSettingsRemoveEndedToken(t *testing.T) {
+	h, db, _ := mcpTestServer(t)
+	session := mcpOwnerSession(t, h, true)
+	ctx := t.Context()
+	make := func(name string) string {
+		t.Helper()
+		token, _, err := db.CreateMCPToken(ctx, storage.MCPTokenInput{UserID: "owner", Name: name, Scopes: []string{MCPScopeMailRead}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token.ID
+	}
+	works, ended := make("Laptop"), make("Old laptop")
+	if err := db.RevokeMCPToken(ctx, "owner", ended, nil); err != nil {
+		t.Fatal(err)
+	}
+	panel := mcpTokenPost(t, h.handleRemoveMCPToken, session, works, nil)
+	for what, ok := range map[string]bool{
+		"the working token stays": strings.Contains(panel, `data-mcp-token="`+works+`"`),
+		"it can be revoked":       strings.Contains(panel, `id="mcp-token-revoke-`+works+`"`),
+		"it can't be removed":     !strings.Contains(panel, `id="mcp-token-remove-`+works+`"`),
+		"the revoked one can":     regexp.MustCompile(`hx-post="/api/settings/mcp/tokens/` + ended + `/remove"[^>]*>\s*<input type="hidden" name="_csrf"`).MatchString(panel),
+		"with a question":         strings.Contains(panel, "Remove the token Old laptop?"),
+		"but not be revoked":      !strings.Contains(panel, `id="mcp-token-revoke-`+ended+`"`),
+	} {
+		if !ok {
+			t.Errorf("%s: false", what)
+		}
+	}
+	for range 2 { // once more, as from a page that still shows it
+		panel = mcpTokenPost(t, h.handleRemoveMCPToken, session, ended, nil)
+		if strings.Contains(panel, ended) || !strings.Contains(panel, works) || strings.Contains(panel, "data-mcp-error") {
+			t.Fatalf("panel after removing:\n%s", panel)
+		}
+	}
+}
+
 // Verifying on the Security page leads back only to AI access, the accounts,
 // the page an app asks to be allowed on, or an administration page.
 func TestSecurityVerificationReturnTo(t *testing.T) {

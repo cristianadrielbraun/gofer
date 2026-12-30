@@ -30,6 +30,7 @@ func TestSessionCSRFIncludesAdministratorUserMutations(t *testing.T) {
 		"/auth/logout",
 		"/api/settings/mcp/tokens",
 		"/api/settings/mcp/tokens/t-1/revoke",
+		"/api/settings/mcp/tokens/t-1/remove",
 		"/api/settings/mcp/grants/g-1/revoke",
 		"/api/accounts/a-1/sign-in",
 		"/api/accounts/a-1/sign-in/off",

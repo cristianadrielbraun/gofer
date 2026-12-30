@@ -95,8 +95,10 @@ type MCPTokenRow struct {
 	LastUsedAt *time.Time
 	Revoked    bool
 	Expired    bool
-	// RevokeCSRF proves a request to revoke it came from this page.
+	// RevokeCSRF and RemoveCSRF prove a request to revoke or remove it came
+	// from this page.
 	RevokeCSRF string
+	RemoveCSRF string
 }
 
 // mcpMailboxSummary says which mailboxes a token or app may reach.

@@ -41,6 +41,7 @@ func (h *Handler) registerMCPSettingsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/settings/mcp", h.handleMCPSettingsPanel)
 	mux.HandleFunc("POST "+mcpTokensPath, h.handleCreateMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}/revoke", h.handleRevokeMCPToken)
+	mux.HandleFunc("POST /api/settings/mcp/tokens/{id}/remove", h.handleRemoveMCPToken)
 	mux.HandleFunc("POST /api/settings/mcp/grants/{id}/revoke", h.handleRevokeMCPGrant)
 }
 
@@ -124,6 +125,7 @@ func (h *Handler) mcpSettingsData(r *http.Request) (views.MCPSettingsData, error
 			RevokeCSRF: auth.CSRFToken(r.Context(), http.MethodPost, "/api/settings/mcp/tokens/"+t.ID+"/revoke"), Mailboxes: h.mcpMailboxLabels(r.Context(), userID, t.Mailboxes), Kind: t.Kind,
 			CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt,
 			Revoked: t.RevokedAt != nil || t.SignedOut, Expired: t.RevokedAt == nil && !t.SignedOut && !t.Active(now),
+			RemoveCSRF: auth.CSRFToken(r.Context(), http.MethodPost, mcpTokensPath+"/"+t.ID+"/remove"),
 		})
 	}
 	grants, err := h.db.ListOAuthGrants(r.Context(), h.userID(r.Context()))
@@ -266,6 +268,25 @@ func (h *Handler) handleRevokeMCPToken(w http.ResponseWriter, r *http.Request) {
 	if err != nil || loadErr != nil {
 		log.Printf("mcp settings: revoke: %v %v", err, loadErr)
 		data.Error = i18n.T(r.Context(), "settings.mcp.revoke_failed")
+	}
+	h.renderMCPSettings(w, r, data)
+}
+
+// handleRemoveMCPToken takes a token that no longer works off the list. One
+// that is already gone, or that still works, leaves the list as it is.
+func (h *Handler) handleRemoveMCPToken(w http.ResponseWriter, r *http.Request) {
+	if !h.mcpEnabled() {
+		http.NotFound(w, r)
+		return
+	}
+	err := h.db.RemoveEndedMCPToken(r.Context(), h.userID(r.Context()), r.PathValue("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	data, loadErr := h.mcpSettingsData(r)
+	if err != nil || loadErr != nil {
+		log.Printf("mcp settings: remove: %v %v", err, loadErr)
+		data.Error = i18n.T(r.Context(), "settings.mcp.remove_failed")
 	}
 	h.renderMCPSettings(w, r, data)
 }
