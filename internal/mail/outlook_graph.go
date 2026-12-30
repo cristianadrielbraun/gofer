@@ -693,16 +693,6 @@ func (o *SyncOrchestrator) syncOutlookGraphFolder(ctx context.Context, accountID
 	folder := target.Folder
 	graphFolder := target.Graph
 	full := outlookGraphFolderNeedsFullReconcile(folder)
-	if !full && (o.db != nil || o.imapScope != nil) {
-		missingHeaders, err := o.outlookRepository().HasProviderFolderMessagesMissingSender(ctx, accountID, folder.ID)
-		if err != nil {
-			return fmt.Errorf("outlook graph metadata completeness check %s/%s: %w", accountID, graphFolder.DisplayName, err)
-		}
-		if missingHeaders {
-			log.Printf("outlook graph metadata incomplete for %s/%s, restarting full baseline", accountID, graphFolder.DisplayName)
-			full = true
-		}
-	}
 	endpoint := strings.TrimSpace(folder.SyncCursor)
 	resumingFull := full && outlookGraphDeltaNextLink(endpoint)
 	fullStartedFromBaseline := full && !resumingFull

@@ -4362,32 +4362,6 @@ func (db *DB) GetProviderFolderMessageCount(ctx context.Context, accountID, fold
 	return count, err
 }
 
-func (db *DB) HasProviderFolderMessagesMissingSender(ctx context.Context, accountID, folderID string) (bool, error) {
-	accountID = strings.TrimSpace(accountID)
-	folderID = strings.TrimSpace(folderID)
-	if accountID == "" || folderID == "" {
-		return false, nil
-	}
-	var exists int
-	err := db.Read().QueryRowContext(ctx, `
-		SELECT 1
-		FROM message_folder_state mfs
-		JOIN messages m ON m.id = mfs.message_id
-		WHERE mfs.folder_id = ?
-		  AND mfs.is_deleted = 0
-		  AND m.account_id = ?
-		  AND COALESCE(mfs.remote_message_id, '') != ''
-		  AND trim(COALESCE(m.from_email, '')) = ''
-		LIMIT 1`, folderID, accountID).Scan(&exists)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return exists == 1, nil
-}
-
 func (db *DB) ClearProviderFolderCountDrift(ctx context.Context, folderID string) error {
 	folderID = strings.TrimSpace(folderID)
 	if folderID == "" {
