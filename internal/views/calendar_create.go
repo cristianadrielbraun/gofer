@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
@@ -95,6 +96,35 @@ func calendarOwnMeetingService(provider string) (service calendar.MeetingService
 		return calendar.MeetingTeams, true
 	}
 	return calendar.MeetingService{}, false
+}
+
+// calendarMeetingServer is a meeting server as the event form's script
+// reads it: Offered ones are choices for a new meeting, and the others only
+// say whose a link in the location is.
+type calendarMeetingServer struct {
+	Name       string `json:"name"`
+	Address    string `json:"address"`
+	EventTitle bool   `json:"eventTitle"`
+	Offered    bool   `json:"offered"`
+}
+
+// calendarMeetingServers are the servers the event form knows: those it
+// offers, in the order Settings lists them, and then the others whose links
+// it recognizes.
+func calendarMeetingServers(ctx context.Context) (known []calendarMeetingServer, offered []calendar.MeetingServer) {
+	offered = calendar.MeetingPreferencesFrom(ctx).Offered()
+	add := func(server calendar.MeetingServer, isOffered bool) {
+		known = append(known, calendarMeetingServer{Name: server.Name, Address: server.Address, EventTitle: server.EventTitle, Offered: isOffered})
+	}
+	for _, server := range offered {
+		add(server, true)
+	}
+	for _, server := range calendar.KnownMeetingServers(ctx) {
+		if !slices.Contains(offered, server) {
+			add(server, false)
+		}
+	}
+	return known, offered
 }
 
 // calendarDialogClass sizes a calendar dialog as a bounded column: header and

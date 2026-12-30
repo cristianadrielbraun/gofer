@@ -63,6 +63,9 @@ var adminPolicySettings = map[string]string{
 	policy.MailExport.Key:                views.AdminPolicyRowChoice,
 	policy.CalendarSubscriptions.Key:     views.AdminPolicyRowChoice,
 	policy.WebPush.Key:                   views.AdminPolicyRowChoice,
+	policy.Jitsi.Key:                     views.AdminPolicyRowChoice,
+	policy.MeetingServers.Key:            views.AdminPolicyDialogList,
+	policy.OwnMeetingServers.Key:         views.AdminPolicyRowChoice,
 	policy.AIAccess.Key:                  views.AdminPolicyRowChoice,
 	policy.MinSyncInterval.Key:           views.AdminPolicyRowChoice,
 	policy.MaxKeepContent.Key:            views.AdminPolicyRowChoice,
@@ -178,6 +181,7 @@ func (h *Handler) handleDefaultPolicySettingDialog(w http.ResponseWriter, r *htt
 			h.adminPolicyLoadFailed(w, r, err)
 			return
 		}
+		adminEditMeetingServer(dialog, r.URL.Query().Get("server"))
 		h.renderDefaultPolicy(w, r, adminPolicyTabOf(setting), adminDefaultPolicyExtras{listDialog: dialog})
 		return
 	}

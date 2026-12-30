@@ -17274,7 +17274,8 @@ function calendarOwnMeetingService(provider) {
 // The Online meeting dropdown lists what the chosen calendar can use and
 // shows what is on. The calendar's own service is kept in a hidden checkbox
 // that comes with its options; a service that can't be used now is listed
-// but can't be chosen.
+// but can't be chosen. The person's servers are listed by address: a room on
+// one is a link in the event's location, and works in any calendar.
 function updateCalendarMeetingChoice(form, selected) {
   var row = form.querySelector("[data-calendar-meeting-row]")
   var options = form.querySelector("[data-calendar-teams-options]")
@@ -17283,11 +17284,130 @@ function updateCalendarMeetingChoice(form, selected) {
   // Teams on an event Microsoft already made it for has a switch of its own.
   var fixed = !!own && !!options.querySelector("[data-calendar-meeting-fixed]")
   row.querySelector("[data-calendar-meeting-choice]").hidden = fixed
-  row.hidden = !own
-  if (fixed || !own) return
-  var toggle = options.querySelector("[data-calendar-teams-toggle]")
-  var available = !!toggle && toggle.dataset.calendarTeamsAvailable === "true"
-  setCalendarMeetingChoices(row, [["none", goferT("js.calendar.create.no_online_meeting")], [own.id, own.name]], available ? [] : [own.id], available && toggle.checked ? own.id : "none")
+  var servers = calendarMeetingServers(row)
+  var offered = servers.filter(function (server) { return server.offered })
+  row.hidden = !own && !offered.length
+  if (fixed || row.hidden) return
+  var entries = [["none", goferT("js.calendar.create.no_online_meeting")]], unavailable = [], value = "none"
+  var room = calendarRoomsIn(form.querySelector('[name="location"]').value, servers)[0]
+  if (room) value = room.server.address
+  if (own) {
+    var toggle = options.querySelector("[data-calendar-teams-toggle]")
+    var available = !!toggle && toggle.dataset.calendarTeamsAvailable === "true"
+    entries.push([own.id, own.name])
+    if (!available) unavailable.push(own.id)
+    else if (toggle.checked) value = own.id
+  }
+  offered.forEach(function (server) { entries.push([server.address, server.name]) })
+  // A server the event has a room on stays a choice while the form is open,
+  // even one that isn't offered, so its room can be chosen back.
+  if (room && !room.server.offered) row._calendarOtherServer = room.server
+  if (row._calendarOtherServer) entries.push([row._calendarOtherServer.address, row._calendarOtherServer.name])
+  setCalendarMeetingChoices(row, entries, unavailable, value)
+  showCalendarRoomLink(row, room && value === room.server.address ? room.link : "")
+}
+
+// calendarMeetingServers are the meeting servers the form knows.
+function calendarMeetingServers(row) {
+  if (!row._calendarMeetingServers) row._calendarMeetingServers = JSON.parse(row.dataset.calendarMeetingServers)
+  return row._calendarMeetingServers
+}
+
+// showCalendarRoomLink shows the event's room under the dropdown, or
+// nothing for "".
+function showCalendarRoomLink(row, link) {
+  var panel = row.querySelector("[data-calendar-room-link]")
+  var anchor = panel.querySelector("[data-calendar-room-url]")
+  panel.hidden = !link
+  if (link) anchor.href = link
+  else anchor.removeAttribute("href")
+  anchor.textContent = link
+}
+
+// calendarRoomsIn finds the links to rooms on servers in text, as they're
+// written there, each with its server. It mirrors MeetingServerOf in
+// internal/calendar/meeting_servers.go.
+function calendarRoomsIn(text, servers) {
+  var folders = ["static", "images", "libs", "css", "sounds", "fonts", "lang", "http-bind", "xmpp-websocket", "colibri-ws", "conference-request"]
+  // One server's address can be inside another's, so the longest go first.
+  servers = servers.slice().sort(function (a, b) { return b.address.length - a.address.length })
+  function serverOf(raw) {
+    try { var link = new URL(raw) } catch (_) { return undefined }
+    return servers.find(function (server) {
+      var at = new URL(server.address)
+      var base = at.pathname.replace(/\/+$/, "") + "/"
+      if (link.host !== at.host || link.username || link.pathname.indexOf(base) !== 0) return false
+      var parts = link.pathname.slice(base.length).replace(/\/$/, "").split("/")
+      var last = parts[parts.length - 1]
+      return parts.length <= 2 && !!parts[0] && !!last && folders.indexOf(parts[0]) === -1 && !/\.(html?|js|css|json|png|svg|ico|txt)$/i.test(last)
+    })
+  }
+  return (String(text || "").match(/https:\/\/[^\s<>"']+/g) || []).map(function (link) {
+    link = link.replace(/[).,;]+$/, "")
+    return {link: link, server: serverOf(link)}
+  }).filter(function (room) { return room.server })
+}
+
+// newCalendarRoomName is what every room's name ends in: random letters and
+// digits, so nobody can guess a meeting's address. The ones easily mistaken
+// for each other are left out.
+function newCalendarRoomName() {
+  var letters = "abcdefghijkmnpqrstuvwxyz23456789"
+  return Array.from(window.crypto.getRandomValues(new Uint8Array(16)), function (byte) { return letters[byte % 32] }).join("")
+}
+
+// calendarRoomLink is the link of the room with name on server. When the
+// server asks for it, the room is named after the event first, in the plain
+// letters and digits an address can hold.
+function calendarRoomLink(form, server, name) {
+  var title = server.eventTitle ? form.querySelector('[name="summary"]').value : ""
+  var start = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40).replace(/^-+|-+$/g, "")
+  return server.address + "/" + (start ? start + "-" : "") + name
+}
+
+// chooseCalendarRoom puts a room on the server at address in the event's
+// location, in place of a room on another one. For no server's address it
+// takes the room out and leaves the rest. Chosen again, a server gives the
+// event the same room, which guests may have already.
+function chooseCalendarRoom(form, address) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  var field = form.querySelector('[name="location"]')
+  var servers = calendarMeetingServers(row)
+  var server = servers.find(function (one) { return one.address === address })
+  var rooms = calendarRoomsIn(field.value, servers)
+  if (server ? rooms[0] && rooms[0].server === server : !rooms.length) return
+  var kept = form._calendarRooms = form._calendarRooms || {}
+  // A room this form didn't make keeps its name, whatever the title says.
+  if (rooms[0] && (!kept[rooms[0].server.address] || kept[rooms[0].server.address].link !== rooms[0].link)) kept[rooms[0].server.address] = {link: rooms[0].link}
+  if (server) {
+    var room = kept[address] = kept[address] || {name: newCalendarRoomName()}
+    if (room.name) room.link = calendarRoomLink(form, server, room.name)
+    if (rooms.length) {
+      field.value = field.value.replace(rooms.shift().link, function () { return room.link })
+    } else {
+      var place = field.value.trim()
+      field.value = place ? place + ", " + room.link : room.link
+    }
+  }
+  rooms.forEach(function (room) {
+    var at = field.value.lastIndexOf(room.link)
+    field.value = [field.value.slice(0, at).replace(/[\s,;]+$/, ""), field.value.slice(at + room.link.length).replace(/^[\s,;]+/, "")].filter(Boolean).join(", ")
+  })
+}
+
+// renameCalendarRoom keeps the title in a room's name current while the
+// room is only in this form. A saved event's room never changes.
+function renameCalendarRoom(form) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  if (!row || !form._calendarRooms) return
+  var field = form.querySelector('[name="location"]')
+  calendarMeetingServers(row).forEach(function (server) {
+    var room = form._calendarRooms[server.address]
+    if (!room || !room.name || field.value.indexOf(room.link) === -1) return
+    var link = calendarRoomLink(form, server, room.name)
+    field.value = field.value.replace(room.link, function () { return link })
+    room.link = link
+  })
 }
 
 // setCalendarMeetingChoices lists entries, [id, name] pairs, in the Online
@@ -17313,6 +17433,7 @@ function chooseCalendarMeeting(form, choice) {
   var selected = calendarSelectedSource(form)
   var own = calendarOwnMeetingService(selected && selected.dataset.calendarSourceProvider)
   var on = !!own && choice === own.id
+  chooseCalendarRoom(form, choice)
   if (!toggle || toggle.checked === on) return
   toggle.checked = on
   if (form.querySelector("[data-calendar-meet-existing]")) toggleCalendarMeetRemoval(toggle)
@@ -17568,7 +17689,14 @@ function toggleCalendarMeetRemoval(toggle) {
 }
 
 function copyCalendarMeetLink(button) {
-  var link = button.closest("[data-calendar-meet-preview]").querySelector("[data-calendar-meet-url]")
+  copyCalendarLink(button, button.closest("[data-calendar-meet-preview]").querySelector("[data-calendar-meet-url]"))
+}
+
+function copyCalendarRoomLink(button) {
+  copyCalendarLink(button, button.closest("[data-calendar-room-link]").querySelector("[data-calendar-room-url]"))
+}
+
+function copyCalendarLink(button, link) {
   if (!link || !link.href || !navigator.clipboard) return
   navigator.clipboard.writeText(link.href).then(function () {
     button.textContent = goferT("js.calendar.meeting.copied")
@@ -18083,6 +18211,14 @@ document.addEventListener("change", function (event) {
   setCalendarCreateError(form, "")
   if (event.target.matches("[data-calendar-meeting-input]")) chooseCalendarMeeting(form, event.target.value)
   updateCalendarCreateForm(form)
+})
+
+document.addEventListener("input", function (event) {
+  if (!event.target || !event.target.matches('[data-calendar-create-form] [name="summary"], [data-calendar-create-form] [name="location"]')) return
+  var form = event.target.closest("[data-calendar-create-form]")
+  if (form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
+  if (event.target.name === "summary") renameCalendarRoom(form)
+  updateCalendarMeetingChoice(form, calendarSelectedSource(form))
 })
 
 document.addEventListener("input", function (event) {

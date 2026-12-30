@@ -191,6 +191,7 @@ func TestCalendarEventMetaNamesMeetingWithoutLocation(t *testing.T) {
 		{CalendarEvent{SourceName: "Work", Meeting: "Google Meet meeting"}, "Work · Google Meet meeting"},
 		{CalendarEvent{SourceName: "Work", Location: "Room 2", Meeting: "Google Meet meeting"}, "Work · Room 2"},
 		{CalendarEvent{Meeting: "Microsoft Teams meeting"}, "Microsoft Teams meeting"},
+		{CalendarEvent{SourceName: "Work", Location: "Room 4, https://meet.jit.si/lunch-abc", Meeting: "Jitsi", MeetingLink: "https://meet.jit.si/lunch-abc"}, "Work · Room 4, Jitsi"},
 		{CalendarEvent{SourceName: "Work"}, "Work"},
 	} {
 		if got := calendarEventMeta(tc.event); got != tc.want {

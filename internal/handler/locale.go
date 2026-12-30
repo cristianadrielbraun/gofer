@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -27,10 +28,14 @@ func regionalPrefsFrom(settings map[string]string) regionalPrefs {
 	return regionalPrefs{settings[i18n.SettingKey], settings[i18n.DateFormatSettingKey], settings[i18n.TimeFormatSettingKey], settings[i18n.WeekStartSettingKey]}
 }
 
-// savedRegional caches each signed-in user's regional settings as saved,
-// with the list of preferences they chose, so a request doesn't read the
-// settings to pick its language and date format. Saving them drops the
-// entry.
+// meetingSettingKeys are the settings that say which links are meetings on
+// someone's own server, needed wherever events show.
+var meetingSettingKeys = []string{calendar.MeetingServersSetting}
+
+// savedRegional caches each signed-in user's regional and meeting settings
+// as saved, with the list of preferences they chose, so a request doesn't
+// read the settings to pick its language and date format. Saving them
+// drops the entry.
 var savedRegional sync.Map // user ID -> map[string]string
 
 // LocaleMiddleware puts the request's language and date settings in its
@@ -75,6 +80,7 @@ func (h *Handler) LocaleMiddleware(next http.Handler) http.Handler {
 				}
 				return len(allowed) > 0
 			})
+			ctx = h.contextWithMeetings(ctx, userID)
 			ctx = views.ContextWithCalendarSubscriptionsAllowed(ctx, func() bool {
 				allowed, err := policy.CalendarSubscriptionsForUser(request, h.mailAllowlistDB(), userID)
 				if err != nil {
@@ -160,8 +166,23 @@ func (h *Handler) regionalPrefs(ctx context.Context, userID string, set storage.
 	return regionalPrefsFrom(settings)
 }
 
-// savedRegionalSettings are userID's regional settings as saved, with the
-// list of preferences they chose.
+// contextWithMeetings records userID's meeting servers: the ones they added
+// and what their policies say. When the policies can't be read, nothing new
+// can be made, but links on their own servers are still recognized.
+func (h *Handler) contextWithMeetings(ctx context.Context, userID string) context.Context {
+	request := ctx
+	return calendar.WithMeetingPreferences(ctx, func() calendar.MeetingPreferences {
+		meetings, err := policy.MeetingsForUser(request, h.mailAllowlistDB(), userID)
+		if err != nil {
+			log.Printf("read someone's meeting servers: %v", err)
+		}
+		meetings.Own = calendar.ParseMeetingServers(h.savedRegionalSettings(request, userID)[calendar.MeetingServersSetting])
+		return meetings
+	})
+}
+
+// savedRegionalSettings are userID's regional and meeting settings as
+// saved, with the list of preferences they chose.
 func (h *Handler) savedRegionalSettings(ctx context.Context, userID string) map[string]string {
 	if cached, ok := savedRegional.Load(userID); ok {
 		return cached.(map[string]string)
@@ -169,7 +190,7 @@ func (h *Handler) savedRegionalSettings(ctx context.Context, userID string) map[
 	saved := map[string]string{}
 	if err := h.withSettingsDB(ctx, userID, func(db *storage.DB) error {
 		settings := db.GetUISettings(ctx, userID)
-		for _, key := range slices.Concat(regionalSettingKeys, []string{storage.ChosenPreferencesKey}) {
+		for _, key := range slices.Concat(regionalSettingKeys, meetingSettingKeys, []string{storage.ChosenPreferencesKey}) {
 			if value := settings[key]; value != "" {
 				saved[key] = value
 			}
@@ -184,9 +205,10 @@ func (h *Handler) savedRegionalSettings(ctx context.Context, userID string) map[
 }
 
 // rememberSavedRegional drops the cached settings after a save that
-// changes any regional one, so the next request reads them again.
+// changes any regional or meeting one, so the next request reads them
+// again.
 func rememberSavedRegional(userID string, updates map[string]string) {
-	for _, key := range regionalSettingKeys {
+	for _, key := range slices.Concat(regionalSettingKeys, meetingSettingKeys) {
 		if _, ok := updates[key]; ok {
 			savedRegional.Delete(userID)
 			return

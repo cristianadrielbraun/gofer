@@ -492,6 +492,8 @@ func TestCalendarListNamesOnlineMeetingProvider(t *testing.T) {
 	}{
 		{storage.CalendarEvent{SourceProvider: "gmail", OnlineMeetingJSON: testGoogleMeet}, "Google Meet"},
 		{storage.CalendarEvent{SourceProvider: "outlook", OnlineMeetingJSON: `{"joinUrl":"https://teams.live.com/meet/123"}`}, "Microsoft Teams"},
+		{storage.CalendarEvent{SourceProvider: "caldav", OnlineMeetingJSON: `{}`, Location: "https://meet.jit.si/lunch-abc"}, "Jitsi"},
+		{storage.CalendarEvent{SourceProvider: "outlook", OnlineMeetingJSON: `{"isOnlineMeeting":false}`, Location: "Room 4, https://meet.jit.si/lunch-abc"}, "Jitsi"},
 		{storage.CalendarEvent{SourceProvider: "gmail", OnlineMeetingJSON: `{}`}, ""},
 	} {
 		if got := calendarViewEvent(context.Background(), tc.event).Meeting; got != tc.want {

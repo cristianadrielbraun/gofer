@@ -739,6 +739,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 		mux.HandleFunc(pattern, handler)
 	})
 	mux.HandleFunc("PATCH /api/settings/ui", h.handleSaveUISettings)
+	h.registerMeetingServerRoutes(func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, handler) })
 	mux.HandleFunc("POST /api/settings/conversations/regroup", h.handleRegroupConversations)
 	mux.HandleFunc("POST /api/settings/theme-colors.css", h.handleThemeColorsCSS)
 	mux.HandleFunc("POST /api/settings/custom-theme.css", h.handleCustomThemeCSS)
@@ -4910,6 +4911,9 @@ func (h *Handler) handleSaveUISettings(w http.ResponseWriter, r *http.Request) {
 	normalizeFontSettings(updates)
 	normalizeTextWeightSettings(updates)
 	normalizeSubjectThreadingSettings(updates)
+	// The page sends the meeting servers as it loaded them. Only their
+	// dialogs change them, so an older page never brings back a removed one.
+	delete(updates, calendar.MeetingServersSetting)
 
 	userID := h.userID(r.Context())
 	if err := h.withUserDB(r.Context(), userID, func(db *storage.DB) error {

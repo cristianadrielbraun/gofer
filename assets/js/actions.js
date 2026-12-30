@@ -46,6 +46,7 @@
     "confirmMessagesToAccount",
     "confirmMoveDialog",
     "continueEditingDraft",
+    "copyCalendarRoomLink",
     "copyCalendarMeetLink",
     "createDAVItem",
     "createLabelFromSearch",

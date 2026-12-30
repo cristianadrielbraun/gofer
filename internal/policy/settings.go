@@ -240,6 +240,29 @@ var WebPush = Bool(Spec{
 	Label: "admin.policy.setting.web_push", Help: "admin.policy.setting.web_push.help",
 }, true)
 
+// Jitsi lets people make online meetings on Jitsi servers when they create
+// an event. Turned off, they're gone from Settings and from the event form;
+// links already in events stay, and still open the meeting.
+var Jitsi = Bool(Spec{
+	Key: "meetings.jitsi", Category: CategoryAdvanced, Kind: KindCapability,
+	Label: "admin.policy.setting.jitsi", Help: "admin.policy.setting.jitsi.help",
+}, true)
+
+// MeetingServers are the servers people get from the administrator to hold
+// online meetings on, beside the ones they add.
+var MeetingServers = meetingServerList(Spec{
+	Key: "meetings.servers", Category: CategoryAdvanced, Kind: KindCapability,
+	Label: "admin.policy.setting.meeting_servers", Help: "admin.policy.setting.meeting_servers.help",
+})
+
+// OwnMeetingServers lets people add meeting servers. Turned off, the ones
+// they added aren't offered for new meetings; they stay saved for when it's
+// turned on again.
+var OwnMeetingServers = Bool(Spec{
+	Key: "meetings.own_servers", Category: CategoryAdvanced, Kind: KindCapability,
+	Label: "admin.policy.setting.own_meeting_servers", Help: "admin.policy.setting.own_meeting_servers.help",
+}, true)
+
 // CalendarSubscriptions lets people subscribe to calendars published at a
 // web address. Turned off, new subscriptions are refused and existing ones
 // stop being refreshed: they keep the events they have, and people can

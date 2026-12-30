@@ -12,7 +12,7 @@ func TestMeetingServiceOfNamesTheServiceOfALink(t *testing.T) {
 		"https://meetings.example.com/lunch":                       "",
 		"":                                                         "",
 	} {
-		service, ok := MeetingServiceOf(link)
+		service, ok := MeetingServiceOf(t.Context(), link)
 		if service.Name != want || ok != (want != "") {
 			t.Errorf("%q is %q, %v; want %q", link, service.Name, ok, want)
 		}
