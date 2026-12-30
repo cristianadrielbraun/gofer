@@ -1433,6 +1433,7 @@ func TestSettingsAppearanceShowsTheMessageStyle(t *testing.T) {
 	for _, tt := range []struct{ saved, label, selected string }{
 		{"", "Follow theme", "theme"},
 		{"original", "Original", "original"},
+		{"text", "Plain text", "text"},
 		{"sepia", "Follow theme", "theme"},
 	} {
 		var out bytes.Buffer

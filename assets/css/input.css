@@ -5889,7 +5889,12 @@ body:has(> #app-shell) {
 /* The cycle button shows the icon for the style currently applied. */
 .email-body-mode-cycle[data-email-body-mode="dark"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="dark"]),
 .email-body-mode-cycle[data-email-body-mode="light"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="light"]),
-.email-body-mode-cycle[data-email-body-mode="original"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="original"]) {
+.email-body-mode-cycle[data-email-body-mode="original"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="original"]),
+.email-body-mode-cycle[data-email-body-mode="text"] [data-email-body-mode-icon]:not([data-email-body-mode-icon="text"]) {
+  display: none;
+}
+
+[data-email-text-only] [data-remote-content-banner] {
   display: none;
 }
 

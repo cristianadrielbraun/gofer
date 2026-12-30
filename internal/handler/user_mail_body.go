@@ -22,8 +22,10 @@ func (h *Handler) handleUserEmailBody(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	original := r.URL.Query().Get("mode") == "original"
-	requestedRemote := r.URL.Query().Get("remote") == "true"
+	mode := r.URL.Query().Get("mode")
+	original := mode == "original"
+	textOnly := mode == "text"
+	requestedRemote := !textOnly && r.URL.Query().Get("remote") == "true"
 	alwaysRemote := false
 	var body, cached []byte
 	var rawPath, accountID string
@@ -45,7 +47,11 @@ load:
 		// Resolve the copied account before using its message paths, and keep its
 		// scope pinned until the local reads finish. No provider network call occurs.
 		return h.userStorage.WithAccountForUser(ctx, owner, info.AccountID, func(*storage.DB) error {
-			cached, err = db.GetEmailBodyForUser(ctx, id, owner)
+			if textOnly {
+				cached, err = db.GetEmailTextViewForUser(ctx, id, owner)
+			} else {
+				cached, err = db.GetEmailBodyForUser(ctx, id, owner)
+			}
 			if err != nil {
 				return err
 			}
@@ -66,7 +72,7 @@ load:
 					}
 				}
 			}
-			alwaysRemote = db.ShowsRemoteContentForUser(ctx, number, owner)
+			alwaysRemote = !textOnly && db.ShowsRemoteContentForUser(ctx, number, owner)
 			return nil
 		})
 	})
@@ -102,12 +108,19 @@ load:
 		h.writeEmailBodyError(w, ctx, owner, id, accountID, errors.New("message body is not cached yet"))
 		return
 	}
-	body, remoteScript := h.bodyRemoteContent(ctx, body, owner, number, requestedRemote || alwaysRemote, alwaysRemote)
+	var remoteScript []byte
+	if !textOnly {
+		body, remoteScript = h.bodyRemoteContent(ctx, body, owner, number, requestedRemote || alwaysRemote, alwaysRemote)
+	}
 	body = message.MarkThreadQuote(body, quoteSources)
-	body = h.signMessageFileLinks(r.Context(), body, owner, number)
+	if !textOnly {
+		body = h.signMessageFileLinks(r.Context(), body, owner, number)
+	}
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(id), r.URL.Query().Get("theme"), r.URL.Query().Get("bg"), r.URL.Query().Get("fg"), r.URL.Query().Get("link"), original, emailBodyTextSize(r), nonce)
-	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	if !textOnly {
+		doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	}
 	if emailBodyPrinting(r) {
 		doc = h.printBodyDocument(ctx, w, owner, id, doc, nonce)
 	}

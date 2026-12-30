@@ -711,6 +711,7 @@ templ SettingsAppearanceTab(uiSettings map[string]string) {
 								@selectcomp.Item(selectcomp.ItemProps{Value: "dark"}) { { i18n.T(ctx, "mail.body_style.dark") } }
 								@selectcomp.Item(selectcomp.ItemProps{Value: "light"}) { { i18n.T(ctx, "mail.body_style.light") } }
 								@selectcomp.Item(selectcomp.ItemProps{Value: "original"}) { { i18n.T(ctx, "mail.body_style.original") } }
+								@selectcomp.Item(selectcomp.ItemProps{Value: "text"}) { { i18n.T(ctx, "settings.messages.style.text") } }
 							}
 						}
 					</div>

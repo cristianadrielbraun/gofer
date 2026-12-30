@@ -2103,8 +2103,10 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 	bg := r.URL.Query().Get("bg")
 	fg := r.URL.Query().Get("fg")
 	link := r.URL.Query().Get("link")
-	original := r.URL.Query().Get("mode") == "original"
-	loadRemote := r.URL.Query().Get("remote") == "true"
+	mode := r.URL.Query().Get("mode")
+	original := mode == "original"
+	textOnly := mode == "text"
+	loadRemote := !textOnly && r.URL.Query().Get("remote") == "true"
 	var body []byte
 	// A failed download is kept so that, when nothing is saved either, the
 	// reading pane is told why. A bare 404 would leave it waiting for a body
@@ -2128,7 +2130,9 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 				fetchErr = err
 			} else if parsed != nil {
 				parsedNow = true
-				if original {
+				if textOnly {
+					body = message.TextForReading(parsed.TextBody, parsed.HTMLBody)
+				} else if original {
 					body = originalBodyFromParsedMessage(parsed.ParsedMessage, msgID)
 				} else {
 					body = bodyFromParsedMessage(parsed.ParsedMessage, msgID)
@@ -2149,7 +2153,11 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 			body, err = h.originalBodyFromStoredMessage(ctx, emailID, msgID, userID)
 		}
 		if err == nil && body == nil {
-			body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			if textOnly {
+				body, err = h.db.GetEmailTextViewForUser(ctx, emailID, userID)
+			} else {
+				body, err = h.db.GetEmailBodyForUser(ctx, emailID, userID)
+			}
 		}
 		if err != nil || body == nil {
 			switch {
@@ -2165,17 +2173,24 @@ func (h *Handler) handleEmailBody(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	alwaysRemote := h.db.ShowsRemoteContentForUser(ctx, msgID, userID)
+	alwaysRemote := !textOnly && h.db.ShowsRemoteContentForUser(ctx, msgID, userID)
 
 	h.messageOpened(ctx, userID, msgID)
 
-	body, remoteScript := h.bodyRemoteContent(ctx, body, userID, msgID, loadRemote || alwaysRemote, alwaysRemote)
+	var remoteScript []byte
+	if !textOnly {
+		body, remoteScript = h.bodyRemoteContent(ctx, body, userID, msgID, loadRemote || alwaysRemote, alwaysRemote)
+	}
 	body = message.MarkThreadQuote(body, threadQuoteSources(ctx, h.db, emailID, userID))
-	body = h.signMessageFileLinks(r.Context(), body, userID, msgID)
+	if !textOnly {
+		body = h.signMessageFileLinks(r.Context(), body, userID, msgID)
+	}
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	if !textOnly {
+		doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	}
 	if emailBodyPrinting(r) {
 		doc = h.printBodyDocument(ctx, w, userID, emailID, doc, nonce)
 	}

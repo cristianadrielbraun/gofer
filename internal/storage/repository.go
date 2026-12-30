@@ -7512,7 +7512,7 @@ func (db *DB) IsBodyFetchedInternal(ctx context.Context, messageID int64) bool {
 }
 
 func (db *DB) GetEmailBody(ctx context.Context, id string) ([]byte, error) {
-	return db.getEmailBody(ctx, id, "")
+	return db.getEmailBody(ctx, id, "", false)
 }
 
 func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byte, error) {
@@ -7520,10 +7520,20 @@ func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byt
 	if userID == "" {
 		return nil, nil
 	}
-	return db.getEmailBody(ctx, id, userID)
+	return db.getEmailBody(ctx, id, userID, false)
 }
 
-func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, error) {
+// GetEmailTextViewForUser returns a saved message as plain text, escaped for the
+// body frame (mailmessage.TextForReading). A saved message without any text is
+// empty; one whose body isn't saved, or that isn't the user's, is nil.
+func (db *DB) GetEmailTextViewForUser(ctx context.Context, id, userID string) ([]byte, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, nil
+	}
+	return db.getEmailBody(ctx, id, userID, true)
+}
+
+func (db *DB) getEmailBody(ctx context.Context, id, userID string, textOnly bool) ([]byte, error) {
 	msgID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return nil, nil
@@ -7548,12 +7558,33 @@ func (db *DB) getEmailBody(ctx context.Context, id, userID string) ([]byte, erro
 		return nil, fmt.Errorf("query body paths: %w", err)
 	}
 
-	if bodyHTMLPath.Valid && bodyHTMLPath.String != "" {
-		data, err := store.ReadMessageFile(bodyHTMLPath.String)
+	hasText := bodyTextPath.Valid && bodyTextPath.String != ""
+	hasHTML := bodyHTMLPath.Valid && bodyHTMLPath.String != ""
+	var plain, rich []byte
+	if textOnly && hasText {
+		plain, err = store.ReadMessageFile(bodyTextPath.String)
 		if err != nil {
+			return nil, fmt.Errorf("read text body: %w", err)
+		}
+	}
+	if hasHTML {
+		rich, err = store.ReadMessageFile(bodyHTMLPath.String)
+		if err != nil {
+			if textOnly && strings.TrimSpace(string(plain)) != "" {
+				return mailmessage.TextForReading(string(plain), nil), nil
+			}
 			return nil, fmt.Errorf("read html body: %w", err)
 		}
-		return data, nil
+		if !textOnly {
+			return rich, nil
+		}
+	}
+	if textOnly && (hasText || hasHTML) {
+		body := mailmessage.TextForReading(string(plain), rich)
+		if body == nil {
+			return []byte{}, nil
+		}
+		return body, nil
 	}
 
 	if bodyTextPath.Valid && bodyTextPath.String != "" {

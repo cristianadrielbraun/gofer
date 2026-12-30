@@ -167,25 +167,38 @@ func (h *Handler) handleTranslatedEmailBody(w http.ResponseWriter, r *http.Reque
 
 func (h *Handler) writeTranslatedBody(w http.ResponseWriter, r *http.Request, result translation.Result, translatedHTML string, showRemote, alwaysRemote bool) {
 	emailID := r.PathValue("id")
+	mode := r.URL.Query().Get("mode")
+	textOnly := mode == "text"
 	var body []byte
-	if translatedHTML != "" {
+	if textOnly {
+		if translatedHTML != "" {
+			body = mailmessage.TextForReading("", []byte(translatedHTML))
+		} else {
+			body = mailmessage.TextForReading(result.Text, nil)
+		}
+	} else if translatedHTML != "" {
 		body = []byte(translatedHTML)
 	} else {
 		body = []byte(`<pre style="white-space:pre-wrap;word-wrap:break-word;font-family:inherit;margin:0;padding:8px">` + stdhtml.EscapeString(result.Text) + `</pre>`)
 	}
 	id, _ := strconv.ParseInt(emailID, 10, 64)
-	body, remoteScript := h.bodyRemoteContent(r.Context(), body, h.userID(r.Context()), id, showRemote, alwaysRemote)
-	body = h.signMessageFileLinks(r.Context(), body, h.userID(r.Context()), id)
+	var remoteScript []byte
+	if !textOnly {
+		body, remoteScript = h.bodyRemoteContent(r.Context(), body, h.userID(r.Context()), id, showRemote, alwaysRemote)
+		body = h.signMessageFileLinks(r.Context(), body, h.userID(r.Context()), id)
+	}
 
 	theme := r.URL.Query().Get("theme")
 	bg := r.URL.Query().Get("bg")
 	fg := r.URL.Query().Get("fg")
 	link := r.URL.Query().Get("link")
-	original := r.URL.Query().Get("mode") == "original"
+	original := mode == "original"
 
 	nonce := setEmailBodyDocumentHeaders(w)
 	doc := buildBodyDocument(r.Context(), body, emailResizeScript(emailID), theme, bg, fg, link, original, emailBodyTextSize(r), nonce)
-	doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	if !textOnly {
+		doc = append(doc, scriptWithNonce(remoteScript, nonce)...)
+	}
 	w.Write(doc)
 }
 
