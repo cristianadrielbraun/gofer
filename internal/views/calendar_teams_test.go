@@ -8,52 +8,64 @@ import (
 	htmlnode "golang.org/x/net/html"
 )
 
-func TestCalendarTeamsSwitchStates(t *testing.T) {
+// calendarTestToggle is the checkbox that turns the calendar's own meeting
+// service on and off, in body.
+func calendarTestToggle(t *testing.T, body string) *htmlnode.Node {
+	t.Helper()
+	doc, err := htmlnode.Parse(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toggle *htmlnode.Node
+	var walk func(*htmlnode.Node)
+	walk = func(n *htmlnode.Node) {
+		if n.Type == htmlnode.ElementNode && calendarTestHasAttr(n, "data-calendar-teams-toggle") && n.Data == "input" {
+			toggle = n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if toggle == nil || calendarTestAttr(toggle, "type") != "checkbox" {
+		t.Fatalf("no checkbox for the meeting: %s", body)
+	}
+	return toggle
+}
+
+func calendarTestHasAttr(n *htmlnode.Node, name string) bool {
+	for _, a := range n.Attr {
+		if a.Key == name {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCalendarTeamsOptionStates(t *testing.T) {
 	for _, state := range []string{"available", "available-default", "existing", "other-online", "unsupported", "checking", "recurring", "error"} {
 		t.Run(state, func(t *testing.T) {
 			var out bytes.Buffer
 			if err := CalendarTeamsOption(CalendarTeamsData{State: state}).Render(t.Context(), &out); err != nil {
 				t.Fatal(err)
 			}
-			doc, err := htmlnode.Parse(strings.NewReader(out.String()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var attrs, control map[string]string
-			var walk func(*htmlnode.Node)
-			walk = func(n *htmlnode.Node) {
-				if root := calendarTestSwitchRoot(n); root != nil {
-					attrs = map[string]string{}
-					for _, a := range n.Attr {
-						attrs[a.Key] = a.Val
-					}
-					control = map[string]string{}
-					for _, a := range root.Attr {
-						control[a.Key] = a.Val
-					}
-				}
-				for c := n.FirstChild; c != nil; c = c.NextSibling {
-					walk(c)
-				}
-			}
-			walk(doc)
-			if control["role"] != "switch" || attrs["type"] != "checkbox" || attrs["id"] != "calendar-create-teams" {
-				t.Fatal("not an accessible switch")
-			}
-			_, disabled := attrs["disabled"]
-			_, checked := attrs["checked"]
+			toggle := calendarTestToggle(t, out.String())
 			available := state == "available" || state == "available-default"
-			if disabled == available || checked != (state == "existing") {
-				t.Fatalf("invalid switch state: %v", attrs)
+			if calendarTestHasAttr(toggle, "disabled") == available || calendarTestHasAttr(toggle, "checked") != (state == "existing") {
+				t.Fatalf("invalid state: %v", toggle.Attr)
 			}
-			if (state == "existing" || state == "other-online") && attrs["name"] != "" {
-				t.Fatal("existing online meeting submits a toggle/off instruction")
+			// A meeting Microsoft already made can't be chosen away: it has a
+			// switch of its own, which submits nothing. The rest is chosen in
+			// the dropdown, so the checkbox isn't shown.
+			fixed := state == "existing" || state == "other-online"
+			if fixed != strings.Contains(out.String(), "data-calendar-meeting-fixed") || fixed != (calendarTestSwitchRoot(toggle) != nil) || fixed == calendarTestHasAttr(toggle, "hidden") {
+				t.Fatalf("switch shown = %v, want %v: %s", !fixed, fixed, out.String())
 			}
-			if available && (attrs["name"] != "teams_meeting" || attrs["value"] != "true") {
-				t.Fatal("missing opt-in field")
+			if name := calendarTestAttr(toggle, "name"); available && (name != "teams_meeting" || calendarTestAttr(toggle, "value") != "true") || !available && name != "" {
+				t.Fatalf("submitted as %q", name)
 			}
-			if strings.Contains(out.String(), "calendar-teams-help") || attrs["aria-describedby"] != "" || control["aria-describedby"] != "" {
-				t.Fatal("Teams switch must not show conditional explanatory text or reference removed help")
+			if retry := strings.Contains(out.String(), "data-calendar-teams-retry"); retry != (state == "error" || state == "checking") {
+				t.Fatalf("retry offered = %v", retry)
 			}
 		})
 	}
@@ -64,34 +76,67 @@ func TestCalendarExistingGoogleMeetCanBeTurnedOff(t *testing.T) {
 	if err := CalendarTeamsOption(CalendarTeamsData{State: "existing", Provider: "gmail", JoinURL: "https://meet.google.com/abc-defg-hij"}).Render(t.Context(), &out); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := htmlnode.Parse(strings.NewReader(out.String()))
-	if err != nil {
-		t.Fatal(err)
+	toggle := calendarTestToggle(t, out.String())
+	if calendarTestAttr(toggle, "name") != "" || !calendarTestHasAttr(toggle, "checked") || calendarTestHasAttr(toggle, "disabled") || calendarTestAttr(toggle, "data-calendar-teams-available") != "true" {
+		t.Fatalf("existing Meet can't be chosen away: %v", toggle.Attr)
 	}
-	var toggle, field *htmlnode.Node
-	var walk func(*htmlnode.Node)
-	walk = func(n *htmlnode.Node) {
-		if calendarTestSwitchRoot(n) != nil {
-			toggle = n
-		}
-		if n.Data == "input" && calendarTestAttr(n, "name") == "google_meet_meeting" {
-			field = n
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+	for _, want := range []string{`type="hidden" name="google_meet_meeting" value="true" data-calendar-meet-existing`, "data-calendar-meet-removal"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %s", want)
 		}
 	}
-	walk(doc)
-	if toggle == nil || field == nil || calendarTestAttr(toggle, "name") != "" || calendarTestAttr(field, "type") != "hidden" || calendarTestAttr(field, "value") != "true" {
-		t.Fatal("existing Meet must submit its state through one hidden field", out.String())
-	}
-	for _, a := range toggle.Attr {
-		if a.Key == "disabled" {
-			t.Fatal("existing Meet switch is disabled")
-		}
-	}
-	if !strings.Contains(calendarTestAttr(toggle, "data-on-change"), "toggleCalendarMeetRemoval") || !strings.Contains(out.String(), "data-calendar-meet-removal") {
-		t.Fatal("turning off Meet does not update the form")
+}
+
+func TestCalendarMeetingDropdownFollowsTheCalendar(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, state string
+		row, dropdown         bool
+		chosen                string
+	}{
+		{"Google", "gmail", "", true, true, "none"},
+		{"Google with Meet", "gmail", "existing", true, true, "google-meet"},
+		{"Outlook", "outlook", "", true, true, "none"},
+		{"Outlook with Teams", "outlook", "existing", true, false, "teams"},
+		{"Outlook with another service", "outlook", "other-online", true, false, "none"},
+		{"no service", "caldav", "", false, true, "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := CalendarCreateData{SourceID: "source", EventID: "event", TeamsState: tc.state, Sources: []CalendarCreateSource{{ID: "source", Provider: tc.provider, Writable: true, Authorized: true}}}
+			var out bytes.Buffer
+			if err := calendarMeetingRow(data).Render(t.Context(), &out); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := htmlnode.Parse(strings.NewReader(out.String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := map[string]*htmlnode.Node{}
+			var walk func(*htmlnode.Node)
+			walk = func(n *htmlnode.Node) {
+				for _, name := range []string{"data-calendar-meeting-row", "data-calendar-meeting-choice", "data-calendar-meeting-input"} {
+					if calendarTestHasAttr(n, name) {
+						found[name] = n
+					}
+				}
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					walk(c)
+				}
+			}
+			walk(doc)
+			if len(found) != 3 {
+				t.Fatalf("the row is incomplete: %s", out.String())
+			}
+			if shown := !calendarTestHasAttr(found["data-calendar-meeting-row"], "hidden"); shown != tc.row {
+				t.Errorf("row shown = %v", shown)
+			}
+			if shown := !calendarTestHasAttr(found["data-calendar-meeting-choice"], "hidden"); shown != tc.dropdown {
+				t.Errorf("dropdown shown = %v", shown)
+			}
+			input := found["data-calendar-meeting-input"]
+			if calendarTestAttr(input, "value") != tc.chosen || calendarTestHasAttr(input, "name") {
+				t.Errorf("dropdown holds %q and is sent as %q, want %q unsent", calendarTestAttr(input, "value"), calendarTestAttr(input, "name"), tc.chosen)
+			}
+		})
 	}
 }
 
@@ -115,7 +160,7 @@ func TestCalendarGoogleMeetOption(t *testing.T) {
 			t.Fatal(err)
 		}
 		body := out.String()
-		if !strings.Contains(body, "Google Meet meeting") || !strings.Contains(body, `id="calendar-create-google-meet"`) || strings.Contains(body, "teams_meeting") {
+		if strings.Contains(body, "teams_meeting") || strings.Contains(body, "data-calendar-meeting-fixed") {
 			t.Fatalf("incorrect Meet control: %s", body)
 		}
 		if state == "available" && !strings.Contains(body, `name="google_meet_meeting"`) {

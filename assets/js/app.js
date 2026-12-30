@@ -17264,6 +17264,68 @@ function updateCalendarTeamsForm(form, selected, locked) {
   updateCalendarTeamsPreview(form, locked)
 }
 
+// The meeting service a provider's calendars make meetings with, or null.
+function calendarOwnMeetingService(provider) {
+  if (provider === "gmail") return {id: "google-meet", name: "Google Meet"}
+  if (provider === "outlook") return {id: "teams", name: "Microsoft Teams"}
+  return null
+}
+
+// The Online meeting dropdown lists what the chosen calendar can use and
+// shows what is on. The calendar's own service is kept in a hidden checkbox
+// that comes with its options; a service that can't be used now is listed
+// but can't be chosen.
+function updateCalendarMeetingChoice(form, selected) {
+  var row = form.querySelector("[data-calendar-meeting-row]")
+  var options = form.querySelector("[data-calendar-teams-options]")
+  if (!row || !options) return
+  var own = calendarOwnMeetingService(selected && selected.dataset.calendarSourceProvider)
+  // Teams on an event Microsoft already made it for has a switch of its own.
+  var fixed = !!own && !!options.querySelector("[data-calendar-meeting-fixed]")
+  row.querySelector("[data-calendar-meeting-choice]").hidden = fixed
+  row.hidden = !own
+  if (fixed || !own) return
+  var toggle = options.querySelector("[data-calendar-teams-toggle]")
+  var available = !!toggle && toggle.dataset.calendarTeamsAvailable === "true"
+  setCalendarMeetingChoices(row, [["none", goferT("js.calendar.create.no_online_meeting")], [own.id, own.name]], available ? [] : [own.id], available && toggle.checked ? own.id : "none")
+}
+
+// setCalendarMeetingChoices lists entries, [id, name] pairs, in the Online
+// meeting dropdown, with unavailable ones that can't be chosen, and shows
+// value. The list is only touched when something changed.
+function setCalendarMeetingChoices(row, entries, unavailable, value) {
+  var input = row.querySelector("[data-calendar-meeting-input]")
+  var state = JSON.stringify([entries, unavailable, value])
+  if (row._calendarMeetingChoices === state && input.value === value) return
+  row._calendarMeetingChoices = state
+  input.value = value
+  window.templ.select.setItems(row.querySelector("#calendar-create-meeting"), entries)
+  row.querySelectorAll('[data-slot="select-item"]').forEach(function (item) {
+    var off = unavailable.indexOf(item.getAttribute("data-templ-value")) !== -1
+    item.toggleAttribute("data-disabled", off)
+    if (off) item.setAttribute("aria-disabled", "true")
+    else item.removeAttribute("aria-disabled")
+  })
+}
+
+function chooseCalendarMeeting(form, choice) {
+  var toggle = form.querySelector("[data-calendar-teams-options] [data-calendar-teams-toggle]")
+  var selected = calendarSelectedSource(form)
+  var own = calendarOwnMeetingService(selected && selected.dataset.calendarSourceProvider)
+  var on = !!own && choice === own.id
+  if (!toggle || toggle.checked === on) return
+  toggle.checked = on
+  if (form.querySelector("[data-calendar-meet-existing]")) toggleCalendarMeetRemoval(toggle)
+}
+
+// calendarSelectedSource is the entry of the calendar the event goes to.
+function calendarSelectedSource(form) {
+  var source = form.querySelector('[name="source_id"]')
+  var select = form.querySelector("[data-calendar-create-source-select]")
+  if (!source || !select) return undefined
+  return Array.from(select.querySelectorAll('[data-slot="select-item"]')).find(function (choice) { return choice.getAttribute("data-templ-value") === source.value })
+}
+
 // The conference is prepared independently of the event draft. Changes to
 // dates, guests, or title must not allocate another meeting or lose its link.
 function updateCalendarMeetPreview(form, locked) {
@@ -17581,6 +17643,7 @@ function updateCalendarCreateForm(form) {
   var allDay = form.querySelector('[name="all_day"]').checked
   form.querySelectorAll("input, select, textarea").forEach(function (input) { input.disabled = locked })
   updateCalendarTeamsForm(form, selected, locked)
+  updateCalendarMeetingChoice(form, selected)
   var sourceTrigger = sourceSelect && sourceSelect.querySelector(".select-trigger")
   form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-slot="date-picker-trigger"]').forEach(function (trigger) {
     trigger.disabled = locked
@@ -18018,6 +18081,7 @@ document.addEventListener("change", function (event) {
   var form = event.target && event.target.closest && event.target.closest("[data-calendar-create-form]")
   if (!form || form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   setCalendarCreateError(form, "")
+  if (event.target.matches("[data-calendar-meeting-input]")) chooseCalendarMeeting(form, event.target.value)
   updateCalendarCreateForm(form)
 })
 

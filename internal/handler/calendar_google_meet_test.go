@@ -343,7 +343,7 @@ func TestGoogleMeetHandlerCacheReplayAndEdit(t *testing.T) {
 	r = r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "one"}))
 	w = httptest.NewRecorder()
 	h.handleCalendarTeamsOptions(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Google Meet meeting") || !strings.Contains(w.Body.String(), "checked") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "data-calendar-meet-existing") || !strings.Contains(w.Body.String(), "hidden checked") {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 	r = httptest.NewRequest("GET", "/api/calendar/teams-options?source_id=one-source&event_id=other-user-event", nil)
@@ -469,7 +469,7 @@ func TestGoogleMeetOptionsAreScopedAndRetryable(t *testing.T) {
 				}
 				return
 			}
-			if w.Code != 200 || w.Header().Get("X-Gofer-Calendar-Source") != "one-source" || !strings.Contains(w.Body.String(), "Google Meet meeting") {
+			if w.Code != 200 || w.Header().Get("X-Gofer-Calendar-Source") != "one-source" || !strings.Contains(w.Body.String(), "data-calendar-teams-toggle") || strings.Contains(w.Body.String(), "teams_meeting") {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 			}
 			if mode == "available" && !strings.Contains(w.Body.String(), `data-calendar-teams-available="true"`) {

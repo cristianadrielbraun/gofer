@@ -6,6 +6,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"strconv"
 	"time"
 )
@@ -75,6 +76,25 @@ type CalendarTeamsData struct {
 	// without Teams, since Microsoft can't turn Teams off. Series: that copy
 	// is the whole series.
 	Replaceable, Series bool
+}
+
+// fixedMeeting reports whether the event has a meeting the organizer can't
+// choose away: Teams, which Microsoft can't turn off, or one of another
+// service that Outlook made.
+func (data CalendarTeamsData) fixedMeeting() bool {
+	return data.State == "other-online" || (data.State == "existing" && data.Provider != "gmail")
+}
+
+// calendarOwnMeetingService is the meeting service a provider's calendars
+// make meetings with. ok is false for calendars that have none.
+func calendarOwnMeetingService(provider string) (service calendar.MeetingService, ok bool) {
+	switch provider {
+	case providers.ProviderGmail:
+		return calendar.MeetingGoogleMeet, true
+	case providers.ProviderOutlook:
+		return calendar.MeetingTeams, true
+	}
+	return calendar.MeetingService{}, false
 }
 
 // calendarDialogClass sizes a calendar dialog as a bounded column: header and

@@ -207,11 +207,7 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 						<template data-calendar-meet-checking>
 							@CalendarTeamsOption(CalendarTeamsData{State:"checking",Provider:"gmail"})
 						</template>
-						<div id="calendar-teams-options" data-calendar-teams-options data-calendar-teams-state={data.TeamsState} data-calendar-teams-source={data.SourceID} hx-get="/api/calendar/meeting-options" hx-trigger="calendar-teams-source-changed" hx-include="closest form" hx-vals={calendarTeamsEventParams(data)} hx-params="source_id,event_id,edit_scope" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
-							if data.TeamsState != "" && len(data.Sources) > 0 && (data.Sources[0].Provider == "outlook" || data.Sources[0].Provider == "gmail") {
-								@CalendarTeamsOption(CalendarTeamsData{State:data.TeamsState,SourceID:data.SourceID,Provider:data.Sources[0].Provider,JoinURL:data.MeetingJoinURL,EventID:data.EventID,Replaceable:data.TeamsReplaceDelete != "",Series:data.EditSeries})
-							}
-						</div>
+						@calendarMeetingRow(data)
 						@calendarDialogRow(icon.TextAlignStart(icon.Props{Class: "size-4"}), "pt-2.5") {
 							@CalendarDescriptionEditor(data)
 						}
@@ -239,6 +235,63 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 			</form>
 		}
 	}
+}
+
+// calendarMeetingRow chooses the event's online meeting: none, or one of the
+// services it can use, which app.js lists again when the calendar changes.
+// Under the dropdown is what the calendar's own service shows, such as its
+// link.
+templ calendarMeetingRow(data CalendarCreateData) {
+	{{
+		meeting := CalendarTeamsData{State: data.TeamsState, SourceID: data.SourceID, JoinURL: data.MeetingJoinURL, EventID: data.EventID, Replaceable: data.TeamsReplaceDelete != "", Series: data.EditSeries}
+		for _, source := range data.Sources {
+			if source.ID == data.SourceID || len(data.Sources) == 1 {
+				meeting.Provider = source.Provider
+			}
+		}
+		service, hasOwn := calendarOwnMeetingService(meeting.Provider)
+		none, chosen := i18n.T(ctx, "calendar.create.no_online_meeting"), "none"
+		if hasOwn && meeting.State == "existing" {
+			chosen = service.ID
+		}
+	}}
+	<div data-calendar-meeting-row hidden?={ !hasOwn }>
+		@calendarDialogRow(icon.Video(icon.Props{Class: "size-4"}), "pt-2.5") {
+			<div data-calendar-meeting-choice hidden?={ hasOwn && meeting.fixedMeeting() }>
+				@label.Label(label.Props{For: "calendar-create-meeting", Class: "sr-only"}) {
+					{ i18n.T(ctx, "calendar.create.online_meeting") }
+				}
+				// The dropdown has no field name: the server reads what each
+				// service fills in, not the choice.
+				@selectcomp.Select(selectcomp.Props{DefaultValue: chosen, InputAttributes: templ.Attributes{"data-calendar-meeting-input": ""}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-create-meeting"}) {
+						@selectcomp.Value() {
+							if chosen == "none" {
+								{ none }
+							} else {
+								{ service.Name }
+							}
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: "none"}) {
+							{ none }
+						}
+						if hasOwn {
+							@selectcomp.Item(selectcomp.ItemProps{Value: service.ID, Disabled: chosen == "none"}) {
+								{ service.Name }
+							}
+						}
+					}
+				}
+			</div>
+			<div id="calendar-teams-options" data-calendar-teams-options data-calendar-teams-state={ data.TeamsState } data-calendar-teams-source={ data.SourceID } hx-get="/api/calendar/meeting-options" hx-trigger="calendar-teams-source-changed" hx-include="closest form" hx-vals={ calendarTeamsEventParams(data) } hx-params="source_id,event_id,edit_scope" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+				if data.TeamsState != "" && hasOwn {
+					@CalendarTeamsOption(meeting)
+				}
+			</div>
+		}
+	</div>
 }
 
 // calendarCreateDateTimeLine renders one "Starts"/"Ends" line. The time field
