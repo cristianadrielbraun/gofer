@@ -179,6 +179,11 @@
     updateNestedAttributes();
     startDismiss(state);
 
+    // Gofer: htmx binds what it put in the page a moment after the swap, and
+    // only looks where it put it. A dialog opened before that has moved to
+    // <body> by then, and its hx-* buttons and forms would do nothing. Bind
+    // them before the first move; htmx skips the ones it already bound.
+    if (!state.root._templPortalOwner) window.htmx?.process(state.root);
     window.templ.portal.render(state.root);
     state.root.hidden = false;
     if (isModal(state)) {
