@@ -366,7 +366,7 @@ func adminPolicyTabLabel(data AdminDefaultPolicyData) string {
 // the left, in a line with a tooltip for more, and on the right its value,
 // changed in place when it can be, and where the value comes from.
 templ adminPolicySettingRow(setting AdminPolicySetting) {
-	<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6" data-admin-policy-setting={ setting.Key }>
+	<li class="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6" data-admin-policy-setting={ setting.Key } data-setting-anchor={ adminSearchAnchor(setting.Key) }>
 		<div class="min-w-0">
 			<p class="flex items-center gap-1.5 text-sm font-semibold text-foreground">
 				<span id={ "admin-policy-label-" + adminPolicyFieldID(setting.Key) }>{ setting.Label }</span>

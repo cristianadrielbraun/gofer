@@ -1,13 +1,19 @@
-// The search field in the Settings sidebar (settings_search.templ). The list
-// of settings comes from the server when the field is first used; typing
-// filters it here and shows it in place of the categories. A result opens its
-// section the way the sidebar's own link does, then scrolls to the setting
-// and marks it for a moment.
+// The search field in the Settings sidebar and in the admin console
+// (settings_search.templ). The list of settings comes from the server when the
+// field is first used; typing filters it here and shows it in place of the
+// categories. A result opens its section the way the sidebar's own link does,
+// then scrolls to the setting and marks it for a moment. The console loads
+// whole pages, so there the browser follows the result's link, and the setting
+// is found by the end of its address.
+//
+// The console has two fields, one for its sidebar and one for phones, so each
+// works within its own [data-settings-search-root].
 ;(function () {
   if (window.GoferSettingsSearch) return
 
-  // The list's HTML, or the request for it. A failed one is asked for again.
-  var list = null
+  // The requests for each list's HTML, by address. A failed one is asked for
+  // again.
+  var lists = {}
   // The setting to show once its section, or the part of it that loads by
   // itself, is on the page.
   var wanted = null
@@ -36,11 +42,13 @@
   }
 
   // startsWord says whether a word in text begins with part. Chinese isn't
-  // written with spaces, so there any place counts.
+  // written with spaces, so there any place counts. The name of a server
+  // setting, such as GOFER_ADDR, is one word, so that settings named in plain
+  // words come before it.
   function startsWord(text, part) {
     if (/^\p{Script=Han}/u.test(part)) return text.indexOf(part) !== -1
     for (var at = text.indexOf(part); at !== -1; at = text.indexOf(part, at + 1)) {
-      if (at === 0 || !/[\p{L}\p{N}]/u.test(text.charAt(at - 1))) return true
+      if (at === 0 || !/[\p{L}\p{N}_]/u.test(text.charAt(at - 1))) return true
     }
     return false
   }
@@ -94,36 +102,37 @@
     }, [])
   }
 
-  function field() { return document.querySelector("[data-settings-search-input]") }
-  function panel() { return document.querySelector("[data-settings-search-panel]") }
-  function results() {
-    var root = document.querySelector("[data-settings-search-results]")
-    return root ? Array.from(root.querySelectorAll("[data-settings-search-result]")) : []
+  function rootOf(element) { return element.closest("[data-settings-search-root]") }
+  function field(root) { return root.querySelector("[data-settings-search-input]") }
+  // shownField is the field on screen, if there is one.
+  function shownField() {
+    return Array.from(document.querySelectorAll("[data-settings-search-input]")).find(function (input) { return input.getClientRects().length })
   }
-  function shownResults() { return results().filter(function (result) { return !result.hidden }) }
-  function activeResult() { return document.querySelector('[data-settings-search-result][aria-selected="true"]') }
+  function results(root) { return Array.from(root.querySelectorAll("[data-settings-search-result]")) }
+  function shownResults(root) { return results(root).filter(function (result) { return !result.hidden }) }
+  function activeResult(root) { return root.querySelector('[data-settings-search-result][aria-selected="true"]') }
 
-  function load() {
-    if (!list) {
-      list = fetch("/settings/search", { headers: { Accept: "text/html" }, credentials: "same-origin" }).then(function (response) {
+  function load(root) {
+    var source = root.dataset.settingsSearchSource
+    if (!lists[source]) {
+      lists[source] = fetch(source, { headers: { Accept: "text/html" }, credentials: "same-origin" }).then(function (response) {
         // Signed out, the request ends at the sign-in page instead.
         if (!response.ok || response.redirected) throw new Error("settings list unavailable")
         return response.text()
       })
-      list.catch(function () { list = null })
+      lists[source].catch(function () { delete lists[source] })
     }
-    return list
+    return lists[source]
   }
 
-  function setActive(result) {
-    results().forEach(function (other) {
+  function setActive(root, result) {
+    results(root).forEach(function (other) {
       var active = other === result
       other.setAttribute("aria-selected", active ? "true" : "false")
       other.classList.toggle("bg-sidebar-accent", active)
       other.classList.toggle("hover:bg-sidebar-accent/60", !active)
     })
-    var input = field()
-    if (!input) return
+    var input = field(root)
     if (result) {
       input.setAttribute("aria-activedescendant", result.id)
       result.scrollIntoView({ block: "nearest" })
@@ -148,45 +157,47 @@
 
   // show puts the results for what's typed in the sidebar, or the
   // categories back when nothing is.
-  function show() {
-    var input = field()
-    var box = panel()
-    if (!input || !box) return
+  function show(root) {
+    var input = field(root)
+    var box = root.querySelector("[data-settings-search-panel]")
     var query = input.value.trim()
-    var categories = document.querySelector("[data-settings-categories]")
-    var key = document.querySelector("[data-settings-search-key]")
-    var clear = document.querySelector("[data-settings-search-clear]")
+    var categories = root.querySelector("[data-settings-categories]")
+    var key = root.querySelector("[data-settings-search-key]")
+    var clear = root.querySelector("[data-settings-search-clear]")
     box.hidden = !query
     if (categories) categories.hidden = !!query
     if (key) key.hidden = !!query
     if (clear) clear.classList.toggle("hidden", !query)
     input.setAttribute("aria-expanded", query ? "true" : "false")
     if (!query) {
-      setActive(null)
+      setActive(root, null)
       return
     }
     var status = box.querySelector("[data-settings-search-status]")
-    load().then(function (html) {
-      if (field() !== input || input.value.trim() !== query) return
-      var root = box.querySelector("[data-settings-search-results]")
-      if (!root.firstElementChild) {
-        root.innerHTML = html
-        results().forEach(function (result, index) { result.goferOrder = index })
+    load(root).then(function (html) {
+      if (input.value.trim() !== query) return
+      var list = box.querySelector("[data-settings-search-results]")
+      if (!list.firstElementChild) {
+        list.innerHTML = html
+        results(root).forEach(function (result, index) {
+          result.goferOrder = index
+          result.id = list.id + "-" + index
+        })
       }
-      var all = results().sort(function (a, b) { return a.goferOrder - b.goferOrder })
+      var all = results(root).sort(function (a, b) { return a.goferOrder - b.goferOrder })
       var matches = find(all.map(entryOf), query)
       all.forEach(function (result) { result.hidden = true })
       matches.forEach(function (index) {
         var result = all[index]
         result.hidden = false
         markTitle(result, query)
-        root.appendChild(result)
+        list.appendChild(result)
       })
       status.textContent = matches.length ? goferTn("js.settings.search.results", matches.length) : goferT("js.settings.search.none")
-      setActive(shownResults()[0] || null)
+      setActive(root, shownResults(root)[0] || null)
       box.scrollTop = 0
     }).catch(function () {
-      if (field() === input && input.value.trim() === query) status.textContent = goferT("js.settings.search.failed")
+      if (input.value.trim() === query) status.textContent = goferT("js.settings.search.failed")
     })
   }
 
@@ -203,12 +214,9 @@
     return result.goferEntry
   }
 
-  function clearSearch() {
-    var input = field()
-    if (!input) return
-    input.value = ""
-    show()
-    input.focus()
+  function clearSearch(root) {
+    field(root).value = ""
+    show(root)
   }
 
   function loading() {
@@ -217,7 +225,7 @@
   }
 
   function wantedSetting() {
-    return wanted && document.querySelector('#settings-content [data-setting-anchor="' + wanted.anchor + '"]')
+    return wanted && document.querySelector('#main-content [data-setting-anchor="' + wanted.anchor + '"]')
   }
 
   // scrollPane is what scrolls a Settings page. It stays when the page in it
@@ -253,7 +261,7 @@
     var target = wantedSetting()
     // Most security settings aren't on the page until the person verifies.
     // What asks for that is shown in their place.
-    if (!target && !waiting) target = document.querySelector("#settings-content [data-security-step-up]")
+    if (!target && !waiting) target = document.querySelector("#main-content [data-security-step-up]")
     if (!target) return
     openTab(target)
     // The mark leaves out the space between the setting and the line above it.
@@ -263,7 +271,9 @@
     target.style.setProperty("--setting-found-top", (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0) + "px")
     if (!wanted.scrolled) {
       var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      target.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" })
+      // A card taller than the page shows its start.
+      var block = target.offsetHeight > window.innerHeight * 0.7 ? "start" : "center"
+      target.scrollIntoView({ block: block, behavior: still ? "auto" : "smooth" })
     }
     // Tab goes on from the setting, to its control. A field in it that has
     // the focus already, such as the one for a code, keeps it. The copy can't
@@ -271,7 +281,8 @@
     if (!waiting) {
       var active = document.activeElement
       if (!target.contains(active) && (!wanted.focused || !active || active === document.body)) {
-        target.setAttribute("tabindex", "-1")
+        // A button is in the order of the Tab key already.
+        if (!(target.tabIndex >= 0)) target.setAttribute("tabindex", "-1")
         target.focus({ preventScroll: true })
       }
       wanted.focused = true
@@ -303,27 +314,34 @@
     wanted = anchor ? { anchor: anchor, until: Date.now() + WAIT_MS, target: null, focused: false, scrolled: false } : null
   }
 
+  function plainPath(path) { return path.replace(/\/+$/, "") }
+
   // open shows a result: its section, through the sidebar's link to it, and
-  // then the setting. False leaves the link to the browser.
+  // then the setting. False leaves the link to the browser, which is how the
+  // console opens another page.
   function open(result) {
-    var section = result.dataset.settingsSearchSection
-    var link = document.querySelector('[data-settings-sidebar-link][data-settings-sidebar-value="' + section + '"]')
-    if (!link) return false
-    setActive(result)
-    want(result.dataset.settingsSearchAnchor)
+    var anchor = result.dataset.settingsSearchAnchor
+    var link = document.querySelector('[data-settings-sidebar-link][data-settings-sidebar-value="' + result.dataset.settingsSearchSection + '"]')
     // The open section isn't loaded again. Its address tells which it is: the
     // sidebar's links say so in another way after a page load.
-    if (window.location.pathname.replace(/\/+$/, "") !== "/settings/" + section) link.click()
+    var here = plainPath(window.location.pathname) === plainPath(result.pathname)
+    if (!link && !(here && anchor)) return false
+    var root = rootOf(result)
+    setActive(root, result)
+    // The console's results take the room of the page on a phone.
+    if (root.hasAttribute("data-settings-search-closes")) clearSearch(root)
+    want(anchor)
+    if (!here) link.click()
     reveal()
     return true
   }
 
   document.addEventListener("focusin", function (event) {
-    if (event.target.matches && event.target.matches("[data-settings-search-input]")) load().catch(function () {})
+    if (event.target.matches && event.target.matches("[data-settings-search-input]")) load(rootOf(event.target)).catch(function () {})
   })
 
   document.addEventListener("input", function (event) {
-    if (event.target.matches && event.target.matches("[data-settings-search-input]")) show()
+    if (event.target.matches && event.target.matches("[data-settings-search-input]")) show(rootOf(event.target))
   })
 
   // Before navigation.js, which would open the section without the setting.
@@ -331,7 +349,8 @@
     var target = event.target && event.target.closest ? event.target : null
     if (!target) return
     if (target.closest("[data-settings-search-clear]")) {
-      clearSearch()
+      clearSearch(rootOf(target))
+      field(rootOf(target)).focus()
       return
     }
     // Another section opened meanwhile isn't the wanted one.
@@ -343,10 +362,9 @@
 
   document.addEventListener("keydown", function (event) {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
-    var input = field()
-    if (!input) return
-    if (event.target !== input) {
-      if (event.key !== "/" || !input.getClientRects().length) return
+    if (!event.target.matches || !event.target.matches("[data-settings-search-input]")) {
+      var input = event.key === "/" && shownField()
+      if (!input) return
       if (event.target.closest && event.target.closest("input, textarea, select, [contenteditable='true']")) return
       if (document.querySelector("[data-slot='dialog-content'][data-open]")) return
       event.preventDefault()
@@ -354,20 +372,21 @@
       input.select()
       return
     }
-    if (event.key === "Escape" && input.value) {
+    var root = rootOf(event.target)
+    if (event.key === "Escape" && event.target.value) {
       event.preventDefault()
       event.stopPropagation()
-      clearSearch()
+      clearSearch(root)
       return
     }
-    if (!input.value.trim()) return
-    var shown = shownResults()
+    if (!event.target.value.trim()) return
+    var shown = shownResults(root)
     if (!shown.length) return
-    var at = shown.indexOf(activeResult())
+    var at = shown.indexOf(activeResult(root))
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault()
       var step = event.key === "ArrowDown" ? 1 : -1
-      setActive(shown[(at + step + shown.length) % shown.length])
+      setActive(root, shown[(at + step + shown.length) % shown.length])
     } else if (event.key === "Enter") {
       event.preventDefault()
       ;(shown[at] || shown[0]).click()
@@ -397,8 +416,8 @@
     window.addEventListener(name, function () { if (wanted && wanted.target) wanted.scrolled = true }, { passive: true })
   })
 
-  // A result opened in its own tab, or a link to one setting.
-  if (/^\/settings\//.test(window.location.pathname) && /^#[a-z0-9-]+$/.test(window.location.hash)) {
+  // A result opened in the console or in its own tab, or a link to one setting.
+  if (/^\/(settings|admin)\//.test(window.location.pathname) && /^#[a-z0-9-]+$/.test(window.location.hash)) {
     want(window.location.hash.slice(1))
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", reveal)
     else reveal()

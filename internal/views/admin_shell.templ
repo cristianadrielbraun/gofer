@@ -75,7 +75,7 @@ templ adminDocument(uiSettings map[string]string, title string, style string, se
 }
 
 templ adminSidebar(section string, scope models.AdminWebmailScope) {
-	<aside class="hidden lg:flex w-64 shrink-0 flex-col border-r border-border bg-card/75 backdrop-blur-sm">
+	<aside data-settings-search-root data-settings-search-source={ AdminSearchPath } class="hidden lg:flex w-64 shrink-0 flex-col border-r border-border bg-card/75 backdrop-blur-sm">
 		<div class="border-b border-border px-5 py-5">
 			<a href="/admin" class="inline-flex items-center gap-2.5 text-foreground hover:text-primary">
 				@GoferLogo("h-8 w-8 shrink-0", "Gofer")
@@ -87,7 +87,8 @@ templ adminSidebar(section string, scope models.AdminWebmailScope) {
 				<p class="mt-2 text-xs leading-relaxed text-muted-foreground">{ i18n.T(ctx, "admin.workspace.managed") }</p>
 			}
 		</div>
-		<nav class="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4" aria-label={ i18n.T(ctx, "admin.sections") }>
+		@settingsSearchField("admin-search", "")
+		<nav class="min-h-0 flex-1 space-y-5 overflow-y-auto px-3 py-4" data-settings-categories aria-label={ i18n.T(ctx, "admin.sections") }>
 			for _, group := range adminNavigationGroups(ctx, section, scope) {
 				<div>
 					if group.Label != "" {
@@ -101,6 +102,7 @@ templ adminSidebar(section string, scope models.AdminWebmailScope) {
 				</div>
 			}
 		</nav>
+		@settingsSearchPanel("admin-search", "min-h-0")
 		@adminSidebarFooter(section)
 	</aside>
 }
@@ -139,9 +141,10 @@ templ adminNavigationLink(link adminNavLinkView) {
 }
 
 // adminMobileNav replaces the sidebar on small screens: one scrolling row
-// of sections, with sign-out next to the name.
+// of sections, with sign-out next to the name and the search under it. The
+// search's results take the row's place, and leave the page some room.
 templ adminMobileNav(section string, scope models.AdminWebmailScope) {
-	<header class="lg:hidden shrink-0 border-b border-border bg-card">
+	<header data-settings-search-root data-settings-search-source={ AdminSearchPath } data-settings-search-closes class="lg:hidden shrink-0 border-b border-border bg-card">
 		<div class="flex items-center justify-between gap-3 px-4 py-3">
 			<a href="/admin" class="font-bold text-foreground" style="font-family:var(--font-serif)">Gofer Admin</a>
 			<form method="post" action="/auth/logout">
@@ -151,7 +154,8 @@ templ adminMobileNav(section string, scope models.AdminWebmailScope) {
 				</button>
 			</form>
 		</div>
-		<nav class="flex gap-1 overflow-x-auto px-3 pb-3" aria-label={ i18n.T(ctx, "admin.sections") }>
+		@settingsSearchField("admin-search-phone", "pt-0 pb-3")
+		<nav class="flex gap-1 overflow-x-auto px-3 pb-3" data-settings-categories aria-label={ i18n.T(ctx, "admin.sections") }>
 			for _, link := range adminMobileNavigation(ctx, section, scope) {
 				<a
 					href={ templ.URL(link.Href) }
@@ -164,6 +168,7 @@ templ adminMobileNav(section string, scope models.AdminWebmailScope) {
 				>{ link.Short }</a>
 			}
 		</nav>
+		@settingsSearchPanel("admin-search-phone", "max-h-[45dvh] pt-0")
 	</header>
 }
 
@@ -186,6 +191,7 @@ templ adminPanelScripts() {
 	<script src={ assetver.URL("/assets/js/ui-settings.js") }></script>
 	<script src={ assetver.URL("/assets/js/passkey-authentication.js") }></script>
 	<script src={ assetver.URL("/assets/js/admin.js") }></script>
+	<script src={ assetver.URL("/assets/js/settings-search.js") }></script>
 	<script src={ assetver.URL("/assets/js/diagnostics.js") }></script>
 }
 
@@ -196,4 +202,5 @@ templ adminAccountScripts() {
 	<script src={ assetver.URL("/assets/js/passkey-registration.js") }></script>
 	<script src={ assetver.URL("/assets/js/passkey-authentication.js") }></script>
 	<script src={ assetver.URL("/assets/js/settings.js") }></script>
+	<script src={ assetver.URL("/assets/js/settings-search.js") }></script>
 }

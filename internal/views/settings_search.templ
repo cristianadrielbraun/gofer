@@ -4,23 +4,26 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/icon"
 	"github.com/cristianadrielbraun/gofer/components/inputgroup"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
-	"strconv"
+	"github.com/cristianadrielbraun/gofer/utils"
 )
 
-// settingsSearchField is the search field above the Settings sidebar's
-// categories. settings-search.js loads the list when it's first used and
-// shows the results in place of the categories.
-templ settingsSearchField() {
-	<div class="px-4 pt-3.5 pb-1" role="search">
+// settingsSearchField is the search field above the categories of the
+// Settings sidebar and of the admin console. settings-search.js loads the list
+// when it's first used and shows the results in place of the categories. All
+// three are inside a data-settings-search-root, whose
+// data-settings-search-source is the list's address. id is the field's, and
+// the panel has the same one.
+templ settingsSearchField(id string, class string) {
+	<div class={ utils.TwMerge("px-4 pt-3.5 pb-1", class) } role="search">
 		@inputgroup.InputGroup(inputgroup.Props{Class: "border-sidebar-border bg-sidebar-accent/25 dark:bg-sidebar-accent/25 text-sidebar-foreground"}) {
 			@inputgroup.Input(inputgroup.InputProps{
-				ID:          "settings-search",
+				ID:          id,
 				Placeholder: i18n.T(ctx, "settings.search.label"),
 				Class:       "h-8.5 px-2 text-sidebar-accent-foreground placeholder:text-sidebar-foreground/75 max-lg:text-base lg:text-[13px]",
 				Attributes: templ.Attributes{
 					"aria-label":                 i18n.T(ctx, "settings.search.label"),
 					"aria-autocomplete":          "list",
-					"aria-controls":              "settings-search-results",
+					"aria-controls":              id + "-results",
 					"aria-expanded":              "false",
 					"autocapitalize":             "off",
 					"autocomplete":               "off",
@@ -44,20 +47,34 @@ templ settingsSearchField() {
 }
 
 // settingsSearchPanel holds the results, where the categories are.
-templ settingsSearchPanel() {
-	<div class="flex-1 overflow-y-auto px-3 pt-3 pb-3" data-settings-search-panel hidden>
+templ settingsSearchPanel(id string, class string) {
+	<div class={ utils.TwMerge("flex-1 overflow-y-auto px-3 pt-3 pb-3", class) } data-settings-search-panel hidden>
 		<div class="px-2.5 pb-2 text-[11px] text-sidebar-foreground uppercase tracking-wider font-semibold" role="status" data-settings-search-status></div>
-		<div id="settings-search-results" role="listbox" aria-label={ i18n.T(ctx, "settings.search.label") } data-settings-search-results></div>
+		<div id={ id + "-results" } role="listbox" aria-label={ i18n.T(ctx, "settings.search.label") } data-settings-search-results></div>
 	</div>
 }
 
-// SettingsSearchResults is every setting the person has. The browser hides
-// the ones that don't match what's typed and puts the best matches first.
+// SettingsSearchResults is every setting the person has.
 templ SettingsSearchResults(scope SettingsSearchScope) {
-	for i, result := range settingsSearchResults(ctx, scope) {
+	@settingsSearchLinks(settingsSearchResults(ctx, scope))
+}
+
+// AdminSearchResults is every page and setting of the console that the
+// administrator's role shows them.
+templ AdminSearchResults(data AdminSearchData) {
+	@settingsSearchLinks(adminSearchResults(ctx, data))
+}
+
+// settingsSearchLinks are the results. The browser hides the ones that don't
+// match what's typed and puts the best matches first.
+templ settingsSearchLinks(results []settingsSearchResult) {
+	for _, result := range results {
 		<a
-			id={ "settings-search-result-" + strconv.Itoa(i) }
-			href={ templ.SafeURL(result.Href()) }
+			href={ templ.SafeURL(result.Href) }
+			if result.Page != "" {
+				data-admin-navigation-link
+				data-admin-navigation-label={ result.Page }
+			}
 			role="option"
 			aria-selected="false"
 			tabindex="-1"
@@ -69,7 +86,7 @@ templ SettingsSearchResults(scope SettingsSearchScope) {
 			data-settings-search-description={ result.Description }
 			hidden
 		>
-			<span class="block text-[13px] font-medium leading-snug text-sidebar-accent-foreground" data-settings-search-title>{ result.Title }</span>
+			<span class="block break-words text-[13px] font-medium leading-snug text-sidebar-accent-foreground" data-settings-search-title>{ result.Title }</span>
 			if result.Place != "" {
 				<span class="mt-0.5 block truncate text-[11px]" data-settings-search-place>{ result.Place }</span>
 			}

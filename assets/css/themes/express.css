@@ -1594,14 +1594,14 @@ html:root[data-theme="express"] :is(.account-wizard-card-footer, .account-wizard
 
 /* The Settings search is one sunken field too, with its icon, the text and
    the key or clear button inside. */
-[data-theme="express"] [data-settings-sidebar] [data-slot="input-group"] {
+[data-theme="express"] [data-settings-search-root] [data-slot="input-group"] {
   background: var(--card);
   border-color: transparent;
   border-radius: 0;
   box-shadow: var(--xp-bevel-in);
 }
 
-[data-theme="express"] [data-settings-sidebar] [data-slot="input-group"]:focus-within {
+[data-theme="express"] [data-settings-search-root] [data-slot="input-group"]:focus-within {
   outline: 1px dotted var(--foreground);
   outline-offset: var(--xp-focus-offset);
 }

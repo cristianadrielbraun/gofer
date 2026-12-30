@@ -214,18 +214,12 @@ func settingsSearchWordsKey(entry settingsSearchEntry) string {
 type settingsSearchResult struct {
 	Section     string
 	Anchor      string
+	Href        string // its section, scrolled to the setting (settings-search.js)
+	Page        string // the console's name for the page it's on, for its loading notice
 	Title       string
 	Place       string // where it is: its section, and its card if that helps
 	Description string
 	Words       string
-}
-
-// Href opens the section, scrolled to the setting (settings-search.js).
-func (r settingsSearchResult) Href() string {
-	if r.Anchor == "" {
-		return settingsSectionHref(r.Section)
-	}
-	return settingsSectionHref(r.Section) + "#" + r.Anchor
 }
 
 // settingsSearchResults are the settings the person has, in the language of
@@ -236,20 +230,25 @@ func settingsSearchResults(ctx context.Context, scope SettingsSearchScope) []set
 		if entry.shown != nil && !entry.shown(ctx, scope) {
 			continue
 		}
-		result := settingsSearchResult{Section: entry.section, Anchor: entry.anchor, Title: i18n.T(ctx, entry.title)}
-		if entry.anchor != "" {
-			result.Place, _ = settingsSectionHeading(ctx, entry.section)
-			if entry.card != "" {
-				result.Place += " › " + i18n.T(ctx, entry.card)
-			}
-		}
-		if entry.description != "" {
-			result.Description = i18n.T(ctx, entry.description)
-		}
-		if entry.words {
-			result.Words = i18n.T(ctx, settingsSearchWordsKey(entry))
-		}
-		results = append(results, result)
+		results = append(results, settingsSearchResultFor(ctx, entry))
 	}
 	return results
+}
+
+func settingsSearchResultFor(ctx context.Context, entry settingsSearchEntry) settingsSearchResult {
+	result := settingsSearchResult{Section: entry.section, Anchor: entry.anchor, Href: settingsSectionHref(entry.section), Title: i18n.T(ctx, entry.title)}
+	if entry.anchor != "" {
+		result.Href += "#" + entry.anchor
+		result.Place, _ = settingsSectionHeading(ctx, entry.section)
+		if entry.card != "" {
+			result.Place += " › " + i18n.T(ctx, entry.card)
+		}
+	}
+	if entry.description != "" {
+		result.Description = i18n.T(ctx, entry.description)
+	}
+	if entry.words {
+		result.Words = i18n.T(ctx, settingsSearchWordsKey(entry))
+	}
+	return result
 }

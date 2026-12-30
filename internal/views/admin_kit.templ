@@ -48,9 +48,9 @@ type adminSectionProps struct {
 }
 
 // adminSection is a card with a titled bar, holding a table, a list or an
-// empty state.
+// empty state. The console's search finds it by its ID (admin_search.go).
 templ adminSection(p adminSectionProps) {
-	<section class={ utils.TwMerge("mt-6 overflow-hidden rounded-lg border border-border bg-card", p.Class) } aria-labelledby={ p.ID }>
+	<section class={ utils.TwMerge("mt-6 overflow-hidden rounded-lg border border-border bg-card", p.Class) } aria-labelledby={ p.ID } data-setting-anchor={ adminSearchAnchor(p.ID) }>
 		if p.TitleHidden {
 			<h3 id={ p.ID } class="sr-only">{ p.Title }</h3>
 		} else {

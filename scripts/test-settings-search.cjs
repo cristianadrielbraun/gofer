@@ -9,12 +9,12 @@ const source = fs.readFileSync(path.join(__dirname, '../assets/js/settings-searc
 function page(address = 'https://gofer.test/settings/accounts') {
   const nodes = {}, documentListeners = {}, windowListeners = {}, replaced = []
   const location = new URL(address)
-  const window = {location, getComputedStyle: node => node.computed, matchMedia: () => ({matches: false}), addEventListener: (name, listener, capture) => { if (capture !== true) windowListeners[name] = listener }}
+  const window = {location, innerHeight: 800, getComputedStyle: node => node.computed, matchMedia: () => ({matches: false}), addEventListener: (name, listener, capture) => { if (capture !== true) windowListeners[name] = listener }}
   const document = {
     readyState: 'complete', body: {}, activeElement: null,
     addEventListener: (name, listener) => { documentListeners[name] = listener },
     querySelector: selector => nodes[selector] || null,
-    querySelectorAll: () => [],
+    querySelectorAll: selector => [nodes[selector]].flat().filter(Boolean),
     getElementById: id => nodes['#' + id] || null,
   }
   const context = vm.createContext({window, document, Date, setTimeout: () => 0, clearTimeout() {}, history: {state: null, replaceState: (...args) => replaced.push(args[2])}})
@@ -36,6 +36,8 @@ const plain = value => JSON.parse(JSON.stringify(value))
     entry('Unified folders', 'Sync'),
     entry('Configuración regional', 'Región'),
     entry('颜色模式', '外观', '深色模式, 夜间模式'),
+    entry('GOFER_TRUSTED_PROXY_CIDRS', 'Configuration'),
+    entry('Proxies', 'Security', 'proxy, SOCKS'),
   ]
   const find = query => plain(search.find(entries, query))
   assert.deepEqual(find('dark'), [1, 2], 'another name counts before a description')
@@ -46,6 +48,8 @@ const plain = value => JSON.parse(JSON.stringify(value))
   assert.deepEqual(find('appearance'), [1, 2], 'a section finds its settings')
   assert.deepEqual(find('夜间'), [7], 'Chinese has no spaces between words')
   assert.deepEqual(find('ight'), [], 'a description matches from the start of a word')
+  assert.deepEqual(find('proxy'), [9, 8], "a server setting's name comes after plain words")
+  assert.deepEqual(find('gofer_trusted'), [8])
   assert.deepEqual(find('  '), [])
   assert.deepEqual(plain(search.ranges('Date format', 'format da')), [[0, 2], [5, 11]])
   assert.deepEqual(plain(search.ranges('Configuración', 'cion')), [[9, 13]], 'the mark falls on the accented letters')
@@ -64,9 +68,16 @@ const element = (attributes = {}) => ({
   style: {setProperty(name, value) { this[name] = value }, removeProperty(name) { delete this[name] }},
   click() { this.clicks++ }, scrollIntoView() { this.scrolled++ }, focus() { this.focused++ },
 })
-const result = (section, anchor) => Object.assign(element(), {dataset: {settingsSearchSection: section, settingsSearchAnchor: anchor}})
+// A sidebar with its search field, or another place that has one.
+const searchRoot = (attributes = {}) => {
+  const parts = {'[data-settings-search-input]': Object.assign(element(), {value: ''}), '[data-settings-search-panel]': element()}
+  const root = Object.assign(element(attributes), {parts, querySelector: selector => parts[selector] || null, querySelectorAll: () => []})
+  parts['[data-settings-search-input]'].closest = () => root
+  return root
+}
+const result = (section, anchor, pathname = '/settings/' + section, root = searchRoot()) => Object.assign(element(), {pathname, closest: () => root, dataset: {settingsSearchSection: section, settingsSearchAnchor: anchor}})
 const link = section => '[data-settings-sidebar-link][data-settings-sidebar-value="' + section + '"]'
-const setting = anchor => '#settings-content [data-setting-anchor="' + anchor + '"]'
+const setting = anchor => '#main-content [data-setting-anchor="' + anchor + '"]'
 
 // A setting of the open section is shown at once.
 {
@@ -147,7 +158,7 @@ const setting = anchor => '#settings-content [data-setting-anchor="' + anchor + 
 // and one that isn't hidden is still shown itself.
 {
   const {nodes, search, document} = page('https://gofer.test/settings/security')
-  const verify = nodes['#settings-content [data-security-step-up]'] = element()
+  const verify = nodes['#main-content [data-security-step-up]'] = element()
   const images = nodes[setting('remote-images')] = element()
   nodes[link('security')] = element()
   search.open(result('security', 'sessions'))
@@ -167,10 +178,42 @@ const setting = anchor => '#settings-content [data-setting-anchor="' + anchor + 
 // the browser.
 assert.equal(page().search.open(result('diagnostics', '')), false)
 
+// The console loads whole pages, so the browser opens a setting on another
+// one. A setting of the open page is shown at once, and on a phone its results
+// make room for the page.
+{
+  const {nodes, search} = page('https://gofer.test/admin/policies/default/')
+  const row = nodes[setting('auth-mfa-required')] = Object.assign(element(), {offsetHeight: 90})
+  const phone = searchRoot({'data-settings-search-closes': ''})
+  phone.parts['[data-settings-search-input]'].value = 'two-factor'
+  assert.equal(search.open(result('network', 'network-clients', '/admin/security/network')), false)
+  assert.equal(search.open(result('policies', '', '/admin/policies/default')), false, 'a page is opened from its start')
+  assert.equal(search.open(result('policies', 'auth-mfa-required', '/admin/policies/default', phone)), true)
+  assert.equal(row.scrolled, 1)
+  assert(row.hasAttribute('data-setting-found'))
+  assert.equal(phone.parts['[data-settings-search-input]'].value, '')
+  assert.equal(phone.parts['[data-settings-search-panel]'].hidden, true)
+}
+
+// The page the browser opened shows the setting at the end of its address. A
+// button stays in the order of the Tab key.
+{
+  const {replaced, nodes, documentListeners} = page('https://gofer.test/admin/activity#security-retention')
+  const button = nodes[setting('security-retention')] = Object.assign(element(), {tabIndex: 0})
+  documentListeners['htmx:afterSettle']()
+  assert(button.hasAttribute('data-setting-found'))
+  assert.equal(button.focused, 1)
+  assert.equal(button.hasAttribute('tabindex'), false)
+  assert.deepEqual(replaced, ['/admin/activity'])
+}
+
 // "/" goes to the field, but not from another one; Escape empties it.
 {
   const {nodes, documentListeners} = page()
-  const input = nodes['[data-settings-search-input]'] = Object.assign(element(), {value: 'dark', selected: 0, select() { this.selected++ }, getClientRects: () => [1]})
+  // The console has a second field, for phones, which isn't on screen here.
+  const input = Object.assign(searchRoot().parts['[data-settings-search-input]'], {value: 'dark', selected: 0, select() { this.selected++ }, getClientRects: () => [1], matches: () => true})
+  const phone = Object.assign(searchRoot().parts['[data-settings-search-input]'], {value: 'dark', getClientRects: () => []})
+  nodes['[data-settings-search-input]'] = [phone, input]
   const press = (key, target, more = {}) => {
     const event = Object.assign({key, target, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true }}, more)
     documentListeners.keydown(event)
@@ -185,6 +228,7 @@ assert.equal(page().search.open(result('diagnostics', '')), false)
   assert.equal(press('/', input).prevented, false, 'it can be typed in the field')
   const escape = press('Escape', input)
   assert.equal(input.value, '')
+  assert.equal(phone.value, 'dark')
   assert.equal(escape.stopped, true, 'the phone menu stays open')
   assert.equal(press('Escape', input).stopped, false, 'and closes with the next one')
 }

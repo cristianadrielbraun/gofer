@@ -7531,8 +7531,18 @@ body:has(> #app-shell) {
   color: inherit;
 }
 
+/* The admin console's sidebar has the colors of its pages, so its search does
+   too. */
+[data-management-shell] [data-settings-search-root] {
+  --sidebar-foreground: var(--muted-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-primary: var(--primary);
+}
+
 /* The field's ring is as thin as the other inputs'. */
-[data-settings-sidebar] [data-slot="input-group"]:has([data-settings-search-input]:focus-visible) {
+[data-settings-search-root] [data-slot="input-group"]:has([data-settings-search-input]:focus-visible) {
   --tw-ring-shadow: 0 0 0 var(--ring-width) var(--tw-ring-color, currentcolor);
 }
 
@@ -7548,7 +7558,11 @@ body:has(> #app-shell) {
   }
 }
 
-[data-setting-anchor]:focus {
+[data-setting-anchor] {
+  scroll-margin-block: 1rem;
+}
+
+[data-setting-anchor]:not(button):focus {
   outline: none;
 }
 
@@ -7556,11 +7570,11 @@ body:has(> #app-shell) {
    row instead, as far from its text at the top as at the bottom, so that it
    sits between the two lines. --setting-found-top is the space the row keeps
    under its line (settings-search.js). */
-[data-setting-found]:not(.settings-card, [data-security-step-up]) {
+[data-setting-found]:not(.settings-card, section, button, [data-security-step-up]) {
   position: relative;
 }
 
-[data-setting-found]:not(.settings-card, [data-security-step-up])::after {
+[data-setting-found]:not(.settings-card, section, button, [data-security-step-up])::after {
   content: "";
   position: absolute;
   inset: calc(var(--setting-found-top, 0px) - 10px) -10px -10px;
@@ -7570,7 +7584,14 @@ body:has(> #app-shell) {
   animation: setting-found 2.6s ease-out;
 }
 
-[data-setting-found]:is(.settings-card, [data-security-step-up]) {
+/* The rows of a card in the console fill it, so there the mark stays inside
+   them. */
+[data-management-shell] [data-setting-found]:not(.settings-card, section, button, [data-security-step-up])::after {
+  inset: 4px;
+}
+
+/* A whole card is marked around it, and so is what stands in for a setting. */
+[data-setting-found]:is(.settings-card, section, button, [data-security-step-up]) {
   outline: 2px solid transparent;
   outline-offset: 2px;
   animation: setting-card-found 2.6s ease-out;
