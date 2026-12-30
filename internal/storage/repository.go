@@ -7523,8 +7523,9 @@ func (db *DB) GetEmailBodyForUser(ctx context.Context, id, userID string) ([]byt
 	return db.getEmailBody(ctx, id, userID, false)
 }
 
-// GetEmailTextViewForUser reads the text part or reduces the cached HTML to
-// text when it contains substantially more content. The result is escaped for the body frame.
+// GetEmailTextViewForUser returns a saved message as plain text, escaped for the
+// body frame (mailmessage.TextForReading). A saved message without any text is
+// empty; one whose body isn't saved, or that isn't the user's, is nil.
 func (db *DB) GetEmailTextViewForUser(ctx context.Context, id, userID string) ([]byte, error) {
 	if strings.TrimSpace(userID) == "" {
 		return nil, nil
@@ -7569,7 +7570,7 @@ func (db *DB) getEmailBody(ctx context.Context, id, userID string, textOnly bool
 	if hasHTML {
 		rich, err = store.ReadMessageFile(bodyHTMLPath.String)
 		if err != nil {
-			if textOnly && mailmessage.HasUsefulTextPart(string(plain)) {
+			if textOnly && strings.TrimSpace(string(plain)) != "" {
 				return mailmessage.TextForReading(string(plain), nil), nil
 			}
 			return nil, fmt.Errorf("read html body: %w", err)

@@ -7,12 +7,9 @@ import (
 	"fmt"
 	stdhtml "html"
 	"io"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/emersion/go-message"
 	_ "github.com/emersion/go-message/charset"
@@ -25,7 +22,6 @@ import (
 
 var (
 	reHTMLPreviewTag = regexp.MustCompile(`(?is)<\s*/?\s*(?:!doctype|html|head|body|style|script|meta|link|div|span|p|br|table|tbody|thead|tr|td|th|a|img|font|center|blockquote|ul|ol|li)\b[^>]*>`)
-	readerWebLinks   = regexp.MustCompile(`(?i)https?://[^\p{Z}\s<>"]+`)
 	reCSSBlock       = regexp.MustCompile(`(?is)(?:^|[\s}])(?:body|html|[.#][a-z0-9_-]+|[a-z][a-z0-9_-]*)\s*\{[^}]*\}`)
 )
 
@@ -471,290 +467,13 @@ func TextFromHTML(raw []byte) string {
 	return strings.TrimSpace(buf.String())
 }
 
-// HasUsefulTextPart reports whether the plain alternative has something to read.
-func HasUsefulTextPart(plain string) bool {
-	text := strings.Join(strings.Fields(plain), " ")
-	if text == "" {
-		return false
-	}
-	text = strings.TrimFunc(text, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r)
-	})
-	return !strings.EqualFold(text, "Your email client does not support HTML")
-}
-
-// TextForReading returns an escaped, wrapping text body for the reader frame.
-func TextForReading(plain string, rich []byte) []byte {
-	if len(rich) != 0 {
-		if doc, err := xhtml.Parse(bytes.NewReader(rich)); err == nil {
-			var reader readerText
-			reader.appendNode(doc, false)
-			plainLength := readerTextLength(plain)
-			// A short placeholder or footer can be the only plain alternative.
-			// Require a substantial difference before replacing readable text.
-			if reader.body.Len() != 0 && (!HasUsefulTextPart(plain) ||
-				reader.visible >= 2*plainLength && reader.visible-plainLength >= 32) {
-				plain = reader.body.String()
-			}
-		}
-	}
-	if strings.TrimSpace(plain) == "" {
-		return nil
-	}
-	return []byte(`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0">` +
-		linkReaderText(plain) + "</pre>")
-}
-
-func readerTextLength(text string) int {
-	length := 0
-	for _, r := range text {
-		if !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) {
-			length++
-		}
-	}
-	return length
-}
-
-func linkReaderText(text string) string {
-	var out strings.Builder
-	start := 0
-	for _, match := range readerWebLinks.FindAllStringIndex(text, -1) {
-		first, last := match[0], match[1]
-		previous, _ := utf8.DecodeLastRuneInString(text[:first])
-		if first != 0 && !unicode.IsSpace(previous) && !strings.ContainsRune(`<([{"'`, previous) {
-			continue
-		}
-		addr := text[first:last]
-		if previous != '<' || last == len(text) || text[last] != '>' {
-			addr = trimReaderLinkPunctuation(addr)
-		}
-		if !isReaderWebLink(addr) {
-			continue
-		}
-		out.WriteString(stdhtml.EscapeString(text[start:first]))
-		escaped := stdhtml.EscapeString(addr)
-		out.WriteString(`<a href="` + escaped + `" target="_blank" rel="noopener noreferrer">` + escaped + "</a>")
-		start = first + len(addr)
-	}
-	out.WriteString(stdhtml.EscapeString(text[start:]))
-	return out.String()
-}
-
-func trimReaderLinkPunctuation(addr string) string {
-	parens := strings.Count(addr, ")") - strings.Count(addr, "(")
-	brackets := strings.Count(addr, "]") - strings.Count(addr, "[")
-	braces := strings.Count(addr, "}") - strings.Count(addr, "{")
-	return strings.TrimRightFunc(addr, func(r rune) bool {
-		switch r {
-		case '.', ',', ':', ';', '!', '?', '\'':
-			return true
-		case ')':
-			parens--
-			return parens >= 0
-		case ']':
-			brackets--
-			return brackets >= 0
-		case '}':
-			braces--
-			return braces >= 0
-		default:
-			return false
-		}
-	})
-}
-
-func isReaderWebLink(addr string) bool {
-	if !isWebURL(addr) || strings.ContainsAny(addr, `\<>"`) || strings.ContainsFunc(addr, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-	}) {
-		return false
-	}
-	parsed, err := url.Parse(addr)
-	return err == nil && parsed.Hostname() != "" && parsed.User == nil
-}
-
-// readerText collapses HTML whitespace across inline elements. A separator is
-// written only when text follows, so block boundaries leave no trailing space.
-type readerText struct {
-	body    strings.Builder
-	leading byte
-	pending byte
-	visible int
-}
-
-func (text *readerText) newLine() {
-	text.pending = '\n'
-}
-
-func (text *readerText) space() {
-	if text.pending == 0 {
-		text.pending = ' '
-	}
-}
-
-func (text *readerText) flushSeparator() {
-	if text.body.Len() == 0 {
-		text.leading = text.pending
-	} else if text.pending != 0 {
-		last := text.body.String()[text.body.Len()-1]
-		if last != '\n' && (text.pending != ' ' || last != ' ' && last != '\t') {
-			text.body.WriteByte(text.pending)
-		}
-	}
-	text.pending = 0
-}
-
-func (text *readerText) write(textPart string) {
-	if textPart != "" {
-		text.flushSeparator()
-		text.body.WriteString(textPart)
-	}
-}
-
-func (text *readerText) appendText(value string, preformatted bool) {
-	if preformatted {
-		text.write(value)
-		text.visible += readerTextLength(value)
-		return
-	}
-	for _, r := range value {
-		if unicode.IsSpace(r) {
-			text.space()
-			continue
-		}
-		text.flushSeparator()
-		text.body.WriteRune(r)
-		if !unicode.Is(unicode.Cf, r) {
-			text.visible++
-		}
-	}
-}
-
-func (text *readerText) appendNode(n *xhtml.Node, preformatted bool) {
-	if n.Type == xhtml.TextNode {
-		text.appendText(n.Data, preformatted)
-		return
-	}
-	block := false
-	if n.Type == xhtml.ElementNode {
-		if shouldSkipPreviewElement(n.Data) || elementHiddenFromPreview(n) {
-			return
-		}
-		switch n.Data {
-		case "br":
-			if preformatted {
-				text.write("\n")
-			} else {
-				text.newLine()
-			}
-			return
-		case "img":
-			alt, _ := htmlAttr(n, "alt")
-			text.appendText(alt, preformatted)
-			return
-		case "tr":
-			if !preformatted && text.appendSimpleRow(n) {
-				return
-			}
-		case "a":
-			if href, _ := htmlAttr(n, "href"); isReaderWebLink(strings.TrimSpace(href)) {
-				text.appendLink(n, strings.TrimSpace(href), preformatted)
-				return
-			}
-		case "pre":
-			preformatted = true
-		}
-		block = isPreviewBlockElement(n.Data)
-		if block {
-			text.newLine()
-		}
-		if n.Data == "li" && !preformatted {
-			text.write("- ")
-		}
-	}
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		text.appendNode(child, preformatted)
-	}
-	if block {
-		text.newLine()
-	}
-}
-
-// Layout rows must keep the structure of their descendants. Only a simple
-// data row can be shown as one line of cells separated by vertical bars.
-func readerCellHasBlocks(n *xhtml.Node) bool {
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type != xhtml.ElementNode || shouldSkipPreviewElement(child.Data) || elementHiddenFromPreview(child) {
-			continue
-		}
-		if (child.Data != "br" && isPreviewBlockElement(child.Data)) || readerCellHasBlocks(child) {
-			return true
-		}
-	}
-	return false
-}
-
-func (text *readerText) appendSimpleRow(row *xhtml.Node) bool {
-	var cells []string
-	visible := 0
-	hasText := false
-	for cell := row.FirstChild; cell != nil; cell = cell.NextSibling {
-		if cell.Type != xhtml.ElementNode || (cell.Data != "td" && cell.Data != "th") || elementHiddenFromPreview(cell) {
-			continue
-		}
-		if readerCellHasBlocks(cell) {
-			return false
-		}
-		var reader readerText
-		reader.appendNode(cell, false)
-		value := strings.Join(strings.Fields(reader.body.String()), " ")
-		cells = append(cells, value)
-		visible += reader.visible
-		hasText = hasText || value != ""
-	}
-	if hasText {
-		text.newLine()
-		text.write(strings.Join(cells, " | "))
-		text.newLine()
-		text.visible += visible
-	}
-	return true
-}
-
-func (text *readerText) appendLink(n *xhtml.Node, href string, preformatted bool) {
-	var label readerText
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		label.appendNode(child, preformatted)
-	}
-	switch label.leading {
-	case ' ':
-		text.space()
-	case '\n':
-		text.newLine()
-	}
-	if label.body.String() != href {
-		text.write(label.body.String())
-	}
-	text.visible += label.visible
-	// Show the exact destination even when the visible label is another URL.
-	// The added address is excluded from the text-length comparison.
-	text.space()
-	text.write("<" + href + ">")
-	switch label.pending {
-	case ' ':
-		text.space()
-	case '\n':
-		text.newLine()
-	}
-}
-
 func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
 	if n == nil {
 		return
 	}
 
 	if n.Type == xhtml.TextNode {
-		writeHTMLTextToken(buf, n.Data)
+		writePreviewToken(buf, n.Data)
 		return
 	}
 
@@ -764,36 +483,36 @@ func appendHTMLText(n *xhtml.Node, buf *strings.Builder) {
 			return
 		}
 		if name == "br" {
-			buf.WriteByte(' ')
+			writePreviewSpace(buf)
 			return
 		}
 		if name == "img" {
 			alt, _ := htmlAttr(n, "alt")
-			writeHTMLTextToken(buf, alt)
+			writePreviewToken(buf, alt)
 		}
 		if isPreviewBlockElement(name) {
-			buf.WriteByte(' ')
+			writePreviewSpace(buf)
 		}
 	}
 
-	for child := n.FirstChild; child != nil; child = child.NextSibling {
-		appendHTMLText(child, buf)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		appendHTMLText(c, buf)
 	}
 
 	if n.Type == xhtml.ElementNode && isPreviewBlockElement(strings.ToLower(n.Data)) {
-		buf.WriteByte(' ')
+		writePreviewSpace(buf)
 	}
 }
 
-func writeHTMLTextToken(buf *strings.Builder, value string) {
-	text := normalizePreviewText(value)
-	if text == "" {
+func writePreviewToken(buf *strings.Builder, s string) {
+	s = normalizePreviewText(s)
+	if s == "" {
 		return
 	}
-	if buf.Len() > 0 && !startsWithPunctuation(text) {
+	if buf.Len() > 0 && !startsWithPunctuation(s) {
 		buf.WriteByte(' ')
 	}
-	buf.WriteString(text)
+	buf.WriteString(s)
 }
 
 func startsWithPunctuation(s string) bool {
@@ -806,6 +525,12 @@ func startsWithPunctuation(s string) bool {
 		}
 	}
 	return false
+}
+
+func writePreviewSpace(buf *strings.Builder) {
+	if buf.Len() > 0 {
+		buf.WriteByte(' ')
+	}
 }
 
 func shouldSkipPreviewElement(name string) bool {

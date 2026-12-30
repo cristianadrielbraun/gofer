@@ -623,22 +623,22 @@ templ mailViewThreadQuickReplyButton(mode string, label string) {
 	}
 }
 
-templ EmailBodyStyleTabs(emailID string, listHeight string, triggerHeight string) {
+templ EmailBodyStyleTabs(emailID string, global bool, listHeight string, triggerHeight string) {
 	@tabs.Tabs(tabs.Props{DefaultValue: "dark", Class: "gap-0 shrink-0", Attributes: templ.Attributes{"data-email-body-style-toggle": emailID, "data-force-email-scheme": emailID, "aria-label": i18n.T(ctx, "mail.body_style.change")}}) {
 		@tabs.List(tabs.ListProps{Class: "bg-card p-0.5 " + listHeight}) {
-			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "dark", Attributes: templ.Attributes{"data-email-body-mode-button": "dark", "aria-label": i18n.T(ctx, "mail.body_style.dark_label")}}) {
+			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "dark", Attributes: templ.Attributes{"data-email-body-mode-button": "dark", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.dark_label")}}) {
 				@icon.Moon(icon.Props{Class: "size-3"})
 				{ i18n.T(ctx, "mail.body_style.dark") }
 			}
-			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "light", Attributes: templ.Attributes{"data-email-body-mode-button": "light", "aria-label": i18n.T(ctx, "mail.body_style.light_label")}}) {
+			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "light", Attributes: templ.Attributes{"data-email-body-mode-button": "light", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.light_label")}}) {
 				@icon.Sun(icon.Props{Class: "size-3"})
 				{ i18n.T(ctx, "mail.body_style.light") }
 			}
-			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "original", Attributes: templ.Attributes{"data-email-body-mode-button": "original", "aria-label": i18n.T(ctx, "mail.body_style.original_label")}}) {
+			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "original", Attributes: templ.Attributes{"data-email-body-mode-button": "original", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.original_label")}}) {
 				@icon.FileText(icon.Props{Class: "size-3"})
 				{ i18n.T(ctx, "mail.body_style.original") }
 			}
-			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "text", Attributes: templ.Attributes{"data-email-body-mode-button": "text", "aria-label": i18n.T(ctx, "mail.body_style.text_label")}}) {
+			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "text", Attributes: templ.Attributes{"data-email-body-mode-button": "text", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.text_label")}}) {
 				<span class="font-mono text-[10px] font-semibold">{ i18n.T(ctx, "mail.body_style.text") }</span>
 			}
 		}
@@ -1203,7 +1203,7 @@ templ mailViewBodyTools(emailID string) {
 	<div data-email-body-tools={ emailID } class="mail-view-body-tools mail-view-message-actions -mx-1 mb-3 flex items-center gap-0.5 lg:hidden">
 		@RemoteContentIconButton(emailID)
 		<div class="ml-auto flex items-center gap-0.5">
-			@mailViewMobileBodyStyles(emailID)
+			@EmailBodyStyleCycleButton(emailID)
 			@EmailTranslateIconButton(emailID)
 		</div>
 	</div>
@@ -1277,7 +1277,7 @@ templ MailViewBodyByID(emailID string) {
 	}
 	<div data-email-translation-shell={ emailID } class="mb-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">
-			@mailViewDesktopBodyStyles(emailID)
+			@EmailBodyStyleTabs(emailID, false, "h-7", "h-6")
 			// Only for people whose policies let them translate.
 			if TranslationAllowed(ctx) {
 				<div data-email-translation-control>
@@ -1754,14 +1754,4 @@ templ mailLabelsDialogRow(name string, state string) {
 		@icon.Tag(icon.Props{Class: "size-3.5 shrink-0 text-muted-foreground"})
 		<span class="min-w-0 flex-1 truncate" data-mail-labels-name>{ name }</span>
 	</label>
-}
-
-templ mailViewDesktopBodyStyles(emailID string) {
-	<div class="flex min-w-0 flex-wrap items-center gap-0.5">
-		@EmailBodyStyleTabs(emailID, "h-7", "h-6")
-	</div>
-}
-
-templ mailViewMobileBodyStyles(emailID string) {
-	@EmailBodyStyleCycleButton(emailID)
 }

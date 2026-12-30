@@ -60,7 +60,7 @@ func TestWriteTranslatedBodyTextMode(t *testing.T) {
 			name: "HTML translation",
 			text: "Unused fallback",
 			rich: `<p>Hola &lt;mundo&gt;</p><p>Segunda línea</p><img data-remote-src="https://example.test/pixel">`,
-			want: "Hola &lt;mundo&gt;\nSegunda línea",
+			want: "Hola &lt;mundo&gt;\n\nSegunda línea",
 		},
 		{
 			name: "Plain translation",

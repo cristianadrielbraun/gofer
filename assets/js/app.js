@@ -1842,11 +1842,27 @@ document.addEventListener("DOMContentLoaded", function () {
       if (mode !== "dark" && mode !== "light" && mode !== "original" && mode !== "text") return
 
       var emailId = toggle.getAttribute("data-email-body-style-toggle")
+      var headerToggle = btn.getAttribute("data-email-body-mode-global") === "true"
       if (toggle._emailBodyModeTimer) clearTimeout(toggle._emailBodyModeTimer)
       toggle._emailBodyModeTimer = setTimeout(function () {
-        if (emailId) setEmailBodyModeById(emailId, mode)
+        if (headerToggle) {
+          setEmailBodyModeForContainer(toggle, mode)
+        } else if (emailId) {
+          setEmailBodyModeById(emailId, mode)
+        }
       }, 240)
     })
+  }
+
+  function setEmailBodyModeForContainer(toggle, mode) {
+    var scope = toggle.closest("#mail-view") || document
+    var frames = scope.querySelectorAll("[data-email-body-frame]")
+    if (!frames.length) {
+      setEmailBodyMode(mode)
+      return
+    }
+    for (var i = 0; i < frames.length; i++) setEmailBodyModeOnFrame(frames[i], mode)
+    for (var j = 0; j < frames.length; j++) applyEmailBodyTheme(frames[j])
   }
 
   function setupEmailTranslation() {
