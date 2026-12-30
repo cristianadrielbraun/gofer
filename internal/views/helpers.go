@@ -1114,7 +1114,9 @@ func contactsDisplay(contacts []models.Contact, mode string) string {
 	return fmt.Sprintf("%s +%d", senderDisplay(contacts[0], mode), len(contacts)-1)
 }
 
-func mailListAccountDisplay(accounts []models.Account, accountID string) string {
+// AccountDisplayName is what an account is called where mail is listed: its
+// name, or its address without one.
+func AccountDisplayName(accounts []models.Account, accountID string) string {
 	for _, account := range accounts {
 		if account.ID != accountID {
 			continue

@@ -64,6 +64,8 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 	now := m.clock.Now().UTC()
 	result := &PrepareAdministratorUserDeletionResult{TargetUserID: targetUserID}
 	owned := m.userStorage.Load()
+	// Their mail accounts can't be read any more once the deletion starts.
+	addresses := m.mailAddressesOf(ctx, targetUserID)
 	err := m.runSecurityTransition(ctx, SecurityTransitionUserDeletion, func(tx *sql.Tx) error {
 		if err := requireAdministratorPermission(ctx, tx, actorUserID, actorSessionID, authz.UsersDelete, now); err != nil {
 			return err
@@ -118,6 +120,9 @@ func (m *Manager) PrepareAdministratorUserDeletion(
 			}
 			if updatedRows != 1 {
 				return ErrAdministratorUserDeletionTargetInvalid
+			}
+			if err := keepMailAddressesOut(ctx, tx, targetUserID, addresses, now); err != nil {
+				return err
 			}
 			eventID, err := m.tokens.ID()
 			if err != nil {

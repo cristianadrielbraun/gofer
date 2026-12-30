@@ -335,6 +335,9 @@ func (m *Manager) DeleteGroup(ctx context.Context, actorUserID, actorSessionID, 
 			return err
 		}
 		return m.guardSignInMethods(ctx, tx, signIn, impact, actorUserID, actorSessionID, now, groupAuditTarget(group), func() error {
+			if err := requireNoNewPeople(ctx, tx, groupID); err != nil {
+				return err
+			}
 			members, err = directory.Delete(ctx, tx, groupID, version)
 			if err != nil {
 				return err

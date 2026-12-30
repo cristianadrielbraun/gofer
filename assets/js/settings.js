@@ -324,6 +324,21 @@ document.addEventListener("gofer-close-dialog", function (event) {
   if (id && window.templ && window.templ.dialog) window.templ.dialog.close(id)
 })
 
+// Choosing an account to sign in to Gofer with, or stopping it, closes its
+// dialog and shows the accounts again: their cards and menus say which one
+// it is (handler accountMailSignInChanged).
+document.addEventListener("account-mail-sign-in-changed", function (event) {
+  var on = !!event.detail && event.detail.value === "on"
+  if (window.templ && window.templ.dialog) window.templ.dialog.close("account-mail-sign-in-dialog")
+  showGoferToast({
+    title: on ? goferT("js.settings.account.mail_sign_in_on") : goferT("js.settings.account.mail_sign_in_off"),
+    variant: "success", icon: "success", duration: 5000, dismissible: true
+  })
+  if (window.htmx && document.getElementById("settings-content")) {
+    window.htmx.ajax("GET", "/settings/accounts", { target: "#settings-content", select: "#settings-content", swap: "outerHTML" })
+  }
+})
+
 document.addEventListener("submit", function (event) {
   var form = event.target && event.target.closest && event.target.closest("[data-close-dialog-on-submit]")
   if (!form) return

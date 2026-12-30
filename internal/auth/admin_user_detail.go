@@ -33,6 +33,8 @@ type AdministratorUserDetail struct {
 	// RecoveryCodesLeft counts the recovery codes not used yet.
 	RecoveryCodesLeft int
 	Identities        []AdministratorUserIdentity
+	// MailLogin is their login account, nil when they have none.
+	MailLogin *UserMailLogin
 	// WorkingSessions counts the sessions that still sign them in.
 	WorkingSessions int
 }
@@ -111,6 +113,9 @@ func (m *Manager) GetAdministratorUser(ctx context.Context, actorUserID, actorSe
 	detail.AuthenticatorAppSince = nullTimePointer(appSince)
 	detail.AuthenticatorAppLastUsedAt = nullTimePointer(appLastUsed)
 
+	if detail.MailLogin, err = queryMailLoginOf(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT provider, email, linked_at, last_used_at FROM auth_identities
 		WHERE user_id = ? ORDER BY provider, linked_at, id`, userID)

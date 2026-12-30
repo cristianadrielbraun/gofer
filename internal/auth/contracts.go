@@ -23,6 +23,9 @@ const (
 	AuthenticationMethodFederatedGoogle    AuthenticationMethod = "federated_google"
 	AuthenticationMethodFederatedMicrosoft AuthenticationMethod = "federated_microsoft"
 	AuthenticationMethodFederatedOIDC      AuthenticationMethod = "federated_oidc"
+	// AuthenticationMethodMailPassword: the address and password of the
+	// person's login account, checked with its mail server.
+	AuthenticationMethodMailPassword AuthenticationMethod = "mail_password"
 )
 
 type AssuranceLevel string
@@ -69,7 +72,8 @@ func (method AuthenticationMethod) Valid() bool {
 		AuthenticationMethodRecoveryCode,
 		AuthenticationMethodFederatedGoogle,
 		AuthenticationMethodFederatedMicrosoft,
-		AuthenticationMethodFederatedOIDC:
+		AuthenticationMethodFederatedOIDC,
+		AuthenticationMethodMailPassword:
 		return true
 	default:
 		return false
@@ -150,6 +154,8 @@ const (
 	AuthEventSecurityPolicyChanged        AuthEventType = "security_policy_changed"
 	AuthEventIdentityLinked               AuthEventType = "identity_linked"
 	AuthEventIdentityUnlinked             AuthEventType = "identity_unlinked"
+	AuthEventMailLoginOn                  AuthEventType = "mail_login_on"
+	AuthEventMailLoginOff                 AuthEventType = "mail_login_off"
 )
 
 type AuthEventReason string
@@ -172,6 +178,24 @@ const (
 	// AuthEventReasonPasskeyRequired: they signed in another way, but need a
 	// second step and have a passkey and no authenticator app.
 	AuthEventReasonPasskeyRequired AuthEventReason = "passkey_required"
+	// AuthEventReasonMailServerUnavailable: the login account's mail server
+	// couldn't say whether the password is right.
+	AuthEventReasonMailServerUnavailable AuthEventReason = "mail_server_unavailable"
+	// AuthEventReasonMailAccountChanged: the login account is gone, or isn't
+	// on the server or under the username it was turned on for.
+	AuthEventReasonMailAccountChanged AuthEventReason = "mail_account_changed"
+	// AuthEventReasonMailServerNotApproved: they were set up with their mail
+	// account, and no mail server is approved for its address now.
+	AuthEventReasonMailServerNotApproved AuthEventReason = "mail_server_not_approved"
+	// AuthEventReasonMailAccountNotAllowed: the allowed mail lists refuse the
+	// mail account they were set up with.
+	AuthEventReasonMailAccountNotAllowed AuthEventReason = "mail_account_not_allowed"
+	// AuthEventReasonMailAccountInUse: the address and password are those of
+	// a mail account someone has and doesn't sign in with, so they can't make
+	// a new person.
+	AuthEventReasonMailAccountInUse AuthEventReason = "mail_account_in_use"
+	// AuthEventReasonMailAddressKeptOut: the address can't make a new person.
+	AuthEventReasonMailAddressKeptOut AuthEventReason = "mail_address_kept_out"
 )
 
 type SecurityTransition string

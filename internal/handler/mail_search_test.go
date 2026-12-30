@@ -527,8 +527,9 @@ func TestMailTableAccountDisabledSharedMailbox(t *testing.T) {
 		{"/mail/folder/child/items?view=table", false, "en", "Shared mailbox"},
 		{"/mail/folder/child/items?view=table&subject=reply", false, "de", "Freigegebenes Postfach"},
 		{"/mail/folder/starred/items?view=table", false, "en", "Shared mailbox"},
-		{"/mail/folder/root/items?view=table", true, "en", "Multiple mailboxes"},
-		{"/mail/thread/conversation/subitems?folder=root", true, "en", "Shared mailbox"},
+		// A conversation leaves out what is only in the turned-off mailbox.
+		{"/mail/folder/root/items?view=table", true, "en", "Owner"},
+		{"/mail/thread/conversation/subitems?folder=root", true, "en", "Owner"},
 		{"/mail/search/items?view=table", true, "en", "Owner"},
 	} {
 		if err := db.MergeUISettings(t.Context(), "owner", map[string]string{"group_conversations": strconv.FormatBool(tt.group)}); err != nil {
@@ -548,17 +549,36 @@ func TestMailTableAccountDisabledSharedMailbox(t *testing.T) {
 			}
 		}
 		if strings.Contains(tt.path, "/subitems") {
-			_, row, found := strings.Cut(body, `data-sub-email-id="2"`)
-			if !found {
-				t.Fatal("missing cached message in expanded conversation")
+			if !strings.Contains(body, `data-sub-email-id="1"`) || strings.Contains(body, `data-sub-email-id="2"`) {
+				t.Errorf("expanded conversation: %s", body)
 			}
-			body, _, _ = strings.Cut(row, `data-sub-email-id="`)
 		}
 		if !strings.Contains(body, `aria-label="`+tt.want+`"`) || !strings.Contains(body, ">"+tt.want+"<") {
 			t.Errorf("%s: missing %q", tt.path, tt.want)
 		}
 		if tt.want == i18n.T(req.Context(), "identities.shared.badge") && (!strings.Contains(body, `data-lucide="users"`) || strings.Contains(body, `aria-label="Owner"`)) {
 			t.Errorf("%s: expected a generic shared mailbox, not the personal account", tt.path)
+		}
+	}
+	// The conversation opens without that message, which opens on its own.
+	for id, cards := range map[string]string{"1": "1 4", "2": ""} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, ownerRequest(httptest.NewRequest("GET", "/email/"+id, nil)))
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `data-mail-view-email="`+id+`"`) {
+			t.Fatalf("message %s: status %d", id, rec.Code)
+		}
+		var shown []string
+		for _, card := range []string{"1", "2", "4"} {
+			if strings.Contains(body, `data-thread-card="`+card+`"`) {
+				shown = append(shown, card)
+			}
+		}
+		if got := strings.Join(shown, " "); got != cards {
+			t.Errorf("message %s opens with the conversation %q, want %q", id, got, cards)
+		}
+		if whole := strings.Contains(body, "toggleThreadRead"); whole != (cards != "") {
+			t.Errorf("message %s: toolbar acts on a conversation: %t", id, whole)
 		}
 	}
 }

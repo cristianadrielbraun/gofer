@@ -15,7 +15,8 @@ type PasswordResetRequestOptions struct {
 }
 
 // RequestPasswordReset records a pending administrator-assisted reset for an
-// eligible webmail user. Unknown, pending, management, and throttled requests
+// eligible webmail user, found by username or by the address of the mail
+// account they sign in with. Unknown, pending, management, and throttled requests
 // deliberately return the same nil result so public callers cannot use this
 // operation to discover application-login accounts.
 func (m *Manager) RequestPasswordReset(ctx context.Context, options PasswordResetRequestOptions) error {
@@ -56,13 +57,13 @@ func (m *Manager) RequestPasswordReset(ctx context.Context, options PasswordRese
 		err = tx.QueryRowContext(ctx, `
 			UPDATE users
 			SET password_reset_requested_at = ?, updated_at = ?
-			WHERE username_normalized = ?
+			WHERE id = COALESCE((SELECT id FROM users WHERE username_normalized = ?), (SELECT user_id FROM mail_logins WHERE address_normalized = ?))
 			  AND status IN ('active', 'disabled')
 			  AND user_type = 'webmail'
 			  AND is_admin = 0
 			  AND deletion_pending = 0
 			  AND password_reset_requested_at IS NULL
-			RETURNING id`, now, now, identifier,
+			RETURNING id`, now, now, identifier, identifier,
 		).Scan(&userID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

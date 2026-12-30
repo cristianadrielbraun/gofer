@@ -30,6 +30,9 @@ func (h *Handler) adminSignInWays(ctx context.Context) []adminOption {
 	if h.auth.HasOIDCLogin() {
 		ways = append(ways, adminOption{policy.SignInOIDC, securitySessionAuthenticationLabel(ctx, auth.AuthenticationMethodFederatedOIDC, h.auth.OIDCLoginName())})
 	}
+	if h.auth.HasMailLogin() {
+		ways = append(ways, adminOption{policy.SignInMail, securitySessionAuthenticationLabel(ctx, auth.AuthenticationMethodMailPassword, "")})
+	}
 	return ways
 }
 

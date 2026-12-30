@@ -131,7 +131,7 @@ func InspectUserStorageMigration(ctx context.Context, sourcePath string) (UserSt
 }
 
 func migrationSharedVersionSupported(version int) bool {
-	return version >= 105 && version <= 175
+	return version >= 105 && version <= 179
 }
 
 // These recognized shared schemas differ only in the explicitly handled push
@@ -271,6 +271,9 @@ func inspectUserStorageMigration(ctx context.Context, source *DB) (report UserSt
 		}
 		if link.child == "outbound_proxies" && report.SchemaVersion < 142 {
 			continue // Proxies had no owners before migrateV141ToV142.
+		}
+		if link.child == "mail_login_servers" && report.SchemaVersion < 179 {
+			continue // New people had no group before migrateV178ToV179.
 		}
 		if err := migrationCheckLink(ctx, tx, link, present, true); err != nil {
 			return report, err
@@ -496,6 +499,9 @@ func migrationSourceColumns(ctx context.Context, tx *sql.Tx, table *UserStorageM
 	if version < 175 && table.Name == "web_push_subscriptions" {
 		missing = append(missing, "session_id", "auth_version")
 	}
+	if version < 179 && table.Name == "mail_login_servers" {
+		missing = append(missing, "new_people", "new_people_group_id")
+	}
 	for _, name := range missing {
 		if actual[name] {
 			continue
@@ -620,6 +626,18 @@ func requireSharedMigrationTables(ctx context.Context, present map[string]bool, 
 			}
 			if (name == "audit_events" || name == "audit_checkpoints") && version < 149 {
 				continue // Added empty by migrateV148ToV149.
+			}
+			if name == "mail_logins" && version < 176 {
+				continue // Added empty by migrateV175ToV176.
+			}
+			if name == "mail_login_servers" && version < 177 {
+				continue // Added empty by migrateV176ToV177.
+			}
+			if name == "mail_login_setups" && version < 178 {
+				continue // Added empty by migrateV177ToV178.
+			}
+			if name == "mail_login_kept_out" && version < 179 {
+				continue // Added empty by migrateV178ToV179.
 			}
 			if (name == "directory_groups" || name == "directory_group_members" || name == "admin_revisions") && version < 150 {
 				continue // Added empty by migrateV149ToV150.

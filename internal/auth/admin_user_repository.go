@@ -193,6 +193,8 @@ var administratorPeople = `
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'google') AS has_google,
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'microsoft') AS has_microsoft,
 		       EXISTS(SELECT 1 FROM auth_identities i WHERE i.user_id = u.id AND i.provider = 'oidc') AS has_oidc,
+		       EXISTS(SELECT 1 FROM mail_logins l WHERE l.user_id = u.id) AS has_mail_login,
+		       mail_setup.address AS mail_setup_address, mail_setup.created_at AS mail_setup_at,
 		       COALESCE(sign_in.value_json, '') AS sign_in_methods, COALESCE(sign_in.policy_id, '') AS sign_in_policy_id,
 		       COALESCE((SELECT p.name FROM policies p WHERE p.id = sign_in.policy_id), '') AS sign_in_policy_name,
 		       (u.user_type = 'webmail' AND u.is_admin = 0 AND u.id IN (SELECT user_id FROM policy_mfa)) AS policy_mfa_required,
@@ -212,6 +214,7 @@ var administratorPeople = `
 		       COALESCE(health.db_bytes, 0) + COALESCE(health.file_bytes, 0) AS storage_bytes, health.storage_at
 		FROM users u
 		LEFT JOIN invitations invitation ON invitation.user_id = u.id AND invitation.rank = 1
+		LEFT JOIN mail_login_setups mail_setup ON mail_setup.user_id = u.id
 		LEFT JOIN sign_in ON sign_in.user_id = u.id
 		LEFT JOIN user_health health ON health.user_id = u.id
 	)`
@@ -231,20 +234,23 @@ const (
 // every way they have to sign in, among the ways this server offers: a
 // webmail user who can sign in or accept an invitation, has at least one
 // way, and none their policies allow. Someone invited has what the
-// invitation can set up: a password, or Google. It matches the guard
-// before policy changes (usableSignInMethods).
+// invitation can set up: a password, or Google. Someone set up with their
+// mail account has that. It matches the guard before policy changes
+// (usableSignInMethods).
 func (m *Manager) peopleCantSignIn() string {
 	offered := m.offeredSignInMethods()
+	const invited = "(people.status = 'pending' AND people.mail_setup_address IS NULL)"
 	var has, allowed []string
 	for _, way := range []struct {
 		bit       signInMethodSet
 		name, has string
 	}{
-		{signInWithPassword, policy.SignInPassword, "(people.has_password = 1 OR people.status = 'pending')"},
+		{signInWithPassword, policy.SignInPassword, "(people.has_password = 1 OR " + invited + ")"},
 		{signInWithPasskey, policy.SignInPasskey, "people.has_passkey = 1"},
-		{signInWithGoogle, policy.SignInGoogle, "(people.has_google = 1 OR people.status = 'pending')"},
+		{signInWithGoogle, policy.SignInGoogle, "(people.has_google = 1 OR " + invited + ")"},
 		{signInWithMicrosoft, policy.SignInMicrosoft, "people.has_microsoft = 1"},
 		{signInWithOIDC, policy.SignInOIDC, "people.has_oidc = 1"},
+		{signInWithMail, policy.SignInMail, "(people.has_mail_login = 1 OR people.mail_setup_address IS NOT NULL)"},
 	} {
 		if offered&way.bit == 0 {
 			continue
@@ -413,6 +419,7 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		SELECT people.id, people.username, people.status, people.user_type, people.is_admin, people.mfa_required, people.mfa_passkey_counts,
 		       people.password_reset_requested_at, people.deletion_pending, people.deletion_protected,
 		       people.invitation_id, people.expires_at, people.used_at, people.revoked_at,
+		       COALESCE(people.mail_setup_address, ''), people.mail_setup_at,
 		       people.has_password, people.password_change_required, people.has_second_factor, people.policy_mfa_required,
 		       people.policy_mfa_id, people.policy_mfa_name, people.policy_mfa_passkey,
 		       people.created_at, people.last_login_at, `+cantSignIn+`, people.sign_in_policy_id, people.sign_in_policy_name,
@@ -431,11 +438,11 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		var passwordResetRequestedAt, expiresAt, usedAt, revokedAt, lastLoginAt sql.NullTime
 		var hasHealth bool
 		var health AdministratorUserHealth
-		var healthAt, healthFailedAt, storageAt sql.NullTime
+		var healthAt, healthFailedAt, storageAt, mailSetupAt sql.NullTime
 		if err := rows.Scan(
 			&user.ID, &user.Username, &user.Status, &user.UserType, &isAdmin, &mfaRequired, &mfaPasskeyCounts,
 			&passwordResetRequestedAt, &deletionPending, &deletionProtected,
-			&tokenID, &expiresAt, &usedAt, &revokedAt, &user.HasPassword, &user.PasswordChangeRequired,
+			&tokenID, &expiresAt, &usedAt, &revokedAt, &user.MailSetupAddress, &mailSetupAt, &user.HasPassword, &user.PasswordChangeRequired,
 			&user.HasSecondFactor, &user.PolicyMFARequired, &user.PolicyMFAPolicyID, &user.PolicyMFAPolicyName, &user.PolicyMFAPasskeyCounts, &user.CreatedAt, &lastLoginAt,
 			&user.CantSignIn, &user.SignInPolicyID, &user.SignInPolicyName,
 			&hasHealth, &healthAt, &healthFailedAt, &health.Accounts, &health.Failing,
@@ -483,6 +490,9 @@ func (m *Manager) listAdministratorUsers(ctx context.Context, actorUserID, actor
 		if user.Status == UserStatusPending && (user.UserType == UserTypeWebmail && !user.IsAdmin || user.UserType == UserTypeManagement && user.IsAdmin) {
 			user.InvitationState = AdministratorUserInvitationNotIssued
 			switch {
+			case user.MailSetupAddress != "":
+				user.InvitationState = AdministratorUserInvitationMail
+				user.MailSetupAt = nullTimeRef(mailSetupAt)
 			case tokenID.Valid && !usedAt.Valid && !revokedAt.Valid && expiresAt.Valid && expiresAt.Time.After(now):
 				user.InvitationState = AdministratorUserInvitationActive
 				invitationExpiry := expiresAt.Time

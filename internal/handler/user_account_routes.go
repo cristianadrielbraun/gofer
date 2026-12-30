@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/models"
@@ -91,6 +92,12 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 			statuses[status.AccountID][status.FolderID] = status
 		}
 	}
+	var login ownMailLogin
+	if tab == "accounts" {
+		// Checking it opens the person's database, so it's done before the
+		// page holds it.
+		login = h.ownMailLogin(ctx, h.userID(ctx))
+	}
 	h.renderMailboxView(w, r, &ctx, func(local *Handler) (templ.Component, error) {
 		local.userIdleStatuses = statuses
 		local.userIMAP = h.userIMAP
@@ -106,6 +113,7 @@ func (h *Handler) handleUserSyncSettingsView(w http.ResponseWriter, r *http.Requ
 		if tab == "accounts" {
 			// Grants are in the central database, which only h reaches.
 			h.markOutlookMailAccess(ctx, userID, display)
+			login.mark(display)
 		}
 		settings := local.db.GetUISettings(ctx, userID)
 		syncSettings := local.buildSyncSettings(ctx, accounts)
@@ -159,6 +167,9 @@ func (h *Handler) handleUserEditAccount(w http.ResponseWriter, r *http.Request) 
 		}
 		_ = views.WithAccountAdding(views.DAVAccountDialog(davAccountDialogData(*data)), adding).Render(r.Context(), w)
 		return
+	}
+	if login := h.ownMailLogin(r.Context(), h.userID(r.Context())); login.accountID == data.AccountID {
+		data.MailLogin = login.AccountMailLogin
 	}
 	_ = views.EditAccountDialog(*data).Render(r.Context(), w)
 }
@@ -261,6 +272,14 @@ func (h *Handler) handleUserUpdateAccount(w http.ResponseWriter, r *http.Request
 		}
 	} else if req.EmailAddress == "" || req.IMAPHost == "" || req.SMTPHost == "" || req.Username == "" {
 		http.Error(w, i18n.T(r.Context(), "server.error.all_required_fields_must_be_filled_in"), http.StatusBadRequest)
+		return
+	}
+	if err := h.checkOwnMailLoginChange(r.Context(), owner, id, &req); err != nil {
+		if errors.Is(err, auth.ErrLastAuthenticator) {
+			http.Error(w, i18n.T(r.Context(), "settings.account.mail_sign_in.edit_only_way"), http.StatusConflict)
+			return
+		}
+		userAccountError(w, r, err)
 		return
 	}
 	if err := h.userAccounts.UpdateAccount(r.Context(), owner, id, &req); err != nil {
@@ -379,7 +398,11 @@ func (h *Handler) handleUserDeleteAccount(w http.ResponseWriter, r *http.Request
 	release := func() { h.accountDeleteMu.Lock(); delete(h.userDeletions, id); h.accountDeleteMu.Unlock() }
 	// Persist the intent before returning 202. Draining and external cleanup run
 	// with application cancellation, not the short-lived HTTP request context.
-	if err := h.userStorage.RequestAccountDeletion(r.Context(), owner, id); err != nil {
+	err = h.removeOwnMailLogin(r.Context(), owner, id)
+	if err == nil {
+		err = h.userStorage.RequestAccountDeletion(r.Context(), owner, id)
+	}
+	if err != nil {
 		job.intentErr = err
 		close(job.ready)
 		release()
@@ -421,6 +444,11 @@ func userAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if errors.Is(err, config.ErrPasswordForNewServer) || errors.Is(err, config.ErrOAuthServersFixed) {
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
+		return
+	}
+	if errors.Is(err, auth.ErrLastAuthenticator) {
+		// Only deleting the account someone signs in with gets here.
+		http.Error(w, i18n.T(r.Context(), "settings.account.mail_sign_in.delete_only_way"), http.StatusConflict)
 		return
 	}
 	if storage.IsMailAllowlistError(err) || config.IsAccountLimitError(err) {

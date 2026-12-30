@@ -86,8 +86,15 @@ func requiresSessionCSRF(r *http.Request) bool {
 	}
 	return r.URL.Path == "/auth/logout" || r.URL.Path == RequiredPasswordChangePath ||
 		r.URL.Path == "/oauth/authorize" || strings.HasPrefix(r.URL.Path, "/api/settings/mcp/") ||
-		strings.HasPrefix(r.URL.Path, "/settings/security/") ||
+		strings.HasPrefix(r.URL.Path, "/settings/security/") || ownMailLoginPath(r.URL.Path) ||
 		strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/api/admin/")
+}
+
+// ownMailLoginPath reports whether path is where someone chooses, or stops,
+// signing in with one of their mail accounts: /api/accounts/{id}/sign-in and
+// the /off below it.
+func ownMailLoginPath(path string) bool {
+	return strings.HasPrefix(path, "/api/accounts/") && strings.HasSuffix(strings.TrimSuffix(path, "/off"), "/sign-in")
 }
 
 // sessionCSRFFormLimit is how large a form sent to path may be. Changes to

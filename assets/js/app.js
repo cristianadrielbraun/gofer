@@ -2633,13 +2633,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // rememberMailThreadSubs keeps the thread's other messages: the row's own
     // is in the expanded list too, in its place, but the row stands for it.
+    // Those of a split conversation's part in another account aren't the
+    // row's: what is done to it doesn't reach them, so they are picked alone.
     function rememberMailThreadSubs(slot) {
       var row = slot.querySelector(".mail-list-item[data-email-id]")
       if (!row) return
       var ids = []
       var subs = slot.querySelectorAll(".thread-sub-item[data-sub-email-id]")
       for (var i = 0; i < subs.length; i++) {
-        if (subs[i].dataset.subEmailId !== row.dataset.emailId) ids.push(subs[i].dataset.subEmailId)
+        if (subs[i].dataset.subEmailId !== row.dataset.emailId && !subs[i].dataset.threadOtherPart) ids.push(subs[i].dataset.subEmailId)
       }
       mailThreadSubIds.set(row.dataset.emailId, ids)
     }
@@ -2653,6 +2655,10 @@ document.addEventListener("DOMContentLoaded", function () {
       var row = mailThreadParent(sub)
       if (!subId || !row) return
       var rowId = row.dataset.emailId
+      if (sub.dataset.threadOtherPart) {
+        toggleMailOtherPartSelected(subId, sub.dataset.threadOtherPart)
+        return
+      }
       rememberMailThreadSubs(sub.closest(".mail-list-thread-slot"))
       var subs = mailThreadSubIds.get(rowId) || []
       var account = row.dataset.accountId
@@ -2678,6 +2684,21 @@ document.addEventListener("DOMContentLoaded", function () {
       if (selectedMailIds.has(rowId) && allSubs) {
         dropMailThreadSubs(rowId)
         selectedMailThreads.delete(rowId)
+      }
+      if (selectedMailIds.size > 0) setMailSelectionMode(true)
+      syncMailSelectionControls()
+    }
+
+    function toggleMailOtherPartSelected(id, account) {
+      mailSelectAllMatching = null
+      keepMailSelectionModeWhenEmpty = mobileMailList.matches
+      if (selectedMailIds.has(id)) {
+        selectedMailIds.delete(id)
+        selectedMailThreads.delete(id)
+      } else {
+        selectedMailIds.add(id)
+        selectedMailThreads.set(id, false)
+        selectedMailAccounts.set(id, account)
       }
       if (selectedMailIds.size > 0) setMailSelectionMode(true)
       syncMailSelectionControls()
@@ -5310,9 +5331,10 @@ document.addEventListener("DOMContentLoaded", function () {
         var whole = mainRow && mailThreadSelectionState(mainRow.dataset.emailId) === "all"
         var subs = slot.querySelectorAll(".thread-sub-item[data-sub-email-id]")
         for (var k = 0; k < subs.length; k++) {
-          var subSelected = whole || selectedMailIds.has(subs[k].dataset.subEmailId)
+          var ofRow = whole && !subs[k].dataset.threadOtherPart
+          var subSelected = ofRow || selectedMailIds.has(subs[k].dataset.subEmailId)
           var subLink = subs[k].querySelector(":scope > a")
-          if (subLink) subLink.toggleAttribute("data-mail-selected", !whole && subSelected)
+          if (subLink) subLink.toggleAttribute("data-mail-selected", !ofRow && subSelected)
           var subCheck = subs[k].querySelector(":scope > [data-mail-row-check] input")
           if (subCheck) subCheck.checked = subSelected
         }
@@ -7015,7 +7037,8 @@ document.addEventListener("DOMContentLoaded", function () {
       if (row.dataset.subEmailId) {
         var parent = mailThreadParent(row)
         selectedMailThreads.set(id, false)
-        if (parent.dataset.accountId) selectedMailAccounts.set(id, parent.dataset.accountId)
+        var account = row.dataset.threadOtherPart || parent.dataset.accountId
+        if (account) selectedMailAccounts.set(id, account)
       }
       lastSelectedMailId = id
       syncMailSelectionControls()
@@ -8925,7 +8948,8 @@ document.addEventListener("DOMContentLoaded", function () {
         showGoferToast({
           id: deletionToastId(accountId),
           title: goferT("js.accounts.delete_failed_title"),
-          description: goferT("js.accounts.delete_failed"),
+          // A refusal says why, and trying again wouldn't help.
+          description: (evt.detail.xhr.status === 409 && evt.detail.xhr.responseText.trim()) || goferT("js.accounts.delete_failed"),
           variant: "error",
           icon: "error",
           position: "bottom-right",
@@ -9414,6 +9438,7 @@ document.addEventListener("DOMContentLoaded", function () {
         syncStatesByFolder[data.folder_id] = mailFolderSyncStateFromEvent(data, true)
         withMailListForFolder(data.folder_id, data.folder_role, function (vml) {
           vml.setSyncState(true, data.current || 0, data.total || 0, data)
+          fillEmptyListDuringSync(vml, data.current || 0)
         }, false)
         return
       }
@@ -9422,6 +9447,7 @@ document.addEventListener("DOMContentLoaded", function () {
       withMailListForFolder(data.folder_id, data.folder_role, function (vml) {
         var current = data.current || 0
         vml.setSyncState(current > 0, current, data.total || 0, data)
+        fillEmptyListDuringSync(vml, current)
       }, false)
     })
 
@@ -10364,6 +10390,12 @@ document.addEventListener("DOMContentLoaded", function () {
         rebase: !!runOptions.rebase,
       }).catch(function () {})
     }, delay)
+  }
+
+  // A first sync can take long: an empty list shows the mail that is already
+  // there instead of waiting for the end.
+  function fillEmptyListDuringSync(vml, current) {
+    if (current > 0 && vml.totalCount === 0) scheduleSyncRefresh(vml, { noAnimation: true, rebase: true })
   }
 
   function mergeSyncRefreshOptions(base, next) {
@@ -12156,7 +12188,7 @@ document.addEventListener("DOMContentLoaded", function () {
       .then(function (r) { return r.json() })
       .then(function (data) {
         if (!data.is_read) return
-        var readButtons = document.querySelectorAll(thread ? '#mail-view [data-read-email], #mail-view [data-read-thread]' : '[data-read-email="' + emailId + '"]')
+        var readButtons = document.querySelectorAll(thread ? _threadPartButtons("read") : '[data-read-email="' + emailId + '"]')
         for (var i = 0; i < readButtons.length; i++) setReadButtonIcon(readButtons[i], true)
         syncThreadReadButtons()
         if (row) {
@@ -27904,11 +27936,18 @@ function setReadButtonIcon(button, isRead) {
   svg.setAttribute('data-lucide', isRead ? 'mail' : 'mail-open')
 }
 
+// _threadPartButtons selects the open conversation's "read" or "star" buttons,
+// its messages' and the toolbar's. A split conversation's messages in another
+// account have their own state, which the toolbar's buttons don't change.
+function _threadPartButtons(state) {
+  return "#mail-view [data-" + state + "-email]:not([data-thread-other-part] *), #mail-view [data-" + state + "-thread]"
+}
+
 // The reader's thread read toggle shows the thread as read only when every message is read.
 function syncThreadReadButtons() {
   var threadButtons = document.querySelectorAll('#mail-view [data-read-thread]')
   if (!threadButtons.length) return
-  var allRead = !document.querySelector('#mail-view [data-read-email][data-is-read="false"]')
+  var allRead = !document.querySelector('#mail-view [data-read-email][data-is-read="false"]:not([data-thread-other-part] *)')
   for (var i = 0; i < threadButtons.length; i++) setReadButtonIcon(threadButtons[i], allRead)
 }
 
@@ -27940,7 +27979,7 @@ function toggleThreadRead(emailId, threadId) {
       var readerShowsThread = readerThread && (readerThread.getAttribute('data-read-thread') === String(emailId) ||
         (threadId && readerThread.getAttribute('data-read-thread-id') === String(threadId)))
       if (readerShowsThread) {
-        var buttons = document.querySelectorAll('#mail-view [data-read-email], #mail-view [data-read-thread]')
+        var buttons = document.querySelectorAll(_threadPartButtons("read"))
         for (var i = 0; i < buttons.length; i++) setReadButtonIcon(buttons[i], data.is_read)
       } else {
         var button = document.querySelector('[data-read-email="' + emailId + '"]')
@@ -27974,7 +28013,7 @@ function setStarButtonIcon(button, starred) {
 function syncThreadStarButtons() {
   var threadStars = document.querySelectorAll('#mail-view [data-star-thread]')
   if (!threadStars.length) return
-  var starred = !!document.querySelector('#mail-view [data-star-email] svg.fill-amber-500')
+  var starred = !!document.querySelector('#mail-view [data-star-email]:not([data-thread-other-part] *) svg.fill-amber-500')
   for (var i = 0; i < threadStars.length; i++) setStarButtonIcon(threadStars[i], starred)
 }
 
@@ -28011,7 +28050,7 @@ function toggleThreadStar(emailId, threadId) {
       var readerShowsThread = readerThread && (readerThread.getAttribute('data-star-thread') === String(emailId) ||
         (threadId && readerThread.getAttribute('data-star-thread-id') === String(threadId)))
       if (readerShowsThread) {
-        var stars = document.querySelectorAll('#mail-view [data-star-email], #mail-view [data-star-thread]')
+        var stars = document.querySelectorAll(_threadPartButtons("star"))
         for (var i = 0; i < stars.length; i++) setStarButtonIcon(stars[i], data.is_starred)
       }
       invalidateMailListItem(emailId)

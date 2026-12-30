@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -62,6 +63,10 @@ type AdminUserData struct {
 	PasswordResetRequestedAt *time.Time
 	InvitationState          string
 	InvitationExpiresAt      *time.Time
+	// MailSetupAddress is the mail account a pending person joins by
+	// signing in with, and MailSetupAt since when they can.
+	MailSetupAddress string
+	MailSetupAt      *time.Time
 	MFAPolicyPath            string
 	StatusPath               string
 	CredentialResetPath      string
@@ -140,6 +145,51 @@ type AdminUserInvitationFormData struct {
 	// could be limited to.
 	AdminRole AdminRoleData
 	AllGroups []AdminGroupRef
+	// Join is how a mail user joins.
+	Join AdminInvitationJoin
+}
+
+// AdminInvitationJoin is how an invited person joins: with an invitation
+// link, or by signing in with their mail account.
+type AdminInvitationJoin struct {
+	WithMail bool
+	// Address is the mail account's address, and Error what's wrong with it.
+	Address string
+	Error   string
+	// Servers are the approved mail servers.
+	Servers []AdminInvitationMailServer
+}
+
+// AdminInvitationMailServer is the mail server that checks the passwords of
+// a domain's addresses.
+type AdminInvitationMailServer struct {
+	Domain string
+	Server string
+	// LocalUsername: the username there is the part before the @, not the
+	// whole address.
+	LocalUsername bool
+}
+
+// offered reports whether there is a choice: without an approved server,
+// people join with a link, unless one is waiting to sign in already.
+func (join AdminInvitationJoin) offered() bool {
+	return len(join.Servers) > 0 || join.WithMail
+}
+
+// domain is the domain of the address, and approved whether it has a server.
+func (join AdminInvitationJoin) domain() (domain string, approved bool) {
+	if at := strings.LastIndex(join.Address, "@"); at >= 0 {
+		domain = strings.ToLower(strings.TrimSpace(join.Address[at+1:]))
+	}
+	return domain, slices.ContainsFunc(join.Servers, func(server AdminInvitationMailServer) bool { return server.Domain == domain })
+}
+
+func (join AdminInvitationJoin) domains() string {
+	domains := make([]string, len(join.Servers))
+	for i, server := range join.Servers {
+		domains[i] = server.Domain
+	}
+	return strings.Join(domains, ", ")
 }
 
 type AdminUserInvitationData struct {
@@ -152,6 +202,9 @@ type AdminUserInvitationData struct {
 	Token         string
 	ExpiresAt     time.Time
 	Rotated       bool
+	// MailAddress is the mail account they sign in with to join; there is no
+	// token then.
+	MailAddress string
 }
 
 type AdminUserCredentialResetData struct {
@@ -209,7 +262,8 @@ const (
 )
 
 // Path is the address of action for this person, or "" when it doesn't
-// apply to them. Revoking needs an invitation that still works.
+// apply to them. Revoking needs an invitation that still works, or someone
+// waiting to sign in with their mail account.
 func (user AdminUserData) Path(action AdminUserAction) string {
 	switch action {
 	case AdminUserActionMFAPolicy:
@@ -223,7 +277,7 @@ func (user AdminUserData) Path(action AdminUserAction) string {
 	case AdminUserActionDeletion:
 		return user.DeletionPath
 	case AdminUserActionInvitationRevoke:
-		if user.InvitationState == "active" {
+		if user.InvitationState == "active" || user.InvitationState == "mail" {
 			return user.InvitationRevokePath
 		}
 	case AdminUserActionInvitationRotate:
@@ -250,6 +304,8 @@ type AdminUserDialog struct {
 	// role could be limited to, for the Change role dialog.
 	Role   AdminRoleData
 	Groups []AdminGroupRef
+	// Join is how the person joins, for the dialog of a new invitation.
+	Join AdminInvitationJoin
 }
 
 // adminUserDialogSlotID is where the Users page puts the dialog of the
@@ -306,9 +362,12 @@ func adminUserActionEntries(ctx context.Context, user AdminUserData) []adminUser
 		entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.revoke_button"), Icon: icon.MailX})
 	}
 	if path := user.PathFor(ctx, AdminUserActionInvitationRotate); path != "" {
-		if user.InvitationState == "active" {
+		switch user.InvitationState {
+		case "active":
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.rotate_menu"), Icon: icon.RefreshCw})
-		} else {
+		case "mail":
+			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.join_menu"), Icon: icon.RefreshCw})
+		default:
 			entries = append(entries, adminUserMenuEntry{Path: path, Label: i18n.T(ctx, "admin.invite.issue"), Icon: icon.MailPlus})
 		}
 	}
@@ -377,12 +436,15 @@ func adminUserInvitationFieldError(data AdminUserInvitationFormData, field strin
 
 func adminUserInvitationFormOpen(data AdminUserInvitationFormData) bool {
 	return len(data.FieldErrors) != 0 || strings.TrimSpace(data.Name) != "" ||
-		strings.TrimSpace(data.Username) != ""
+		strings.TrimSpace(data.Username) != "" || data.Join.WithMail
 }
 
 func adminUserInvitationCopyText(ctx context.Context, data *AdminUserInvitationData) string {
 	if data == nil {
 		return ""
+	}
+	if data.MailAddress != "" {
+		return i18n.T(ctx, "admin.invite.copy_text_mail", "url", data.RedemptionURL, "address", data.MailAddress)
 	}
 	key := "admin.invite.copy_text"
 	if data.Administrator {
@@ -429,6 +491,8 @@ func adminUserInvitationStateLabel(ctx context.Context, state string) string {
 		return i18n.T(ctx, "admin.invite.state.expired")
 	case "revoked":
 		return i18n.T(ctx, "admin.invite.state.revoked")
+	case "mail":
+		return i18n.T(ctx, "admin.invite.state.mail")
 	default:
 		return i18n.T(ctx, "admin.invite.state.none")
 	}
@@ -583,6 +647,7 @@ templ AdminUsersPage(data AdminUsersData, verification ...AdminSecurityVerificat
 													@adminBadge(adminUserInvitationTone(user.InvitationState)) {
 														{ adminUserInvitationStateLabel(ctx, user.InvitationState) }
 													}
+													@adminUserMailSetup(user)
 													if user.InvitationExpiresAt != nil {
 														<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">
 															if user.InvitationState == "active" {
@@ -779,7 +844,7 @@ templ AdminUserActionDialog(d AdminUserDialog, verification ...AdminSecurityVeri
 		case AdminUserActionInvitationRevoke:
 			@adminUserInvitationRevokeDialog(d.User, d.CSRFToken)
 		case AdminUserActionInvitationRotate:
-			@adminUserInvitationRotateDialog(d.User, d.CSRFToken)
+			@adminUserInvitationRotateDialog(d.User, d.CSRFToken, d.Join)
 		case AdminUserActionSignOut:
 			@adminUserSignOutDialog(d.User, d.CSRFToken)
 		case AdminUserActionRole:
@@ -925,7 +990,11 @@ templ adminUserInvitationRevokeDialog(user AdminUserData, csrfToken string) {
 					{ i18n.T(ctx, "admin.invite.revoke_title") }
 				}
 				@dialog.Description() {
-					{ i18n.T(ctx, "admin.invite.revoke_detail", "user", adminUserUsername(ctx, user.Username)) }
+					if user.InvitationState == "mail" {
+						{ i18n.T(ctx, "admin.invite.revoke_detail_mail", "user", adminUserUsername(ctx, user.Username), "address", user.MailSetupAddress) }
+					} else {
+						{ i18n.T(ctx, "admin.invite.revoke_detail", "user", adminUserUsername(ctx, user.Username)) }
+					}
 				}
 			}
 			<form method="post" action={ user.InvitationRevokePath } data-step-up>
@@ -947,37 +1016,54 @@ templ adminUserInvitationRevokeDialog(user AdminUserData, csrfToken string) {
 }
 
 // adminUserInvitationRotateDialog replaces a working invitation, or issues
-// a new one when the last expired or was revoked.
-templ adminUserInvitationRotateDialog(user AdminUserData, csrfToken string) {
+// a new one when the last expired or was revoked. With an approved mail
+// server, it also changes how a mail user joins.
+templ adminUserInvitationRotateDialog(user AdminUserData, csrfToken string, join AdminInvitationJoin) {
 	@dialog.Dialog(dialog.Props{ID: adminUserInvitationDialogID("admin-invitation-rotate", user), DefaultOpen: true}) {
 		@dialog.Content() {
 			@dialog.Header() {
 				@dialog.Title() {
 					if user.InvitationState == "active" {
 						{ i18n.T(ctx, "admin.invite.rotate_title") }
+					} else if user.InvitationState == "mail" {
+						{ i18n.T(ctx, "admin.invite.join_title", "user", adminUserUsername(ctx, user.Username)) }
 					} else {
 						{ i18n.T(ctx, "admin.invite.issue_title", "user", adminUserUsername(ctx, user.Username)) }
 					}
 				}
 				@dialog.Description() {
-					if user.InvitationState == "active" {
+					if user.InvitationState == "mail" {
+						{ i18n.T(ctx, "admin.invite.join_detail_mail", "user", adminUserUsername(ctx, user.Username), "address", user.MailSetupAddress) }
+					} else if join.offered() && user.InvitationState == "active" {
+						{ i18n.T(ctx, "admin.invite.join_detail_active", "user", adminUserUsername(ctx, user.Username)) }
+					} else if join.offered() {
+						{ i18n.T(ctx, "admin.invite.join_detail", "user", adminUserUsername(ctx, user.Username)) }
+					} else if user.InvitationState == "active" {
 						{ i18n.T(ctx, "admin.invite.rotate_detail", "user", adminUserUsername(ctx, user.Username)) }
 					} else {
 						{ i18n.T(ctx, "admin.invite.issue_detail", "user", adminUserUsername(ctx, user.Username)) }
 					}
 				}
 			}
-			<form method="post" action={ user.InvitationRotatePath } data-step-up>
+			<form method="post" action={ user.InvitationRotatePath } class="space-y-4" data-step-up>
 				<input type="hidden" name="_csrf" value={ csrfToken }/>
 				if user.ListPath != "" {
 					<input type="hidden" name="list" value={ user.ListPath }/>
+				}
+				if join.offered() {
+					@adminInvitationJoinFields("admin-invitation-rotate", join)
+					@adminInvitationJoinNotes(join, i18n.T(ctx, "admin.invite.link_note"))
 				}
 				@dialog.Footer() {
 					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
 						{ i18n.T(ctx, "common.cancel") }
 					}
 					@button.Button(button.Props{Type: button.TypeSubmit}) {
-						if user.InvitationState == "active" {
+						if user.InvitationState == "mail" {
+							{ i18n.T(ctx, "common.save") }
+						} else if join.offered() {
+							{ i18n.T(ctx, "admin.invite.join_submit") }
+						} else if user.InvitationState == "active" {
 							{ i18n.T(ctx, "admin.invite.rotate_button") }
 						} else {
 							{ i18n.T(ctx, "admin.invite.issue_button") }
@@ -985,6 +1071,86 @@ templ adminUserInvitationRotateDialog(user AdminUserData, csrfToken string) {
 					}
 				}
 			</form>
+		}
+	}
+}
+
+// adminInvitationJoinFields choose how a mail user joins. The script behind
+// them (admin.js) shows the address's fields for the mail account, and the
+// server of the domain that is typed.
+templ adminInvitationJoinFields(id string, join AdminInvitationJoin) {
+	{{ domain, approved := join.domain() }}
+	{{ choice := "link" }}
+	if join.WithMail {
+		{{ choice = "mail" }}
+	}
+	<div class="space-y-1.5">
+		<label for={ id + "-join" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.join") }</label>
+		@selectcomp.Select(selectcomp.Props{Name: "join", DefaultValue: choice, InputAttributes: templ.Attributes{"data-admin-invitation-join": ""}}) {
+			@selectcomp.Trigger(selectcomp.TriggerProps{ID: id + "-join", Class: "h-10 bg-background"}) {
+				@selectcomp.Value() {
+					if join.WithMail {
+						{ i18n.T(ctx, "admin.invite.join_mail") }
+					} else {
+						{ i18n.T(ctx, "admin.invite.join_link") }
+					}
+				}
+			}
+			@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+				@selectcomp.Item(selectcomp.ItemProps{Value: "link"}) {
+					{ i18n.T(ctx, "admin.invite.join_link") }
+				}
+				@selectcomp.Item(selectcomp.ItemProps{Value: "mail"}) {
+					{ i18n.T(ctx, "admin.invite.join_mail") }
+				}
+			}
+		}
+	</div>
+	<div class="space-y-1.5" data-admin-invitation-join-when="mail" hidden?={ !join.WithMail }>
+		<label for={ id + "-address" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.address") }</label>
+		@input.Input(input.Props{ID: id + "-address", Name: "address", Value: join.Address, Placeholder: "name@example.com", Class: "h-10", HasError: join.Error != "", Required: join.WithMail, Attributes: templ.Attributes{
+			"data-admin-invitation-address": "", "inputmode": "email", "autocomplete": "off", "autocapitalize": "none", "spellcheck": "false",
+			"aria-describedby": id + "-address-error " + id + "-address-server",
+		}})
+		if join.Error != "" {
+			<p id={ id + "-address-error" } class="text-xs font-medium text-destructive" data-admin-invitation-address-error>{ join.Error }</p>
+		}
+		<div id={ id + "-address-server" } class="break-words text-xs text-muted-foreground" aria-live="polite">
+			for _, server := range join.Servers {
+				<p data-admin-invitation-mail-server={ server.Domain } hidden?={ server.Domain != domain }>
+					if server.LocalUsername {
+						{ i18n.T(ctx, "admin.invite.server_local", "server", server.Server) }
+					} else {
+						{ i18n.T(ctx, "admin.invite.server_address", "server", server.Server) }
+					}
+				</p>
+			}
+			// The field's own error says it already.
+			<p class="text-destructive" data-admin-invitation-no-mail-server hidden?={ approved || domain == "" || join.Error != "" }>{ i18n.T(ctx, "auth.field.mail_setup_no_server") }</p>
+			if len(join.Servers) > 0 {
+				<p data-admin-invitation-mail-domains hidden?={ approved }>{ i18n.T(ctx, "admin.invite.domains", "domains", join.domains()) }</p>
+			}
+		</div>
+	</div>
+}
+
+// adminInvitationJoinNotes say what follows from each way to join.
+templ adminInvitationJoinNotes(join AdminInvitationJoin, link string) {
+	<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+		<p data-admin-invitation-join-when="link" hidden?={ join.WithMail }>{ link }</p>
+		if join.offered() {
+			<p data-admin-invitation-join-when="mail" hidden?={ !join.WithMail }>{ i18n.T(ctx, "admin.invite.mail_note") }</p>
+		}
+	</div>
+}
+
+// adminUserMailSetup is the mail account someone is waited for to sign in
+// with, and since when.
+templ adminUserMailSetup(user AdminUserData) {
+	if user.InvitationState == "mail" {
+		<p class="mt-1 break-all text-xs text-muted-foreground" data-admin-user-mail-setup>{ user.MailSetupAddress }</p>
+		if user.MailSetupAt != nil {
+			<p class="mt-1 whitespace-nowrap text-xs text-muted-foreground">{ i18n.T(ctx, "admin.invite.since", "date", i18n.Dates(ctx).ShortDateTime(user.MailSetupAt.Local())) }</p>
 		}
 	}
 }
@@ -1102,6 +1268,7 @@ templ adminUserDeletionDialog(user AdminUserData, csrfToken string) {
 				<div class="rounded-lg border border-border bg-muted/35 px-4 py-3 text-muted-foreground">
 					<p><span class="font-semibold text-foreground">{ i18n.T(ctx, "admin.delete.remote_title") }</span> { i18n.T(ctx, "admin.delete.remote") }</p>
 					<p class="mt-2">{ i18n.T(ctx, "admin.delete.audit") }</p>
+					<p class="mt-2">{ i18n.T(ctx, "admin.delete.kept_out") }</p>
 				</div>
 				<div class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-amber-900 dark:text-amber-100">
 					<p class="font-semibold">{ i18n.T(ctx, "admin.delete.backup_title") }</p>
@@ -1277,7 +1444,11 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 							{ i18n.T(ctx, "admin.invite.title") }
 						}
 						@dialog.Description() {
-							{ i18n.T(ctx, "admin.invite.description") }
+							if data.InvitationForm.Join.offered() {
+								{ i18n.T(ctx, "admin.invite.description_join") }
+							} else {
+								{ i18n.T(ctx, "admin.invite.description") }
+							}
 						}
 					}
 				}
@@ -1306,6 +1477,9 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 								<p id="admin-invitation-name-error" class="text-xs font-medium text-destructive">{ fieldError }</p>
 							}
 						</div>
+						if data.InvitationForm.Join.offered() {
+							@adminInvitationJoinFields("admin-invitation", data.InvitationForm.Join)
+						}
 						<div class="space-y-1.5">
 							<div class="space-y-1.5">
 								<label for="admin-invitation-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.username") }</label>
@@ -1313,6 +1487,7 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 									id="admin-invitation-username"
 									name="username"
 									type="text"
+									data-admin-invitation-username
 									value={ data.InvitationForm.Username }
 									minlength="3"
 									maxlength="32"
@@ -1345,9 +1520,7 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 						if data.InvitationForm.Administrator {
 							@adminRoleFields(adminRoleFieldsProps{ID: "admin-invitation-role", Chosen: data.InvitationForm.AdminRole, Groups: data.InvitationForm.AllGroups})
 						}
-						<div class="rounded-md border border-border bg-muted/35 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-							{ i18n.T(ctx, "admin.invite.note") }
-						</div>
+						@adminInvitationJoinNotes(data.InvitationForm.Join, i18n.T(ctx, "admin.invite.note"))
 					}
 					@dataDialogFooter() {
 						@button.Button(button.Props{Attributes: dialog.CloseFor("admin-user-invitation-dialog"), Variant: button.VariantOutline}) {
@@ -1355,7 +1528,11 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 						}
 						@button.Button(button.Props{Type: button.TypeSubmit, Disabled: data.InvitationCSRFToken == ""}) {
 							@icon.UserPlus(icon.Props{Class: "size-4"})
-							{ i18n.T(ctx, "admin.invite.create") }
+							if data.InvitationForm.Join.offered() {
+								{ i18n.T(ctx, "admin.invite.join_submit") }
+							} else {
+								{ i18n.T(ctx, "admin.invite.create") }
+							}
 						}
 					}
 				</form>
@@ -1365,6 +1542,49 @@ templ AdminUserInvitationDialog(data AdminUsersData) {
 }
 
 templ AdminUserInvitationResultDialog(data *AdminUserInvitationData) {
+	if data.MailAddress != "" {
+		@adminUserMailInvitationResultDialog(data)
+	} else {
+		@adminUserLinkInvitationResultDialog(data)
+	}
+}
+
+// adminUserMailInvitationResultDialog says where someone joins by signing in
+// with their mail account. Nothing in it is secret or shown only once.
+templ adminUserMailInvitationResultDialog(data *AdminUserInvitationData) {
+	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-result-dialog", DefaultOpen: true}) {
+		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
+			@dialog.Header() {
+				@dialog.Title() {
+					{ i18n.T(ctx, "admin.invite.mail_ready_title", "username", data.Username) }
+				}
+				@dialog.Description() {
+					{ i18n.T(ctx, "admin.invite.mail_ready", "address", data.MailAddress) }
+				}
+			}
+			<div class="space-y-2" data-admin-invitation-mail-result>
+				<div class="flex items-center justify-between gap-3">
+					<label for="admin-user-invitation-details" class="text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.invite.mail_send") }</label>
+					<div class="flex items-center gap-1 text-xs text-muted-foreground">
+						<span data-templ-copy-tooltip-text>{ i18n.T(ctx, "admin.token.copy_details") }</span>
+						@copybutton.CopyButton(copybutton.Props{
+							TargetID: "admin-user-invitation-details",
+							Attrs:    templ.Attributes{"aria-label": i18n.T(ctx, "admin.invite.copy_label")},
+						})
+					</div>
+				</div>
+				<textarea id="admin-user-invitation-details" readonly rows="5" class="w-full resize-none rounded-md border border-border bg-background px-3 py-2 font-mono text-xs leading-relaxed text-foreground outline-none">{ adminUserInvitationCopyText(ctx, data) }</textarea>
+			</div>
+			@dialog.Footer() {
+				@button.Button(button.Props{Attributes: dialog.CloseFor("admin-user-invitation-result-dialog")}) {
+					{ i18n.T(ctx, "common.done") }
+				}
+			}
+		}
+	}
+}
+
+templ adminUserLinkInvitationResultDialog(data *AdminUserInvitationData) {
 	@dialog.Dialog(dialog.Props{ID: "admin-user-invitation-result-dialog", DefaultOpen: true, DisablePointerDismissal: true, DisableEscapeDismissal: true}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-xl max-h-[calc(100vh-2rem)]"}) {
 			@dialog.Header() {
@@ -1509,6 +1729,8 @@ func adminUserInvitationTone(state string) adminTone {
 		return adminToneWarning
 	case "revoked":
 		return adminToneDanger
+	case "mail":
+		return adminToneInfo
 	}
 	return adminToneNeutral
 }

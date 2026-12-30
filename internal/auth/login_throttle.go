@@ -21,6 +21,7 @@ const (
 	totpManagementThrottleAction       = "local_totp_management"
 	recoveryCodeThrottleAction         = "local_recovery_code_login"
 	passwordResetRequestThrottleAction = "password_reset_request"
+	mailLoginThrottleAction            = "mail_account_login"
 	loginThrottleCleanupBatchSize      = 500
 	minimumBucketHashKeyBytes          = 32
 )
@@ -31,6 +32,7 @@ const (
 	loginThrottleBucketIdentifier loginThrottleBucketKind = "identifier"
 	loginThrottleBucketSource     loginThrottleBucketKind = "source"
 	loginThrottleBucketInstance   loginThrottleBucketKind = "instance"
+	loginThrottleBucketDomain     loginThrottleBucketKind = "domain"
 )
 
 type loginThrottlePolicy struct {
@@ -385,6 +387,14 @@ func (m *Manager) recordUnauthenticatedLoginFailure(ctx context.Context, identif
 }
 
 func (m *Manager) recordUnauthenticatedFailureBuckets(ctx context.Context, buckets []loginThrottleBucket, method AuthenticationMethod) (LoginThrottleDecision, error) {
+	return m.recordFailureBuckets(ctx, buckets, method, "", AuthEventReasonInvalidCredentials)
+}
+
+// recordFailureBuckets counts a failed sign-in against buckets and records
+// it for reason, or as throttled when the next one has to wait. subject is
+// whose account it was, empty when that isn't known; the person who tried
+// isn't known either way.
+func (m *Manager) recordFailureBuckets(ctx context.Context, buckets []loginThrottleBucket, method AuthenticationMethod, subject string, reason AuthEventReason) (LoginThrottleDecision, error) {
 	now := m.clock.Now().UTC()
 	retryAt := time.Time{}
 	err := m.runSecurityTransition(ctx, SecurityTransitionLoginThrottle, func(tx *sql.Tx) error {
@@ -397,11 +407,10 @@ func (m *Manager) recordUnauthenticatedFailureBuckets(ctx context.Context, bucke
 				retryAt = until
 			}
 		}
-		reason := AuthEventReasonInvalidCredentials
 		if retryAt.After(now) {
 			reason = AuthEventReasonThrottled
 		}
-		return m.appendTransitionEvent(ctx, tx, "", "", "", AuthEventLoginFailed, false, reason, transitionEventMetadata{Method: method})
+		return m.appendTransitionEvent(ctx, tx, "", subject, "", AuthEventLoginFailed, false, reason, transitionEventMetadata{Method: method})
 	})
 	return newLoginThrottleDecision(now, retryAt), err
 }

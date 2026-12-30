@@ -762,11 +762,14 @@ func (m *Manager) rejectPasskeyAssertion(ctx context.Context, challenge *PreAuth
 	return &PasskeyAuthenticationValidationError{}
 }
 
+// findPasskeyLoginUser finds who identifier signs in with a passkey: the
+// person with that username, or the one whose login account has that
+// address. A username never has an @, so it can't be both.
 func (m *Manager) findPasskeyLoginUser(ctx context.Context, identifier, rpID string) (string, error) {
 	rows, err := m.db.Read().QueryContext(ctx, `
 		SELECT u.id
 		FROM users u
-		WHERE u.username_normalized = ?
+		WHERE (u.username_normalized = ? OR u.id = (SELECT user_id FROM mail_logins WHERE address_normalized = ?))
 		  AND u.status = 'active' AND u.user_type = 'webmail'
 		  AND EXISTS (
 			SELECT 1 FROM webauthn_users wu
@@ -777,7 +780,7 @@ func (m *Manager) findPasskeyLoginUser(ctx context.Context, identifier, rpID str
 			WHERE wc.user_id = u.id AND wc.rp_id = ? AND wc.revoked_at IS NULL
 			  AND wc.credential_ciphertext IS NOT NULL AND wc.key_version IS NOT NULL
 		  )
-		ORDER BY u.id LIMIT 2`, identifier, rpID, rpID)
+		ORDER BY u.id LIMIT 2`, identifier, identifier, rpID, rpID)
 	if err != nil {
 		return "", fmt.Errorf("lookup passkey login user: %w", err)
 	}

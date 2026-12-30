@@ -43,7 +43,7 @@ var conversationListSource = mailListSource{
 	keyOf:       "(SELECT COALESCE(NULLIF(thread_id, ''), printf('msg:%d', id)) FROM messages WHERE id = ?)",
 	head:        "s.head_message_id",
 	last:        "s.last_message_at",
-	count:       "s.thread_count",
+	count:       visibleConversationCountSQL("s.account_id", "s.thread_key", "s.folder_id", "s.thread_count"),
 	read:        "s.thread_is_read",
 	starred:     "s.thread_is_starred",
 	attachments: "s.thread_has_attachments",
@@ -347,7 +347,7 @@ func mailboxColumnsSQL(byMessage bool, account, thread, folder string) string {
 	) THEN EXISTS (
 		SELECT 1 FROM messages member
 		JOIN folders place ON place.id = ` + threadItemFolderSQL("member") + `
-		WHERE member.account_id = ` + account + ` AND member.thread_id = ` + thread + `
+		WHERE member.account_id = ` + account + ` AND member.thread_id = ` + thread + ` AND ` + sharedMailboxOnSQL("place") + `
 		  AND place.shared_mailbox != (SELECT shared_mailbox FROM folders WHERE id = ` + folder + ` AND account_id = ` + account + `)
 	) ELSE 0 END, ` + shared
 }

@@ -255,6 +255,7 @@ func (m *Manager) UnlinkMicrosoftIdentity(
 	if identityID == "" {
 		return nil, ErrFederatedIdentityUnknown
 	}
+	availability := m.loginAvailability(ctx, session.UserID)
 	newSessionID, newSessionToken, eventID, err := m.securityRotationMaterial()
 	if err != nil {
 		return nil, err
@@ -279,7 +280,7 @@ func (m *Manager) UnlinkMicrosoftIdentity(
 			return ErrFederatedIdentityUnknown
 		}
 		canUnlink, err := canRemoveAuthenticatorInTransaction(
-			ctx, tx, current.UserID, rpID, m.configuredFederatedLoginAvailability(),
+			ctx, tx, current.UserID, rpID, availability,
 			authenticatorRemoval{IdentityID: identityID},
 		)
 		if err != nil {

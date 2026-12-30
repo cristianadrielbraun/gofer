@@ -106,9 +106,10 @@ personal, open and managed mode. Gmail, Outlook and DAV accounts have no
 shared mailboxes that Gofer reads, so their menus don't offer it.
 
 A shared mailbox turned off is not synced, its folders are hidden and its From
-address is not offered. Mail is not sent from it, even from a draft written
-while it was on. Its folders and identity are kept, so turning it back
-on brings them back as they were. Nothing changes on the server.
+address is not offered. Conversations leave out the messages that are only in
+it. Mail is not sent from it, even from a draft written while it was on. Its
+folders and identity are kept, so turning it back on brings them back as they
+were. Nothing changes on the server.
 
 ## In the sidebar
 

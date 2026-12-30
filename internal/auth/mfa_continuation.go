@@ -45,7 +45,8 @@ func validMFAContinuationDraft(draft *mfaContinuationDraft) bool {
 		AuthenticationMethodPasskey,
 		AuthenticationMethodFederatedGoogle,
 		AuthenticationMethodFederatedMicrosoft,
-		AuthenticationMethodFederatedOIDC:
+		AuthenticationMethodFederatedOIDC,
+		AuthenticationMethodMailPassword:
 		return true
 	default:
 		return false

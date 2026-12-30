@@ -71,10 +71,11 @@ func (h *Handler) microsoftReconnectAsksSMTP(ctx context.Context, owner, account
 
 // renderUserAccountCard answers with the owner's account card, marked again
 // as the settings page marks it: an HTMX swap of the card would otherwise
-// drop the mail access note.
+// drop the notes about mail access and signing in.
 func (h *Handler) renderUserAccountCard(ctx context.Context, w http.ResponseWriter, owner string, account models.Account) {
 	accounts := []models.Account{account}
 	h.markOutlookMailAccess(ctx, owner, accounts)
+	h.ownMailLogin(ctx, owner).mark(accounts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = views.SettingsAccountCard(accounts[0]).Render(ctx, w)
 }

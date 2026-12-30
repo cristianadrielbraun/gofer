@@ -18,6 +18,8 @@ type federatedLoginAvailability struct {
 	Microsoft  bool
 	OIDC       bool
 	OIDCIssuer string
+	// MailLogin: the person has a login account that still works.
+	MailLogin bool
 }
 
 func (m *Manager) configuredFederatedLoginAvailability() federatedLoginAvailability {
@@ -27,10 +29,19 @@ func (m *Manager) configuredFederatedLoginAvailability() federatedLoginAvailabil
 	}
 }
 
+// loginAvailability is configuredFederatedLoginAvailability with userID's
+// login account. It reads their own database, so it's for before a
+// transaction, never inside one.
+func (m *Manager) loginAvailability(ctx context.Context, userID string) federatedLoginAvailability {
+	availability := m.configuredFederatedLoginAvailability()
+	availability.MailLogin = m.MailLoginWorks(ctx, userID)
+	return availability
+}
+
 // canRemoveAuthenticatorInTransaction evaluates the usable authentication
 // methods that remain after one exact factor or identity is removed. Federated
-// identities count only while their application-login provider is configured;
-// mailbox OAuth accounts are deliberately outside this inventory.
+// identities count only while their application-login provider is configured, and
+// of the mail accounts only the login account, while it works.
 func canRemoveAuthenticatorInTransaction(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -84,7 +95,7 @@ func canRemoveAuthenticatorInTransaction(
 	if err != nil {
 		return false, fmt.Errorf("load authenticator removal policy: %w", err)
 	}
-	hasPrimary := hasPassword == 1 || passkeyCount > 0 || googleIdentityCount > 0 || microsoftIdentityCount > 0 || oidcIdentityCount > 0
+	hasPrimary := hasPassword == 1 || passkeyCount > 0 || googleIdentityCount > 0 || microsoftIdentityCount > 0 || oidcIdentityCount > 0 || availability.MailLogin
 	// Only the authenticator app is a second factor, so only it has to stay
 	// while two-factor authentication is required, unless the requirement
 	// also accepts a passkey and one remains. Anything else can go while some

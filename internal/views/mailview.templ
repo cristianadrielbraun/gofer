@@ -101,6 +101,16 @@ func threadAwareLabel(single, thread string, email *models.Email) string {
 	return single
 }
 
+// threadOtherPartAttributes marks a message of a split conversation's other
+// part with its account, for the scripts: what is done to the whole
+// conversation, or to its row in the list, leaves it alone.
+func threadOtherPartAttributes(item *models.ThreadItem) templ.Attributes {
+	if !item.OtherPart {
+		return nil
+	}
+	return templ.Attributes{"data-thread-other-part": item.AccountID}
+}
+
 // mailViewReadAttributes makes the toolbar read toggle act on the whole thread. Each thread
 // message keeps its own toggle in its action row.
 func mailViewReadAttributes(email *models.Email, thread []models.ThreadItem) templ.Attributes {
@@ -118,7 +128,7 @@ func mailViewRead(email *models.Email, thread []models.ThreadItem) bool {
 		return email.IsRead
 	}
 	for _, item := range thread {
-		if !item.IsRead {
+		if !item.IsRead && !item.OtherPart {
 			return false
 		}
 	}
@@ -141,7 +151,7 @@ func mailViewStarred(email *models.Email, thread []models.ThreadItem) bool {
 		return email.IsStarred
 	}
 	for _, item := range thread {
-		if item.IsStarred {
+		if item.IsStarred && !item.OtherPart {
 			return true
 		}
 	}
@@ -372,7 +382,7 @@ templ MailViewThreadContent(email *models.Email, thread []models.ThreadItem, atB
 		<div data-thread-list class="mail-view-thread-scroll flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
 			for _, item := range thread {
 				<div class="shrink-0" data-thread-slot>
-					<article class="mail-thread-card surface-paper rounded-md" data-thread-card={ item.ID }>
+					<article class="mail-thread-card surface-paper rounded-md" data-thread-card={ item.ID } { threadOtherPartAttributes(&item)... }>
 						<div class="mail-view-content mx-auto px-8 py-6">
 							@MailViewThreadItemSender(email, &item)
 							@MailViewThreadItemMiniHeader(&item)

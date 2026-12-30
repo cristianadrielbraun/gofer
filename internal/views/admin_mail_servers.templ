@@ -1,0 +1,501 @@
+package views
+
+import (
+	"net/url"
+
+	"github.com/cristianadrielbraun/gofer/components/button"
+	"github.com/cristianadrielbraun/gofer/components/dialog"
+	"github.com/cristianadrielbraun/gofer/components/icon"
+	"github.com/cristianadrielbraun/gofer/components/input"
+	selectcomp "github.com/cristianadrielbraun/gofer/components/select"
+	switchcomp "github.com/cristianadrielbraun/gofer/components/switch"
+	"github.com/cristianadrielbraun/gofer/internal/authz"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
+)
+
+// The addresses of the mail servers people sign in with, below the Sign-in
+// setup page: AdminMailServerAddPath adds one, and AdminMailServerFieldsPath
+// draws the dialog's fields again as another part of them is chosen.
+const (
+	AdminMailServersPath      = AdminSignInPath + "/mail-servers"
+	AdminMailServerAddPath    = AdminMailServersPath + "/add"
+	AdminMailServerFieldsPath = AdminMailServersPath + "/fields"
+)
+
+const adminMailServerFieldsID = "admin-mail-server-fields"
+
+// AdminMailServerAction is what a mail server's dialog does.
+type AdminMailServerAction string
+
+const (
+	AdminMailServerAdd    AdminMailServerAction = "add"
+	AdminMailServerEdit   AdminMailServerAction = "edit"
+	AdminMailServerRemove AdminMailServerAction = "remove"
+)
+
+// AdminMailServerPath is where the mail server of domain is changed or
+// removed.
+func AdminMailServerPath(domain string, action AdminMailServerAction) string {
+	return AdminMailServersPath + "/" + url.PathEscape(domain) + "/" + string(action)
+}
+
+// AdminMailServersData is the card with the mail servers people sign in
+// with.
+type AdminMailServersData struct {
+	Servers []AdminMailServerRow
+}
+
+// AdminMailServerRow is the mail server of one address domain.
+type AdminMailServerRow struct {
+	Domain string
+	// Servers are the addresses it's reached at, and Username an example of
+	// the username an address has there.
+	Servers     []AdminUserMailboxServer
+	Username    string
+	Unencrypted bool
+	// People sign in with an address of the domain, and Waiting were set up
+	// with one and haven't signed in yet.
+	People  int
+	Waiting int
+	// NewPeople can join with a mailbox on the server, and are put in the
+	// group named NewPeopleGroup, if any.
+	NewPeople      bool
+	NewPeopleGroup string
+}
+
+// AdminMailServerForm are a mail server's fields as they were typed.
+type AdminMailServerForm struct {
+	Domain         string
+	Provider       string
+	IMAPHost       string
+	IMAPPort       string
+	IMAPTLSMode    string
+	SMTPHost       string
+	SMTPPort       string
+	SMTPTLSMode    string
+	JMAPSessionURL string
+	UsernameFormat string
+	// NewPeople can join with a mailbox on the server, and are put in the
+	// group whose ID is NewPeopleGroup, "" for none.
+	NewPeople      bool
+	NewPeopleGroup string
+	// Errors say what's wrong with a field: domain, imap, smtp, jmap or
+	// group.
+	Errors map[string]string
+	// Found and NotFound say how looking for the settings went.
+	Found    string
+	NotFound string
+	// Edit: the domain stays as it is.
+	Edit bool
+	// FieldsCSRFToken lets the fields be drawn again.
+	FieldsCSRFToken string
+}
+
+// unencrypted reports whether passwords would travel in the clear.
+func (form AdminMailServerForm) unencrypted() bool {
+	if form.Provider == providers.ProviderJMAP {
+		return len(form.JMAPSessionURL) > 7 && form.JMAPSessionURL[:7] == "http://"
+	}
+	return form.IMAPTLSMode == "plaintext" || form.SMTPTLSMode == "plaintext"
+}
+
+func (form AdminMailServerForm) exampleDomain() string {
+	if form.Domain == "" || form.Errors["domain"] != "" {
+		return "example.com"
+	}
+	return form.Domain
+}
+
+// AdminMailServerDialogData is the dialog that adds, changes or removes a
+// mail server people sign in with.
+type AdminMailServerDialogData struct {
+	Action    AdminMailServerAction
+	Domain    string
+	CSRFToken string
+	Form      AdminMailServerForm
+	// Groups are the ones new people can be put in.
+	Groups []AdminGroupRef
+	// Refusal says why the policies don't let people use the server.
+	Refusal    string
+	PolicyHref string
+	// People is how many sign in with an address of the domain, and Waiting
+	// how many were set up with one and haven't signed in yet.
+	People  int
+	Waiting int
+}
+
+// Path is the dialog's own address, where its form is sent too.
+func (d AdminMailServerDialogData) Path() string {
+	if d.Action == AdminMailServerAdd {
+		return AdminMailServerAddPath
+	}
+	return AdminMailServerPath(d.Domain, d.Action)
+}
+
+// adminMailServers is the card with the mail servers people sign in with.
+templ adminMailServers(data AdminMailServersData) {
+	@adminSection(adminSectionProps{ID: "admin-mail-servers", Title: i18n.T(ctx, "admin.mail_servers.title"), Aside: adminMailServersAdd()}) {
+		<div data-admin-mail-servers>
+			<p class="flex items-center gap-1.5 border-b border-border px-4 py-3 text-sm text-muted-foreground">
+				<span>{ i18n.T(ctx, "admin.mail_servers.detail") }</span>
+				@settingInfo("admin-mail-servers-info", i18n.T(ctx, "admin.mail_servers.title"), i18n.T(ctx, "admin.mail_servers.info"))
+			</p>
+			if len(data.Servers) == 0 {
+				@adminEmptyState(i18n.T(ctx, "admin.mail_servers.empty"))
+			} else {
+				<ul class="divide-y divide-border">
+					for _, server := range data.Servers {
+						<li class="flex flex-col gap-3 px-4 py-3 text-sm sm:flex-row sm:items-start sm:justify-between sm:gap-4" data-admin-mail-server={ server.Domain }>
+							<div class="min-w-0">
+								<p class="break-all font-semibold text-foreground">{ server.Domain }</p>
+								for _, address := range server.Servers {
+									<p class="mt-1 break-all text-xs text-muted-foreground"><span class="font-medium">{ address.Service }</span> <span class="font-mono">{ address.Address }</span></p>
+								}
+								<p class="mt-1 text-xs text-muted-foreground">{ i18n.T(ctx, "admin.mail_servers.username_row", "username", server.Username) }</p>
+								<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.people", server.People, "count", i18n.Number(ctx, server.People)) }</p>
+								if server.Waiting > 0 {
+									<p class="mt-1 text-xs text-muted-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.waiting", server.Waiting, "count", i18n.Number(ctx, server.Waiting)) }</p>
+								}
+								if server.NewPeople {
+									<p class="mt-1 text-xs font-medium text-foreground" data-admin-mail-server-new-people>
+										if server.NewPeopleGroup != "" {
+											{ i18n.T(ctx, "admin.mail_servers.new_people_row_group", "group", server.NewPeopleGroup) }
+										} else {
+											{ i18n.T(ctx, "admin.mail_servers.new_people_row") }
+										}
+									</p>
+								}
+								if server.Unencrypted {
+									<p class="mt-1 text-xs text-destructive">{ i18n.T(ctx, "admin.user.mail_sign_in.unencrypted") }</p>
+								}
+							</div>
+							if AdminCan(ctx, authz.SecurityChange) {
+								<div class="flex shrink-0 flex-wrap gap-2">
+									@adminMailServerButton(AdminMailServerPath(server.Domain, AdminMailServerEdit), i18n.T(ctx, "admin.mail_servers.edit"), i18n.T(ctx, "admin.mail_servers.edit_label", "domain", server.Domain))
+									@adminMailServerButton(AdminMailServerPath(server.Domain, AdminMailServerRemove), i18n.T(ctx, "admin.mail_servers.remove"), i18n.T(ctx, "admin.mail_servers.remove_label", "domain", server.Domain))
+								</div>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</div>
+	}
+}
+
+templ adminMailServersAdd() {
+	if AdminCan(ctx, authz.SecurityChange) {
+		@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: AdminMailServerAddPath, Attributes: adminUserMenuItemAttributes(AdminMailServerAddPath)}) {
+			@icon.Plus(icon.Props{Class: "size-3.5"})
+			{ i18n.T(ctx, "admin.mail_servers.add") }
+		}
+	}
+}
+
+templ adminMailServerButton(path, text, label string) {
+	{{ attributes := adminUserMenuItemAttributes(path) }}
+	{{ attributes["aria-label"] = label }}
+	@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm, Href: path, Attributes: attributes}) {
+		{ text }
+	}
+}
+
+// AdminMailServerDialog is the open dialog that adds, changes or removes a
+// mail server people sign in with. The verification, when given, is the one
+// sending it asks for.
+templ AdminMailServerDialog(d AdminMailServerDialogData, verification ...AdminSecurityVerificationData) {
+	@dialog.Dialog(dialog.Props{ID: "admin-mail-server", DefaultOpen: true}) {
+		@dialog.Content(dialog.ContentProps{Class: dataDialogContentClass + "sm:max-w-xl"}) {
+			@dialog.Header(dialog.HeaderProps{Class: "shrink-0 px-6 pt-6 pb-4"}) {
+				@dialog.Title() {
+					switch d.Action {
+						case AdminMailServerAdd:
+							{ i18n.T(ctx, "admin.mail_servers.add_title") }
+						case AdminMailServerEdit:
+							{ i18n.T(ctx, "admin.mail_servers.edit_title", "domain", d.Domain) }
+						case AdminMailServerRemove:
+							{ i18n.T(ctx, "admin.mail_servers.remove_title", "domain", d.Domain) }
+					}
+				}
+				@dialog.Description() {
+					switch d.Action {
+						case AdminMailServerAdd:
+							{ i18n.T(ctx, "admin.mail_servers.add_detail") }
+						case AdminMailServerEdit:
+							{ i18n.T(ctx, "admin.mail_servers.edit_detail") }
+						case AdminMailServerRemove:
+							{ i18n.T(ctx, "admin.mail_servers.remove_detail") }
+					}
+				}
+			}
+			<form method="post" action={ templ.SafeURL(d.Path()) } class={ dataDialogFormClass } data-step-up>
+				<input type="hidden" name="_csrf" value={ d.CSRFToken }/>
+				if d.Action == AdminMailServerRemove {
+					<p class="px-6 text-sm text-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.remove_people", d.People, "count", i18n.Number(ctx, d.People)) }</p>
+					if d.Waiting > 0 {
+						<p class="px-6 pt-2 text-sm text-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.remove_waiting", d.Waiting, "count", i18n.Number(ctx, d.Waiting)) }</p>
+					}
+				} else {
+					@dataDialogScroll("space-y-4 pb-1") {
+						if d.Refusal != "" {
+							<div role="alert" class="rounded-lg border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm text-foreground" data-admin-mail-server-refusal>
+								<p>{ d.Refusal }</p>
+								<a href={ templ.SafeURL(d.PolicyHref) } class="mt-2 inline-block font-medium text-primary hover:underline">{ i18n.T(ctx, "admin.policies.change_in_policies") }</a>
+							</div>
+						}
+						@AdminMailServerFields(d.Form)
+						@adminMailServerNewPeople(d.Form, d.Groups)
+						if d.Action == AdminMailServerEdit && d.People > 0 {
+							<p class="text-xs text-muted-foreground" data-admin-mail-server-people>{ i18n.N(ctx, "admin.mail_servers.edit_people", d.People, "count", i18n.Number(ctx, d.People)) }</p>
+						}
+						if d.Action == AdminMailServerEdit && d.Waiting > 0 {
+							<p class="text-xs text-muted-foreground" data-admin-mail-server-waiting>{ i18n.N(ctx, "admin.mail_servers.edit_waiting", d.Waiting, "count", i18n.Number(ctx, d.Waiting)) }</p>
+						}
+					}
+				}
+				@dataDialogFooter() {
+					@button.Button(button.Props{Attributes: dialog.Close(ctx), Variant: button.VariantOutline}) {
+						{ i18n.T(ctx, "common.cancel") }
+					}
+					switch d.Action {
+						case AdminMailServerRemove:
+							@button.Button(button.Props{Type: button.TypeSubmit, Variant: button.VariantDestructive}) {
+								{ i18n.T(ctx, "admin.mail_servers.remove") }
+							}
+						case AdminMailServerAdd:
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								{ i18n.T(ctx, "admin.mail_servers.add") }
+							}
+						default:
+							@button.Button(button.Props{Type: button.TypeSubmit}) {
+								{ i18n.T(ctx, "common.save") }
+							}
+					}
+				}
+			</form>
+		}
+	}
+	@AdminSecurityVerificationDialog(adminSecurityVerificationValue(verification))
+}
+
+// adminMailServerRedraw makes a control draw the fields again with what's
+// typed in them; find looks for the domain's settings too.
+func adminMailServerRedraw(form AdminMailServerForm, trigger string, find bool) templ.Attributes {
+	values := map[string]string{"_csrf": form.FieldsCSRFToken}
+	if find {
+		values["find"] = "1"
+	}
+	if form.Edit {
+		values["edit"] = "1"
+	}
+	// Text alone always encodes.
+	encoded, _ := templ.JSONString(values)
+	return templ.Attributes{
+		"hx-post": AdminMailServerFieldsPath, "hx-trigger": trigger, "hx-include": "closest form", "hx-vals": encoded,
+		"hx-target": "#" + adminMailServerFieldsID, "hx-swap": "outerHTML", "hx-sync": "#" + adminMailServerFieldsID + ":replace",
+	}
+}
+
+// AdminMailServerFields are a mail server's fields. Choosing the type or the
+// encryption draws them again, and so does looking for the settings.
+templ AdminMailServerFields(form AdminMailServerForm) {
+	<div id={ adminMailServerFieldsID } class="space-y-4" data-admin-mail-server-fields={ form.Provider }>
+		<div class="space-y-1.5">
+			<label for="admin-mail-server-domain" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.domain") }</label>
+			<div class="flex flex-col gap-2 sm:flex-row">
+				<div class="min-w-0 flex-1">
+					@input.Input(input.Props{ID: "admin-mail-server-domain", Name: "domain", Value: form.Domain, Placeholder: "example.com", HasError: form.Errors["domain"] != "", Attributes: adminMailServerDomainInput(form)})
+				</div>
+				{{ find := adminMailServerRedraw(form, "click", true) }}
+				{{ find["hx-disabled-elt"] = "this" }}
+				@button.Button(button.Props{ID: "admin-mail-server-find", Type: button.TypeButton, Variant: button.VariantOutline, Class: "group/find shrink-0", Attributes: find}) {
+					@icon.Search(icon.Props{Class: "size-4 group-disabled/find:hidden"})
+					@icon.LoaderCircle(icon.Props{Class: "hidden size-4 animate-spin group-disabled/find:block"})
+					{ i18n.T(ctx, "admin.mail_servers.find") }
+				}
+			</div>
+			@adminMailServerError("admin-mail-server-domain", form.Errors["domain"])
+			<p class="text-xs text-muted-foreground" aria-live="polite" data-admin-mail-server-search>
+				if form.Found != "" {
+					{ form.Found }
+				} else if form.NotFound != "" {
+					<span class="text-destructive">{ form.NotFound }</span>
+				} else if !form.Edit {
+					{ i18n.T(ctx, "admin.mail_servers.domain_help") }
+				}
+			</p>
+		</div>
+		<div class="space-y-1.5">
+			<label for="admin-mail-server-type" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.type") }</label>
+			@selectcomp.Select(selectcomp.Props{Name: "provider", DefaultValue: form.Provider, InputAttributes: adminMailServerRedraw(form, "change", false)}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-mail-server-type"}) {
+					@selectcomp.Value() {
+						if form.Provider == providers.ProviderJMAP {
+							JMAP
+						} else {
+							IMAP
+						}
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: providers.ProviderIMAP}) { IMAP }
+					@selectcomp.Item(selectcomp.ItemProps{Value: providers.ProviderJMAP}) { JMAP }
+				}
+			}
+		</div>
+		if form.Provider == providers.ProviderJMAP {
+			<div class="space-y-1.5">
+				<label for="admin-mail-server-jmap" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.jmap") }</label>
+				@input.Input(input.Props{ID: "admin-mail-server-jmap", Name: "jmap_session_url", Value: form.JMAPSessionURL, Placeholder: "jmap.example.com", HasError: form.Errors["jmap"] != "", Attributes: adminMailServerInput("admin-mail-server-jmap", form.Errors["jmap"])})
+				@adminMailServerError("admin-mail-server-jmap", form.Errors["jmap"])
+			</div>
+		} else {
+			@adminMailServerTransport(form, "imap", "imap.example.com", form.IMAPHost, form.IMAPPort, form.IMAPTLSMode)
+			@adminMailServerTransport(form, "smtp", "smtp.example.com", form.SMTPHost, form.SMTPPort, form.SMTPTLSMode)
+		}
+		if form.unencrypted() {
+			@adminMailSignInWarning() {
+				<p data-admin-mail-server-unencrypted>{ i18n.T(ctx, "admin.user.mail_sign_in.unencrypted") }</p>
+			}
+		}
+		<div class="space-y-1.5">
+			<label for="admin-mail-server-username" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.username") }</label>
+			@selectcomp.Select(selectcomp.Props{Name: "username_format", DefaultValue: form.UsernameFormat}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-mail-server-username"}) {
+					@selectcomp.Value() {
+						if form.UsernameFormat == "local" {
+							{ i18n.T(ctx, "admin.mail_servers.username_local", "username", "alex") }
+						} else {
+							{ i18n.T(ctx, "admin.mail_servers.username_address", "username", "alex@" + form.exampleDomain()) }
+						}
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: "address"}) {
+						{ i18n.T(ctx, "admin.mail_servers.username_address", "username", "alex@" + form.exampleDomain()) }
+					}
+					@selectcomp.Item(selectcomp.ItemProps{Value: "local"}) {
+						{ i18n.T(ctx, "admin.mail_servers.username_local", "username", "alex") }
+					}
+				}
+			}
+		</div>
+	</div>
+}
+
+// adminMailServerNewPeople lets anyone with a mailbox on the server join, and
+// chooses their group, which shows while the switch is on. Drawing the fields
+// again leaves it as it is.
+templ adminMailServerNewPeople(form AdminMailServerForm, groups []AdminGroupRef) {
+	{{ label := i18n.T(ctx, "admin.mail_servers.new_people") }}
+	<div class="group/new-people space-y-4 border-t border-border/60 pt-4" data-admin-mail-server-new-people>
+		<div class="flex items-center justify-between gap-4">
+			<div class="min-w-0">
+				<h4 id="admin-mail-server-new-people-label" class="text-sm font-semibold text-foreground">{ label }</h4>
+				<p class="mt-0.5 text-xs text-muted-foreground">
+					<span>{ i18n.T(ctx, "admin.mail_servers.new_people_detail") }</span>
+					@settingInfo("admin-mail-server-new-people-info", label, i18n.T(ctx, "admin.mail_servers.new_people_info"))
+				</p>
+			</div>
+			@switchcomp.Switch(switchcomp.Props{
+				ID:             "admin-mail-server-new-people",
+				Name:           "new_people",
+				Value:          "1",
+				DefaultChecked: form.NewPeople,
+				Attributes:     templ.Attributes{"aria-labelledby": "admin-mail-server-new-people-label"},
+			})
+		</div>
+		<div class="hidden space-y-1.5 group-has-[[data-slot=switch][data-checked]]/new-people:block" data-admin-mail-server-group>
+			<label for="admin-mail-server-group" class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers.new_people_group") }</label>
+			{{ chosen := AdminGroupRef{Name: i18n.T(ctx, "admin.mail_servers.new_people_group_none")} }}
+			for _, group := range groups {
+				if group.ID == form.NewPeopleGroup {
+					{{ chosen = group }}
+				}
+			}
+			@selectcomp.Select(selectcomp.Props{Name: "new_people_group", DefaultValue: chosen.ID}) {
+				@selectcomp.Trigger(selectcomp.TriggerProps{ID: "admin-mail-server-group", HasError: form.Errors["group"] != ""}) {
+					@selectcomp.Value() {
+						{ chosen.Name }
+					}
+				}
+				@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+					@selectcomp.Item(selectcomp.ItemProps{Value: ""}) {
+						{ i18n.T(ctx, "admin.mail_servers.new_people_group_none") }
+					}
+					for _, group := range groups {
+						@selectcomp.Item(selectcomp.ItemProps{Value: group.ID}) {
+							{ group.Name }
+						}
+					}
+				}
+			}
+			@adminMailServerError("admin-mail-server-group", form.Errors["group"])
+		</div>
+	</div>
+}
+
+// adminMailServerTransport is the server, port and encryption of IMAP or
+// SMTP.
+templ adminMailServerTransport(form AdminMailServerForm, protocol, placeholder, host, port, mode string) {
+	{{ id := "admin-mail-server-" + protocol }}
+	<div class="space-y-1.5">
+		<div class="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_10rem]">
+			<div class="col-span-2 space-y-1.5 sm:col-span-1">
+				<label for={ id } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "admin.mail_servers." + protocol) }</label>
+				@input.Input(input.Props{ID: id, Name: protocol + "_host", Value: host, Placeholder: placeholder, HasError: form.Errors[protocol] != "", Attributes: adminMailServerInput(id, form.Errors[protocol])})
+			</div>
+			<div class="space-y-1.5">
+				<label for={ id + "-port" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.wizard.port") }</label>
+				@input.Input(input.Props{ID: id + "-port", Name: protocol + "_port", Type: input.TypeNumber, Value: port, HasError: form.Errors[protocol] != "", Attributes: templ.Attributes{"min": "1", "max": "65535"}})
+			</div>
+			<div class="space-y-1.5">
+				<label for={ id + "-encryption" } class="block text-sm font-semibold text-foreground">{ i18n.T(ctx, "settings.wizard.encryption") }</label>
+				@selectcomp.Select(selectcomp.Props{Name: protocol + "_tls_mode", DefaultValue: mode, InputAttributes: adminMailServerRedraw(form, "change", false)}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: id + "-encryption"}) {
+						@selectcomp.Value() {
+							switch mode {
+								case "starttls":
+									STARTTLS
+								case "plaintext":
+									{ i18n.T(ctx, "admin.mail_servers.unencrypted") }
+								default:
+									TLS
+							}
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						@selectcomp.Item(selectcomp.ItemProps{Value: "tls"}) { TLS }
+						@selectcomp.Item(selectcomp.ItemProps{Value: "starttls"}) { STARTTLS }
+						@selectcomp.Item(selectcomp.ItemProps{Value: "plaintext"}) {
+							{ i18n.T(ctx, "admin.mail_servers.unencrypted") }
+						}
+					}
+				}
+			</div>
+		</div>
+		@adminMailServerError(id, form.Errors[protocol])
+	</div>
+}
+
+func adminMailServerInput(id, problem string) templ.Attributes {
+	attributes := templ.Attributes{"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false", "required": true}
+	if problem != "" {
+		attributes["aria-describedby"] = id + "-error"
+	}
+	return attributes
+}
+
+// adminMailServerDomainInput keeps the domain of a server that is changed.
+func adminMailServerDomainInput(form AdminMailServerForm) templ.Attributes {
+	attributes := adminMailServerInput("admin-mail-server-domain", form.Errors["domain"])
+	attributes["readonly"] = form.Edit
+	return attributes
+}
+
+templ adminMailServerError(id, problem string) {
+	if problem != "" {
+		<p id={ id + "-error" } class="text-xs font-medium text-destructive">{ problem }</p>
+	}
+}

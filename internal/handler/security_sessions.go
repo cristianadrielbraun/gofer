@@ -120,6 +120,8 @@ func securitySessionAuthenticationLabel(ctx context.Context, method auth.Authent
 			return strings.TrimSpace(oidcName)
 		}
 		return "OpenID Connect"
+	case auth.AuthenticationMethodMailPassword:
+		return i18n.T(ctx, "server.session.mail_account")
 	default:
 		return i18n.T(ctx, "server.session.existing_signin")
 	}

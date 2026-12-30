@@ -63,7 +63,8 @@ const (
 	// CodePolicyImpact: the change takes something else from people who
 	// use it, and waits to be confirmed (PolicyImpactError says what).
 	CodePolicyImpact Code = "policy_impact"
-	// CodeNameTaken: another group or policy already has the name.
+	// CodeNameTaken: another group or policy already has the name, or the
+	// domain already has a mail server.
 	CodeNameTaken Code = "name_taken"
 	// CodeStale: the change was made from an outdated copy; load it again.
 	CodeStale Code = "stale"
@@ -94,14 +95,14 @@ func CodeOf(err error) Code {
 		errors.Is(err, policy.ErrNameInvalid), errors.Is(err, policy.ErrDescriptionLong), errors.Is(err, policy.ErrValueInvalid),
 		errors.Is(err, policy.ErrKeyInvalid), errors.Is(err, policy.ErrUnknownSetting), errors.Is(err, policy.ErrInstanceOnly),
 		errors.Is(err, policy.ErrAdapted), errors.Is(err, policy.ErrEnforcedOutsideDefault), errors.Is(err, policy.ErrOrderInvalid),
-		errors.Is(err, policy.ErrDefaultPolicy),
+		errors.Is(err, policy.ErrDefaultPolicy), errors.As(err, new(*auth.MailLoginServerInvalidError)),
 		errors.Is(err, auth.ErrAdministratorRoleInvalid), errors.Is(err, auth.ErrAdministratorRoleNotScopable),
 		errors.As(err, new(*auth.ServiceAccountValidationError)), errors.Is(err, auth.ErrServiceAccountRoleInvalid),
 		errors.Is(err, auth.ErrAPITokenLifetimeInvalid):
 		return CodeInvalid
-	case errors.Is(err, directory.ErrNameTaken), errors.Is(err, policy.ErrNameTaken):
+	case errors.Is(err, directory.ErrNameTaken), errors.Is(err, policy.ErrNameTaken), errors.Is(err, auth.ErrMailLoginServerExists):
 		return CodeNameTaken
-	case errors.Is(err, directory.ErrStale), errors.Is(err, policy.ErrStale):
+	case errors.Is(err, directory.ErrStale), errors.Is(err, policy.ErrStale), errors.Is(err, auth.ErrMailLoginStale):
 		return CodeStale
 	case errors.Is(err, errBulkTooMany):
 		return CodeTooMany
@@ -125,10 +126,15 @@ func CodeOf(err error) Code {
 		errors.Is(err, auth.ErrAdministratorUserSignOutTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorRoleTargetInvalid),
 		errors.Is(err, auth.ErrAdministratorUserSessionGone),
+		errors.Is(err, auth.ErrMailLoginTargetInvalid), errors.Is(err, auth.ErrMailLoginOff),
+		errors.Is(err, auth.ErrMailLoginAccountUnsuitable), errors.Is(err, auth.ErrMailLoginAccountChanged),
+		errors.Is(err, auth.ErrMailLoginAddressTaken), errors.Is(err, auth.ErrMailLoginRejected),
+		errors.Is(err, auth.ErrMailLoginServerUnavailable), errors.Is(err, auth.ErrSignInMethodNotAllowed),
+		errors.Is(err, auth.ErrMailLoginServerNotFound),
 		errors.Is(err, errCredentialResetTarget),
 		errors.Is(err, directory.ErrNotFound), errors.Is(err, directory.ErrPersonNotFound),
 		errors.Is(err, policy.ErrNotFound), errors.Is(err, policy.ErrTargetNotFound),
-		errors.Is(err, auth.ErrGroupMemberInvalid),
+		errors.Is(err, auth.ErrGroupMemberInvalid), errors.As(err, new(*auth.GroupTakesNewPeopleError)),
 		errors.Is(err, auth.ErrServiceAccountNotFound), errors.Is(err, auth.ErrAPITokenNotFound),
 		errors.Is(err, auth.ErrServiceAccountSignIn):
 		return CodeUnavailable

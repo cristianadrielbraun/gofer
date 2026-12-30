@@ -223,6 +223,22 @@ func TestAdminAPIGroupChangesWaitToBeAccepted(t *testing.T) {
 	}
 }
 
+// A group new people are put in stays.
+func TestAdminAPIKeepsTheGroupOfNewPeople(t *testing.T) {
+	manager, db, stack, sessionCookie, _ := completedSecuritySettingsStack(t)
+	_, token := apiServiceAccount(t, manager, sessionCookie, "hr-sync", authz.RoleUserAdmin)
+	_, body := apiSend(t, stack, http.MethodPost, "/groups", token, `{"name":"Field team"}`)
+	id := body["data"].(map[string]any)["id"].(string)
+	if _, err := db.Write().Exec(`INSERT INTO mail_login_servers (domain, provider, imap_host, imap_port, imap_tls_mode, smtp_host, smtp_port, smtp_tls_mode, username_format, new_people, new_people_group_id)
+		VALUES ('example.com', 'imap', 'imap.example.com', 993, 'tls', 'smtp.example.com', 465, 'tls', 'local', 1, ?)`, id); err != nil {
+		t.Fatal(err)
+	}
+	response, body := apiSend(t, stack, http.MethodDelete, "/groups/"+id+"?version=1", token, "")
+	if response.Code != http.StatusConflict || apiErrorCode(body) != "unavailable" || !strings.Contains(body["error"].(map[string]any)["message"].(string), "new people who join") {
+		t.Fatalf("delete = %d %v", response.Code, body)
+	}
+}
+
 // Each confirmation says what the change would do.
 func TestAdminAPIConfirmationsSayWhatTheyWouldDo(t *testing.T) {
 	for _, test := range []struct {

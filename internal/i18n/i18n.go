@@ -3,7 +3,9 @@
 // definition; a key missing from another catalog falls back to English.
 //
 // Messages use named placeholders such as {account}. Counted messages have a
-// ".one" and an ".other" form, picked by N.
+// ".one" and an ".other" form in English, and N picks the form by the
+// language's CLDR plural category, so a catalog may also have ".zero", ".two",
+// ".few" and ".many" ones.
 package i18n
 
 import (
@@ -16,6 +18,7 @@ import (
 	"sort"
 	"strings"
 
+	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
 )
 
@@ -164,7 +167,7 @@ func T(ctx context.Context, key string, args ...any) string {
 	return Translate(FromContext(ctx), key, args...)
 }
 
-// N returns the form of a counted message for count, from key+".one" or
+// N returns the form of a counted message for count, such as key+".one" or
 // key+".other". count also fills the {count} placeholder, unless args give
 // one.
 func N(ctx context.Context, key string, count int, args ...any) string {
@@ -178,10 +181,24 @@ func Translate(locale Locale, key string, args ...any) string {
 
 // TranslateCount is N for a known locale, for work outside a request.
 func TranslateCount(locale Locale, key string, count int, args ...any) string {
-	form := key + "." + pluralForm(locale, count)
 	// The caller's own {count}, such as a formatted number, comes first and
 	// wins; the plain count fills it in otherwise.
-	return format(lookup(locale, form), append(append([]any{}, args...), "count", count))
+	return format(lookupCount(locale, key, count), append(append([]any{}, args...), "count", count))
+}
+
+// lookupCount finds the message for count. A language lacking the form it
+// needs uses its own ".other" before English, which only has ".one" and
+// ".other".
+func lookupCount(locale Locale, key string, count int) string {
+	for _, form := range []string{pluralForm(locale, count), "other"} {
+		if message := catalogs[locale][key+"."+form]; message != "" {
+			return message
+		}
+	}
+	if count == 1 {
+		return lookup(English, key+".one")
+	}
+	return lookup(English, key+".other")
 }
 
 // Has reports whether key names a message, for text built from data, such
@@ -202,14 +219,30 @@ func lookup(locale Locale, key string) string {
 	return key
 }
 
-// pluralForm returns the CLDR plural category for count. English and Spanish
-// only tell one from other for whole numbers; Spanish's "many" applies only
-// to exact millions, which read fine with "other".
-func pluralForm(_ Locale, count int) string {
-	if count == 1 {
+var pluralCategories = map[plural.Form]string{
+	plural.Zero:  "zero",
+	plural.One:   "one",
+	plural.Two:   "two",
+	plural.Few:   "few",
+	plural.Many:  "many",
+	plural.Other: "other",
+}
+
+// pluralForm returns the CLDR plural category for count, with two exceptions:
+// 1 is always "one", which Chinese has no category for although its catalog
+// words it, and Brazilian Portuguese says "0 mensagens", not the singular
+// CLDR gives it. Keep in step with assets/js/i18n.js.
+func pluralForm(locale Locale, count int) string {
+	switch {
+	case count == 1:
 		return "one"
+	case count == 0 && locale == "pt-br":
+		return "other"
 	}
-	return "other"
+	if count < 0 {
+		count = -count
+	}
+	return pluralCategories[plural.Cardinal.MatchPlural(language.Make(string(locale)), count, 0, 0, 0, 0)]
 }
 
 func format(message string, args []any) string {

@@ -40,6 +40,8 @@ type LoginPageData struct {
 	Personal      bool
 	MethodsShown  bool
 	HasPasskey    bool
+	// MailAccounts: some people here sign in with a mail account.
+	MailAccounts bool
 }
 
 templ LoginPage(data LoginPageData) {
@@ -72,7 +74,13 @@ templ LoginPage(data LoginPageData) {
 					<div data-login-flow data-methods-path="/login/methods" data-methods-shown={ fmt.Sprint(data.MethodsShown) } data-identified={ loginIdentified(data) }>
 						<form method="post" action="/login" data-login-form>
 							<div class="space-y-2">
-								<label for="login-identifier" class="text-sm font-medium">{ i18n.T(ctx, "signin.username") }</label>
+								<label for="login-identifier" class="text-sm font-medium">
+									if data.MailAccounts {
+										{ i18n.T(ctx, "signin.username_or_email") }
+									} else {
+										{ i18n.T(ctx, "signin.username") }
+									}
+								</label>
 								<input
 									id="login-identifier"
 									name="identifier"

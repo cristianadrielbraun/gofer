@@ -95,6 +95,9 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		option.IMAP.OnKeptContentRun(routed.keptContentJob)
 		option.IMAP.OnAccountSynced(routed.mailRuleAges.add)
 		option.IMAP.OnJMAPContactsChange(routed.JMAPContactsChanged)
+		if err := h.auth.SetMailLoginAccounts(mailLoginAccounts{h: routed}); err != nil {
+			return err
+		}
 		created, updated := routed.userAccountHooks.Created, routed.userAccountHooks.Updated
 		routed.userAccountHooks.Created = func(ctx context.Context, id string) error {
 			err := errors.Join(created(ctx, id), routed.wakeUserContactAccountID(ctx, id), routed.wakeUserCalendarAccountID(ctx, id))
@@ -373,6 +376,10 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("POST /api/accounts/{id}/keep-content", routed.handleSetKeepContent)
 		private("POST /api/accounts/{id}/keep-content/retry", routed.handleRetryKeepContent)
 		private("POST /api/accounts/{id}/keep-content/over-limit", routed.handleDownloadKeepContentOverLimit)
+		private("GET /api/accounts/{id}/sign-in", routed.handleAccountMailSignInDialog(false))
+		private("POST /api/accounts/{id}/sign-in", routed.handleChangeAccountMailSignIn(false))
+		private("GET /api/accounts/{id}/sign-in/off", routed.handleAccountMailSignInDialog(true))
+		private("POST /api/accounts/{id}/sign-in/off", routed.handleChangeAccountMailSignIn(true))
 		private("POST /api/accounts/{id}/edit", routed.handleUserUpdateAccount)
 		private("POST /api/accounts/{id}/color", routed.handleUserAccountColor)
 		private("POST /api/accounts/{id}/proxy", routed.handleUserSaveAccountProxy)

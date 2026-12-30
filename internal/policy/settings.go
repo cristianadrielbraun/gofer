@@ -57,6 +57,8 @@ const (
 	SignInGoogle    = "google"
 	SignInMicrosoft = "microsoft"
 	SignInOIDC      = "oidc"
+	// SignInMail is the address and password of the person's login account.
+	SignInMail = "mail"
 )
 
 // SignInMethods are the ways people may start signing in. One left out is
@@ -67,7 +69,7 @@ const (
 var SignInMethods = Subset(Spec{
 	Key: "auth.sign_in_methods", Category: CategorySecurity, Kind: KindSecurity,
 	Label: "admin.policy.setting.sign_in_methods", Help: "admin.policy.setting.sign_in_methods.help",
-}, SignInPassword, SignInPasskey, SignInGoogle, SignInMicrosoft, SignInOIDC)
+}, SignInPassword, SignInPasskey, SignInGoogle, SignInMicrosoft, SignInOIDC, SignInMail)
 
 // SessionIdleTimeout signs people out after this long without using Gofer.
 // Each use moves the end later, as far as SessionLifetime allows, so a new

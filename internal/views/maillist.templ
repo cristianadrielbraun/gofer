@@ -1474,7 +1474,7 @@ templ mailCardActionButton(field string, action string, label string) {
 // Cards and table rows name the mailbox the message belongs to, independent
 // of the sender and recipients. A table row can also stand for a conversation.
 templ mailListAccount(accounts []models.Account, email models.Email, table bool) {
-	{{ parent := mailListAccountDisplay(accounts, email.AccountID) }}
+	{{ parent := AccountDisplayName(accounts, email.AccountID) }}
 	{{ address, name := mailListSharedMailbox(ctx, accounts, email) }}
 	{{ shared := address != "" }}
 	if table && email.ThreadCount > 1 && email.MultipleMailboxes {
@@ -1677,7 +1677,7 @@ templ MailListThreadSubItems(accounts []models.Account, items []models.ThreadIte
 templ mailListThreadRows(accounts []models.Account, items []models.ThreadItem, senderDisplayMode string) {
 	<div>
 		for _, item := range items {
-			<div class="thread-sub-item" data-sub-email-id={ item.ID } data-is-read={ fmt.Sprintf("%t", item.IsRead) }>
+			<div class="thread-sub-item" data-sub-email-id={ item.ID } data-is-read={ fmt.Sprintf("%t", item.IsRead) } { threadOtherPartAttributes(&item)... }>
 				@mailRowCheck()
 				<a
 					href={ templ.URL(fmt.Sprintf("/?email=%s", item.ID)) }

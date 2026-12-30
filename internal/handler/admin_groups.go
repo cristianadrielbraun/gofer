@@ -178,6 +178,10 @@ func adminGroupRefusal(ctx context.Context, err error, doing string) (int, strin
 	case admin.CodeStale:
 		return http.StatusConflict, i18n.T(ctx, "admin.groups.error.stale")
 	case admin.CodeUnavailable:
+		var takes *auth.GroupTakesNewPeopleError
+		if errors.As(err, &takes) {
+			return http.StatusConflict, i18n.T(ctx, "admin.groups.error.new_people", "domain", takes.Domain)
+		}
 		return http.StatusConflict, i18n.T(ctx, "admin.groups.error.unavailable")
 	case admin.CodeInvalid:
 		return http.StatusBadRequest, i18n.T(ctx, "admin.groups.error.nobody")

@@ -56,6 +56,9 @@ type routedIMAPServer struct {
 	failStore                bool
 	deliveryMode             bool
 	loseAppendAck            bool
+	// password is what every mailbox signs in with, "synthetic-only" unless
+	// changed. refusal, when set, answers every login instead.
+	password, refusal string
 }
 
 func newRoutedIMAPServer(t *testing.T) *routedIMAPServer {
@@ -64,7 +67,7 @@ func newRoutedIMAPServer(t *testing.T) *routedIMAPServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &routedIMAPServer{listener: listener, done: make(chan struct{}), connections: make(map[net.Conn]bool), uids: []uint32{2, 1000000}, validity: 100, bodyCount: make(map[string]int), idleClients: make(map[net.Conn]*routedIdleClient), ownerUIDs: make(map[string][]uint32)}
+	s := &routedIMAPServer{listener: listener, done: make(chan struct{}), connections: make(map[net.Conn]bool), uids: []uint32{2, 1000000}, validity: 100, password: "synthetic-only", bodyCount: make(map[string]int), idleClients: make(map[net.Conn]*routedIdleClient), ownerUIDs: make(map[string][]uint32)}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -227,7 +230,12 @@ func (s *routedIMAPServer) serve(conn net.Conn) {
 			}
 			decoded, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(token))
 			credentials := strings.Split(string(decoded), "\x00")
-			if len(credentials) != 3 || credentials[2] != "synthetic-only" {
+			s.mu.Lock()
+			password, refusal := s.password, s.refusal
+			s.mu.Unlock()
+			if refusal != "" {
+				fmt.Fprintf(writer, "%s %s\r\n", tag, refusal)
+			} else if len(credentials) != 3 || credentials[2] != password {
 				fmt.Fprintf(writer, "%s NO invalid credentials\r\n", tag)
 			} else {
 				owner = credentials[1]

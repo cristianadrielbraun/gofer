@@ -33,10 +33,11 @@ func (h *Handler) adminUserMailboxes(ctx context.Context, actor *auth.User, pers
 	mailboxes = make([]views.AdminUserMailboxData, 0, len(stored))
 	for _, mailbox := range stored {
 		view := views.AdminUserMailboxData{
-			Provider: mailbox.Provider, Email: mailbox.Email, DisplayName: mailbox.DisplayName,
+			ID: mailbox.ID, Provider: mailbox.Provider, Email: mailbox.Email, DisplayName: mailbox.DisplayName,
 			Servers:     adminUserMailboxServers(ctx, mailbox.DiagnosticTransportAccount),
 			SyncEnabled: mailbox.SyncEnabled, SyncPaused: mailbox.SyncPaused, SyncError: mailbox.SyncError, SyncErrorAt: mailbox.SyncErrorAt,
 			Hidden: mailbox.Hidden, CreatedAt: mailbox.CreatedAt, Unlimited: !allowlist.Limited(),
+			CanSignIn: mailbox.SavedPassword && mailLoginSuits(mailbox.Provider, mailbox.AuthMethod, mailbox.Username, mailbox.Email),
 		}
 		if view.Proxy, err = proxies.label(mailbox.ProxyID); err != nil {
 			return nil, false, err

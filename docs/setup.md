@@ -19,6 +19,8 @@ Gofer runs in `personal` mode by default: one protected profile with multiple ma
 
 Managed mode keeps each user's mail, contacts, Calendar and preferences in a separate SQLite database. Authentication and installation settings stay in the central database. New installations initialize this layout automatically.
 
+In managed mode, people can also sign in with the address and password of one of their mail accounts, once an administrator turns it on. See [signing in with a mail account](./mail-sign-in.md).
+
 Upgrading a managed installation from before 0.5.0, or switching an existing open or personal installation to managed mode? Gofer converts the database on the first start, one way only. Read [pre-0.5.0-migration.md](./pre-0.5.0-migration.md) and back up first.
 
 ## accounts

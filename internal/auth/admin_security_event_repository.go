@@ -257,9 +257,11 @@ func administratorSecurityEventFilterQuery(filter AdministratorSecurityEventFilt
 	case AdministratorSecurityEventFilterPolicy:
 		return " WHERE event.event_type IN (?, ?)", []any{AuthEventSecurityPolicyChanged, AuthEventPasswordChangeRequired}
 	case AdministratorSecurityEventFilterIdentities:
-		return " WHERE event.event_type IN (?, ?)", []any{
+		return " WHERE event.event_type IN (?, ?, ?, ?)", []any{
 			AuthEventIdentityLinked,
 			AuthEventIdentityUnlinked,
+			AuthEventMailLoginOn,
+			AuthEventMailLoginOff,
 		}
 	case AdministratorSecurityEventFilterSessions:
 		return " WHERE event.event_type IN (?, ?, ?, ?, ?, ?)", []any{

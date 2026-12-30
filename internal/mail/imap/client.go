@@ -3,6 +3,7 @@ package imap
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -131,7 +132,7 @@ func connectWithContext(ctx context.Context, cfg *models.AccountConfig, password
 	err = defaultLoginCooldowns.record(cfg, authenticate(c, cfg, password))
 	if err != nil {
 		c.Close()
-		return nil, fmt.Errorf("authenticate: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrLoginRefused, err)
 	}
 
 	// Some servers, such as 163.com, refuse SELECT with "Unsafe Login" until
@@ -395,6 +396,11 @@ func isExistingMailbox(attrs []imap.MailboxAttr) bool {
 	}
 	return true
 }
+
+// ErrLoginRefused means the connection worked and the login didn't: the
+// server refused it, or closed the connection instead of answering it. A
+// server that limits logins is ErrLoginRateLimited too.
+var ErrLoginRefused = errors.New("authenticate")
 
 func TestConnection(ctx context.Context, cfg *models.AccountConfig, password string) error {
 	c, err := NewContextClient(ctx, cfg, password)

@@ -200,6 +200,16 @@ func resolve(in resolveInput) *Effective {
 // than the Default one.
 var ErrInstanceOnly = errors.New("only the Default policy sets this")
 
+// newPersonPrefix starts what NewPerson returns. No person's ID has a colon.
+const newPersonPrefix = "new-person:"
+
+// NewPerson stands for someone who isn't a person here yet and will be put in
+// the group with groupID, "" for none. Given in place of a person's ID, the
+// settings are the ones they will have, so what's checked before they are
+// created is what holds for them afterwards. It works wherever the settings
+// come from the resolver: ForUser, and what reads them through the Cache.
+func NewPerson(groupID string) string { return newPersonPrefix + groupID }
+
 // ForUser works out every setting's value for the person with userID,
 // from the policies assigned to them and to their groups.
 func ForUser(ctx context.Context, q Querier, userID string) (*Effective, error) {
@@ -273,13 +283,18 @@ func load(ctx context.Context, q Querier, userID string) (resolveInput, error) {
 	// The policies assigned to them, directly or through their groups. A
 	// direct assignment says so; otherwise the first of their groups by
 	// name that has it.
+	// Someone new is in no group yet but the one they will be put in.
+	newGroupID := ""
+	if group, isNew := strings.CutPrefix(userID, newPersonPrefix); isNew {
+		newGroupID = group
+	}
 	rows, err = q.QueryContext(ctx, `
 		SELECT a.policy_id, a.target_kind, COALESCE(g.id, ''), COALESCE(g.name, '')
 		FROM policy_assignments a
 		LEFT JOIN directory_groups g ON a.target_kind = 'group' AND g.id = a.target_id
 		WHERE (a.target_kind = 'user' AND a.target_id = ?)
-		   OR (a.target_kind = 'group' AND a.target_id IN (SELECT group_id FROM directory_group_members WHERE user_id = ?))
-		ORDER BY a.policy_id, a.target_kind DESC, g.name_normalized, g.id`, userID, userID)
+		   OR (a.target_kind = 'group' AND (a.target_id = ? OR a.target_id IN (SELECT group_id FROM directory_group_members WHERE user_id = ?)))
+		ORDER BY a.policy_id, a.target_kind DESC, g.name_normalized, g.id`, userID, newGroupID, userID)
 	if err != nil {
 		return in, fmt.Errorf("load policy assignments: %w", err)
 	}

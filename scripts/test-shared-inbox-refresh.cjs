@@ -31,6 +31,7 @@ function page(folderID = 'inbox') {
     showNewEmailBanner() { calls.banners++ },
     async refreshCurrentFolder(options) { calls.urls.push(this.refreshURL(options)) },
   })
+  vm.runInContext(app.slice(app.indexOf('  function fillEmptyListDuringSync('), app.indexOf('  function mergeSyncRefreshOptions(')), context)
   vm.runInContext(app.slice(app.indexOf('  function mailFolderSyncStateFromEvent('),
     app.indexOf('  function currentSidebarActiveFolder(')) +
     app.slice(app.indexOf('  function mailListCanChangeForAccount('),
@@ -92,4 +93,20 @@ test('an open search refreshes through the search handler only', () => {
   send('new-mail', included)
   assert.equal(calls.scheduled, 1)
   assert.equal(calls.arrivals, 0)
+})
+
+test('an empty list fills while a first sync is still running', () => {
+  const progress = { ...shared, current: 500, total: 9000 }
+  for (const [name, totalCount, data, want] of [
+    ['empty', 0, progress, 1],
+    ['Gmail, which marks its progress as a refresh', 0, { ...progress, refresh_only: true }, 1],
+    ['nothing downloaded yet', 0, { ...progress, current: 0 }, 0],
+    ['with mail', 50, progress, 0],
+    ['another folder', 0, { ...progress, folder_id: 'another-id' }, 0],
+  ]) {
+    const { calls, list, send } = page('shared-id')
+    list.totalCount = totalCount
+    send('sync-progress', data)
+    assert.equal(calls.scheduled, want, name)
+  }
 })

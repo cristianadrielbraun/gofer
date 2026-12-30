@@ -37,6 +37,16 @@ func (s *Service) InviteUser(ctx context.Context, actor Actor, name, username, g
 	})
 }
 
+// InviteUserWithMailAccount creates a pending person who joins by signing in
+// with their mail account: address and its password, on the mail server
+// approved for its domain.
+func (s *Service) InviteUserWithMailAccount(ctx context.Context, actor Actor, name, username, groupID, address string) (*auth.AdministratorUserInvitation, error) {
+	return s.auth.CreateAdministratorUserInvitation(ctx, auth.CreateAdministratorUserInvitationOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, Name: name, Username: username, GroupID: groupID,
+		WithMailAccount: true, MailAddress: address,
+	})
+}
+
 // InviteAdministrator creates a pending administrator, with role over the
 // people in groupIDs or everyone when there are none, and the invitation
 // they join with on the administrator sign-up.
@@ -65,6 +75,14 @@ func (s *Service) RevokeInvitation(ctx context.Context, actor Actor, reference s
 func (s *Service) RotateInvitation(ctx context.Context, actor Actor, reference string) (*auth.AdministratorUserInvitation, error) {
 	return s.auth.RotateAdministratorUserInvitation(ctx, auth.RotateAdministratorUserInvitationOptions{
 		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, ActionReference: reference,
+	})
+}
+
+// ChangeInvitationToMailAccount has the pending person that reference names
+// join by signing in with address, in place of the link or address they had.
+func (s *Service) ChangeInvitationToMailAccount(ctx context.Context, actor Actor, reference, address string) (*auth.AdministratorUserInvitation, error) {
+	return s.auth.InvitePendingUserWithMailAccount(ctx, auth.InviteWithMailAccountOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, ActionReference: reference, Address: address,
 	})
 }
 
@@ -130,6 +148,23 @@ func (s *Service) IssueCredentialReset(ctx context.Context, actor Actor, userID 
 func (s *Service) RequirePasswordChange(ctx context.Context, actor Actor, userID string) error {
 	return s.auth.RequirePasswordChange(ctx, auth.RequirePasswordChangeOptions{
 		UserID: userID, CreatedBy: actor.UserID, ActorSessionID: actor.SessionID,
+	})
+}
+
+// TurnMailSignInOn lets someone sign in with one of their mail accounts.
+// reference is the account as the actor was shown it
+// (auth.MailLogin.Reference).
+func (s *Service) TurnMailSignInOn(ctx context.Context, actor Actor, userID, accountID, reference string) (*auth.MailLoginChange, error) {
+	return s.auth.SetAdministratorUserMailLogin(ctx, auth.AdministratorMailLoginOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, TargetUserID: userID, AccountID: accountID, Reference: reference,
+	})
+}
+
+// TurnMailSignInOff stops someone signing in with their mail account, even
+// when they have no other way in.
+func (s *Service) TurnMailSignInOff(ctx context.Context, actor Actor, userID string) (*auth.MailLoginChange, error) {
+	return s.auth.ClearAdministratorUserMailLogin(ctx, auth.AdministratorMailLoginOptions{
+		ActorUserID: actor.UserID, ActorSessionID: actor.SessionID, TargetUserID: userID,
 	})
 }
 

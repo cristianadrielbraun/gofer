@@ -1555,8 +1555,19 @@ func (h *Handler) resolveImportedLogin(ctx context.Context, owner, accountID, lo
 // brings its mail password, and its sending password too when sending had a
 // login of its own.
 func (h *Handler) resolveImportedMailLogin(w http.ResponseWriter, ctx context.Context, owner, accountID string, req *models.CreateAccountRequest) error {
+	remaining, cleared, err := h.clearImportedMailMark(ctx, owner, accountID, req)
+	if cleared {
+		markImportedLoginResolved(w, storage.ImportedLoginMail, remaining)
+	}
+	return err
+}
+
+// clearImportedMailMark is resolveImportedMailLogin without the edit dialog:
+// cleared reports whether there was a mark, and remaining which logins are
+// still missing.
+func (h *Handler) clearImportedMailMark(ctx context.Context, owner, accountID string, req *models.CreateAccountRequest) (remaining []string, cleared bool, err error) {
 	if req.Password == "" {
-		return nil
+		return nil, false, nil
 	}
 	var pending storage.ImportedAccountPending
 	var found bool
@@ -1565,16 +1576,13 @@ func (h *Handler) resolveImportedMailLogin(w http.ResponseWriter, ctx context.Co
 		pending, found = all[accountID]
 		return err
 	}); err != nil || !found {
-		return err
+		return nil, false, err
 	}
 	if pending.SMTPSeparate && req.SmtpPassword == "" {
-		return nil
+		return nil, false, nil
 	}
 	remaining, waiting, err := h.resolveImportedLogin(ctx, owner, accountID, storage.ImportedLoginMail)
-	if err == nil && waiting {
-		markImportedLoginResolved(w, storage.ImportedLoginMail, remaining)
-	}
-	return err
+	return remaining, err == nil && waiting, err
 }
 
 // markImportedLoginResolved tells the edit dialog which of its marks a save

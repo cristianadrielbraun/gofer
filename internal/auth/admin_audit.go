@@ -24,6 +24,8 @@ const (
 const (
 	auditTargetUser     = "user"
 	auditTargetInstance = "instance"
+	// auditTargetMailLoginServer is a domain's approved mail server.
+	auditTargetMailLoginServer = "mail_login_server"
 )
 
 // auditAdministratorChange records, inside the change's transaction, a

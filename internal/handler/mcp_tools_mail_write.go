@@ -797,8 +797,8 @@ func mcpForwardHeader(ctx context.Context, e *models.Email) string {
 	return fmt.Sprintf("---------- Forwarded message ----------\nFrom: %s\nDate: %s\nSubject: %s\nTo: %s", mcpFormatAddress(e.From), e.DateFull, e.Subject, strings.Join(to, ", "))
 }
 
-// mcpOriginal loads a message being answered or passed on, its account, and
-// who a reply goes out as by default (replyFrom).
+// mcpOriginal loads a message being answered or passed on, the account a
+// reply goes out from (accountForReply), and as who by default (replyFrom).
 func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*models.Email, *models.Account, replySender, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
 	if err != nil || id <= 0 {
@@ -813,7 +813,12 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	if err := h.mcpFetchBody(ctx, userID, id); err != nil {
 		return nil, nil, replySender{}, err
 	}
+	accounts, err := h.mcpAccounts(ctx, userID, "")
+	if err != nil {
+		return nil, nil, replySender{}, err
+	}
 	var email *models.Email
+	var account *models.Account
 	var identities []models.Identity
 	var domains []string
 	folderMailbox := ""
@@ -832,10 +837,19 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 				email.TextBody = ""
 			}
 		}
-		if identities, err = db.ListAccountIdentities(ctx, userID, email.AccountID); err != nil {
+		var domainsErr error
+		account = accountForReply(accounts, email, func(accountID string) []string {
+			domains, err := db.ReplyCatchAllDomains(ctx, userID, accountID)
+			domainsErr = errors.Join(domainsErr, err)
+			return domains
+		})
+		if account == nil || domainsErr != nil {
+			return domainsErr
+		}
+		if identities, err = db.ListAccountIdentities(ctx, userID, account.ID); err != nil {
 			return err
 		}
-		if domains, err = db.ReplyCatchAllDomains(ctx, userID, email.AccountID); err != nil {
+		if domains, err = db.ReplyCatchAllDomains(ctx, userID, account.ID); err != nil {
 			return err
 		}
 		folderMailbox, err = db.FolderSharedMailbox(ctx, email.FolderID)
@@ -847,11 +861,9 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID string) (*m
 	if email == nil {
 		return nil, nil, replySender{}, errors.New("no message with that ID")
 	}
-	accounts, err := h.mcpAccounts(ctx, userID, email.AccountID)
-	if err != nil {
+	if account == nil {
 		return nil, nil, replySender{}, errors.New("the message's account is not available")
 	}
-	account := &accounts[0]
 	allows, err := h.mcpSenders(ctx, account)
 	if err != nil {
 		return nil, nil, replySender{}, err
