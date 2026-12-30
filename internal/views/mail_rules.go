@@ -556,7 +556,7 @@ func mailRuleAccountName(ctx context.Context, rule models.MailRule, accounts []m
 	case 2:
 		return i18n.T(ctx, "rules.accounts.two", "first", names[0], "second", names[1])
 	}
-	return i18n.T(ctx, "rules.accounts.many", "count", len(names))
+	return i18n.N(ctx, "rules.accounts.many", len(names))
 }
 
 // mailRuleAccountColor is the color of the one account a rule is for, or

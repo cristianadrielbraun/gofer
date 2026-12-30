@@ -118,12 +118,9 @@ func keepContentProgressID(accountID string) string {
 	return "keep-content-progress-" + accountID
 }
 
-// keepContentCount picks key's "_one" text for a single message.
+// keepContentCount is a counted message with its number formatted.
 func keepContentCount(ctx context.Context, key string, n int, args ...any) string {
-	if n == 1 {
-		key += "_one"
-	}
-	return i18n.T(ctx, key, append([]any{"count", i18n.Number(ctx, n)}, args...)...)
+	return i18n.N(ctx, key, n, append([]any{"count", i18n.Number(ctx, n)}, args...)...)
 }
 
 // keepContentLevelName is how a level reads in the dialog.
