@@ -5195,7 +5195,7 @@
   "mail.body_style.light_label": "Use light email body",
   "mail.body_style.original": "Original",
   "mail.body_style.original_label": "View original email style",
-  "mail.body_style.text": "TXT",
+  "mail.body_style.text": "Plain text",
   "mail.body_style.text_label": "Show plain text",
   "mail.calendar_only_body": "Calendar file attached.",
   "mail.card_action.archive": "Archive",

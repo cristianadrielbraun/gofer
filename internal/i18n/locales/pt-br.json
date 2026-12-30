@@ -5195,7 +5195,7 @@
   "mail.body_style.light_label": "Usar corpo do e-mail claro",
   "mail.body_style.original": "Original",
   "mail.body_style.original_label": "Ver o estilo original do e-mail",
-  "mail.body_style.text": "TXT",
+  "mail.body_style.text": "Texto simples",
   "mail.body_style.text_label": "Mostrar texto simples",
   "mail.calendar_only_body": "Arquivo de agenda anexado.",
   "mail.card_action.archive": "Arquivar",

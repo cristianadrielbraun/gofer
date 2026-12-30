@@ -639,7 +639,8 @@ templ EmailBodyStyleTabs(emailID string, global bool, listHeight string, trigger
 				{ i18n.T(ctx, "mail.body_style.original") }
 			}
 			@tabs.Trigger(tabs.TriggerProps{Class: "gap-1 px-1.5 py-0 text-[11px] " + triggerHeight, Value: "text", Attributes: templ.Attributes{"data-email-body-mode-button": "text", "data-email-body-mode-global": global, "aria-label": i18n.T(ctx, "mail.body_style.text_label")}}) {
-				<span class="font-mono text-[10px] font-semibold">{ i18n.T(ctx, "mail.body_style.text") }</span>
+				@icon.TextAlignStart(icon.Props{Class: "size-3"})
+				{ i18n.T(ctx, "mail.body_style.text") }
 			}
 		}
 		@tabs.Content(tabs.ContentProps{Value: "dark", Class: "sr-only"}) {}
@@ -673,7 +674,7 @@ templ EmailBodyStyleCycleButton(emailID string) {
 			@icon.FileText(icon.Props{Class: "size-3.5"})
 		</span>
 		<span class="contents" data-email-body-mode-icon="text">
-			<span class="font-mono text-[10px] font-semibold">{ i18n.T(ctx, "mail.body_style.text") }</span>
+			@icon.TextAlignStart(icon.Props{Class: "size-3.5"})
 		</span>
 	}
 }

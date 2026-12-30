@@ -5185,7 +5185,7 @@
   "mail.body_style.light_label": "E-Mail-Inhalt hell darstellen",
   "mail.body_style.original": "Original",
   "mail.body_style.original_label": "Originaldarstellung der E-Mail anzeigen",
-  "mail.body_style.text": "TXT",
+  "mail.body_style.text": "Nur Text",
   "mail.body_style.text_label": "Nur Text anzeigen",
   "mail.calendar_only_body": "Kalenderdatei angehängt.",
   "mail.card_action.archive": "Archivieren",
