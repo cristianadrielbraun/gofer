@@ -374,6 +374,9 @@ type outlookAttachmentReader struct {
 	downloads   []string
 	listErr     bool
 	beforeReply func(string) error
+	// mailbox is the shared mailbox message m is in, or empty for the
+	// account's own.
+	mailbox string
 }
 
 func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
@@ -395,7 +398,15 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 	h.RegisterRoutes(f.mux)
 	t.Cleanup(netguard.UseAPITransportForTests(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
-		switch r.URL.Path {
+		path := r.URL.Path
+		if f.mailbox != "" {
+			var shared bool
+			if path, shared = strings.CutPrefix(path, "/v1.0/users/"+f.mailbox); !shared {
+				t.Errorf("request outside the shared mailbox: %s %s", r.Method, r.URL)
+			}
+			path = "/v1.0/me" + path
+		}
+		switch path {
 		case "/v1.0/$batch":
 			var batch struct {
 				Requests []struct {
@@ -418,7 +429,7 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 			fmt.Fprint(w, `{"id":"inbox","displayName":"Inbox","totalItemCount":1}`)
 		case "/v1.0/me/mailFolders/inbox/messages/delta", "/v1.0/delta/current":
 			next := "current"
-			if r.URL.Path == "/v1.0/delta/current" {
+			if path == "/v1.0/delta/current" {
 				next = "next"
 			}
 			fmt.Fprintf(w, `{"value":[{"id":"m","isRead":%t,"hasAttachments":%t,"internetMessageId":"<m@example.com>",
@@ -452,19 +463,19 @@ func newOutlookAttachmentReader(t *testing.T) *outlookAttachmentReader {
 				return nil, err
 			}
 		case "/v1.0/me/messages/m/attachments/a/$value", "/v1.0/me/messages/m/attachments/b/$value":
-			file := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1.0/me/messages/m/attachments/"), "/$value")
+			file := strings.TrimSuffix(strings.TrimPrefix(path, "/v1.0/me/messages/m/attachments/"), "/$value")
 			f.downloads = append(f.downloads, file)
 			fmt.Fprint(w, "PDF "+file)
 		case "/v1.0/me/messages/m/attachments/logo/$value":
 			fmt.Fprint(w, "PNG")
 		default:
-			if !strings.HasPrefix(r.URL.Path, "/v1.0/me/mailFolders/") {
+			if !strings.HasPrefix(path, "/v1.0/me/mailFolders/") {
 				t.Errorf("unexpected Graph request %s %s", r.Method, r.URL)
 			}
 			http.NotFound(w, r)
 		}
 		if f.beforeReply != nil {
-			if err := f.beforeReply(r.URL.Path); err != nil {
+			if err := f.beforeReply(path); err != nil {
 				return nil, err
 			}
 		}
@@ -773,6 +784,70 @@ func TestOutlookMIMEAttachmentMailboxChangeDuringDownload(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].StoragePath != "" {
 		t.Fatalf("late download published in another mailbox: %+v, %v", rows, err)
 	}
+}
+
+// Attachments of mail in a shared mailbox are listed and downloaded in that
+// mailbox, and only while the account may read shared mail.
+func TestOutlookSharedMIMEAttachments(t *testing.T) {
+	const account, box = "victim-account", "sales@example.com"
+	setup := func(t *testing.T) (*outlookAttachmentReader, int64) {
+		f := newOutlookAttachmentReader(t)
+		f.mailbox = box
+		expires := time.Now().Add(time.Hour)
+		scopes := mailauth.MicrosoftGrantScopes(testGraphMailScopes+" https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+		if err := f.h.mailboxAuth.UpsertOAuthAccount(t.Context(), account, providers.OAuthMicrosoft, "subject", "graph-token", "", "Bearer", &expires, scopes); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.db.AddOutlookMailbox(t.Context(), account, "subject", box); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.h.db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{{ID: "inbox-sales", AccountID: account, RemoteID: box + "/Inbox", ProviderRemoteID: providers.GraphID(box, "inbox"), Name: "Inbox", Role: "custom", SharedMailbox: box, SharedRole: "inbox", Selectable: true}}); err != nil {
+			t.Fatal(err)
+		}
+		ids, err := f.h.db.UpsertProviderSyncMessages(t.Context(), []storage.ProviderSyncMessage{{AccountID: account, FolderID: "inbox-sales", ProviderMessageID: providers.GraphID(box, "m"), InternetMessageID: "<m@example.com>", Subject: "Reports", FromEmail: "alex@example.com", HasAttachments: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, ids[providers.GraphID(box, "m")]
+	}
+	withdraw := func(f *outlookAttachmentReader) error {
+		expires := time.Now().Add(time.Hour)
+		return f.h.mailboxAuth.UpsertOAuthAccount(t.Context(), account, providers.OAuthMicrosoft, "subject", "graph-token", "", "Bearer", &expires, testGraphMailScopes+" https://graph.microsoft.com/MailboxSettings.ReadWrite")
+	}
+
+	t.Run("link survives a sync", func(t *testing.T) {
+		f, id := setup(t)
+		link := f.open(t, id, 1)[0]
+		if err := f.h.db.ReplaceAttachmentsInternal(t.Context(), id, []storage.AttachmentRow{{Filename: "report.pdf", ContentType: "application/pdf", SizeBytes: 5, ProviderRemoteID: "a"}}); err != nil {
+			t.Fatal(err)
+		}
+		if w := f.request("GET", link); w.Code != 200 || w.Body.String() != "PDF a" {
+			t.Fatalf("download = %d %q", w.Code, w.Body)
+		}
+	})
+	t.Run("listing without the permission", func(t *testing.T) {
+		f, id := setup(t)
+		f.beforeReply = func(path string) error {
+			switch path {
+			case "/v1.0/me/messages/m/$value":
+				return withdraw(f)
+			case "/v1.0/me/messages/m/attachments":
+				t.Error("listed shared attachments with a sign-in for personal mail only")
+			}
+			return nil
+		}
+		f.open(t, id, 1)
+	})
+	t.Run("download without the permission", func(t *testing.T) {
+		f, id := setup(t)
+		link := f.open(t, id, 1)[0]
+		if err := withdraw(f); err != nil {
+			t.Fatal(err)
+		}
+		if w := f.request("GET", link); w.Code != 404 || len(f.downloads) != 0 {
+			t.Fatalf("download = %d after %v", w.Code, f.downloads)
+		}
+	})
 }
 
 // The open message keeps both links while Graph reports the read change.

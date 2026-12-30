@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -167,5 +168,35 @@ func TestOutgoingSendStatusRoutesAreRegistered(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("registered active route status = %d body = %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestOutlookSharedDeliveryTranslations(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	ctx := i18n.WithLocale(t.Context(), "de")
+	for text, key := range map[string]string{
+		storage.ErrOutlookConsent.Error():                "compose.outlook.consent",
+		storage.ErrOutlookLookup.Error():                 "compose.outlook.lookup",
+		storage.ErrOutlookUnavailable.Error():            "compose.outlook.off",
+		"conflicting Outlook senders":                    "compose.outlook.sender_mismatch",
+		"shared Outlook mailbox temporarily unavailable": "compose.outlook.busy",
+		sendAsDeniedText:                                 "server.text.the_provider_doesn_t_let_this_account_send",
+	} {
+		send, err := db.QueueOutgoingSend(ctx, storage.QueueOutgoingSendInput{AccountID: "victim-account", Transport: storage.OutgoingTransportOutlook, EnvelopeFrom: "sales@example.com", EnvelopeRecipients: []string{"lee@example.com"}, MIMEData: []byte("body"), MessageJSON: []byte("{}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Write().Exec("UPDATE outgoing_sends SET status='failed',last_error=? WHERE id=?", text, send.ID); err != nil {
+			t.Fatal(err)
+		}
+		req := outgoingStatusRequest(httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), "owner")
+		req.SetPathValue("id", send.ID)
+		rec := httptest.NewRecorder()
+		h.handleOutgoingSendGet(rec, req)
+		var status outgoingSendSummaryResponse
+		want := i18n.T(ctx, key)
+		if json.Unmarshal(rec.Body.Bytes(), &status) != nil || status.LastError != want || serverText(ctx, text) != want || text == want {
+			t.Errorf("missing localized status or event for %s", key)
+		}
 	}
 }

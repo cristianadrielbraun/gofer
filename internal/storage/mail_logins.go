@@ -67,20 +67,26 @@ const sessionColumns = `id, user_id, token_hash, auth_version, authentication_me
 // again so a session can say it started with a mail account's password.
 // Everyone stays signed in. A policy that allowed every way to sign in goes
 // on allowing every way, and one that chose only some stays as it is.
-func migrateV175ToV176(db *sql.DB) (returnErr error) {
+func migrateV175ToV176(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if version >= 176 {
+		return nil
+	}
+	return addMailLogins(db, 176)
+}
+
+// addMailLogins does what migrateV175ToV176 describes, and marks the database
+// as version. It can run again.
+func addMailLogins(db *sql.DB, version int) (returnErr error) {
 	ctx := context.Background()
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
 	}
 	defer conn.Close()
-	var version int
-	if err := conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version); err != nil {
-		return fmt.Errorf("read schema version: %w", err)
-	}
-	if version >= 176 {
-		return nil
-	}
 	var definition string
 	err = conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'sessions'`).Scan(&definition)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -148,7 +154,7 @@ func migrateV175ToV176(db *sql.DB) (returnErr error) {
 			return fmt.Errorf("keep policies that allow every way to sign in: %w", err)
 		}
 	}
-	if err := markSchemaVersion(tx, 176); err != nil {
+	if err := markSchemaVersion(tx, version); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -408,7 +408,7 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	if h.mailCredentials() == nil {
 		return fmt.Errorf("microsoft oauth not configured")
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, info.AccountID)
+	token, err := h.outlookMailboxToken(ctx, info.AccountID, info.GraphMailbox)
 	if err != nil {
 		return err
 	}
@@ -430,10 +430,12 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	var moved struct {
 		ID string `json:"id"`
 	}
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/move"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/move"
 	if err := h.doOutlookJSON(ctx, http.MethodPost, endpoint, token, map[string]string{"destinationId": destinationID}, &moved); err != nil {
 		return err
 	}
+	box, _ := providers.GraphObject(providerMessageID)
+	moved.ID = providers.GraphID(box, strings.TrimSpace(moved.ID))
 	if strings.TrimSpace(moved.ID) != "" && strings.TrimSpace(moved.ID) != providerMessageID {
 		if err := h.db.ReplaceProviderMessageID(ctx, messageID, providerMessageID, strings.TrimSpace(moved.ID)); err != nil {
 			log.Printf("cache outlook message id failed: %v", err)
@@ -442,7 +444,7 @@ func (h *Handler) reportOutlookMessageSpam(ctx context.Context, disposition spam
 	return nil
 }
 
-// outlookCopies returns the messages Outlook has with info's Message-ID and
+// outlookCopies returns the messages info's mailbox has with its Message-ID and
 // the Graph id of info's folder.
 func (h *Handler) outlookCopies(ctx context.Context, token string, info storage.MessageMutationInfo) ([]mail.OutlookCopy, string, error) {
 	folderID, err := h.db.GetFolderProviderRemoteID(ctx, info.FolderID)
@@ -452,7 +454,7 @@ func (h *Handler) outlookCopies(ctx context.Context, token string, info storage.
 	request := func(method, endpoint string, body, out any) error {
 		return h.doOutlookJSON(ctx, method, endpoint, token, body, out)
 	}
-	copies, err := mail.FindOutlookCopies(request, outlookGraphBaseURL, info.InternetMessageID)
+	copies, err := mail.FindOutlookCopies(request, outlookGraphBaseURL, info.GraphMailbox, info.InternetMessageID)
 	if err == nil && len(copies) == 0 {
 		err = fmt.Errorf("outlook message not found")
 	}

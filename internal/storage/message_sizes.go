@@ -69,6 +69,7 @@ func (db *DB) ListProviderMessagesMissingSize(ctx context.Context, accountID str
 			SELECT `+anyProviderCopyIDSQL("m")+` AS copy_id, m.date_received, m.id
 			FROM messages m
 			WHERE m.account_id = ? AND m.size_bytes = 0
+			  AND (m.graph_mailbox='' OR `+activeGraphMailboxSQL+`)
 		) WHERE copy_id != ''
 		ORDER BY date_received DESC, id DESC LIMIT ?`, accountID, limit)
 	if err != nil {

@@ -37,6 +37,19 @@ func (r FolderDiscoveryResult) Changed() bool {
 // Gmail label IDs, or Outlook Graph folder IDs. The caller must not invoke it
 // after a partial or failed provider listing.
 func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, providerKind string, seenIdentities []string, completedAt time.Time) (FolderDiscoveryResult, error) {
+	return db.reconcileDiscoveredFolders(ctx, accountID, providerKind, "", seenIdentities, completedAt)
+}
+
+// ReconcileOutlookFolders applies a complete listing to just the mailbox
+// that supplied it. A failed or disabled sibling retains its checkpoints.
+func (db *DB) ReconcileOutlookFolders(ctx context.Context, accountID, mailbox string, visible, seen []string, at time.Time) (FolderDiscoveryResult, error) {
+	if err := db.markUnlistedProviderFolders(ctx, accountID, visible, &mailbox); err != nil {
+		return FolderDiscoveryResult{}, err
+	}
+	return db.reconcileDiscoveredFolders(ctx, accountID, FolderDiscoveryOutlook, mailbox, seen, at)
+}
+
+func (db *DB) reconcileDiscoveredFolders(ctx context.Context, accountID, providerKind, mailbox string, seenIdentities []string, completedAt time.Time) (FolderDiscoveryResult, error) {
 	accountID = strings.TrimSpace(accountID)
 	providerKind = strings.ToLower(strings.TrimSpace(providerKind))
 	if accountID == "" {
@@ -65,13 +78,20 @@ func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, provide
 
 	result := FolderDiscoveryResult{}
 	seenClause, seenArgs := folderDiscoverySeenClause(seen)
+	scope := "account_id = ?"
+	args := []any{accountID}
+	if providerKind == FolderDiscoveryOutlook {
+		scope += " AND shared_mailbox = ?"
+		args = append(args, mailbox)
+	}
+	args = append(args, seenArgs...)
 
 	missingQuery := `SELECT f.id
 		FROM folders f
-		WHERE f.account_id = ?
+		WHERE ` + scope + `
 		  AND COALESCE(f.discovery_state, 'active') = 'active'
 		  AND ` + identityExpr + ` != ''` + folderDiscoveryNotSeenClause(identityExpr, seen)
-	missingRows, err := tx.QueryContext(ctx, missingQuery, append([]any{accountID}, seenArgs...)...)
+	missingRows, err := tx.QueryContext(ctx, missingQuery, args...)
 	if err != nil {
 		return FolderDiscoveryResult{}, fmt.Errorf("find missing folders: %w", err)
 	}
@@ -83,10 +103,10 @@ func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, provide
 	if len(seen) > 0 {
 		recoveredQuery := `SELECT f.id
 			FROM folders f
-			WHERE f.account_id = ?
+			WHERE ` + scope + `
 			  AND COALESCE(f.discovery_state, 'active') != 'active'
 			  AND ` + identityExpr + ` IN (` + sqlPlaceholders(len(seen)) + `)`
-		recoveredRows, err := tx.QueryContext(ctx, recoveredQuery, append([]any{accountID}, seenArgs...)...)
+		recoveredRows, err := tx.QueryContext(ctx, recoveredQuery, args...)
 		if err != nil {
 			return FolderDiscoveryResult{}, fmt.Errorf("find recovered folders: %w", err)
 		}
@@ -108,7 +128,7 @@ func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, provide
 			    last_incremental_sync_at = CASE WHEN discovery_state = 'removed' THEN NULL ELSE last_incremental_sync_at END,
 			    sync_error = NULL,
 			    updated_at = CURRENT_TIMESTAMP
-			WHERE account_id = ? AND `+identityExpr+` IN (`+sqlPlaceholders(len(seen))+`)`, append([]any{completedAt, accountID}, seenArgs...)...); err != nil {
+			WHERE `+scope+` AND `+identityExpr+` IN (`+sqlPlaceholders(len(seen))+`)`, append([]any{completedAt}, args...)...); err != nil {
 			return FolderDiscoveryResult{}, fmt.Errorf("restore discovered folders: %w", err)
 		}
 	}
@@ -119,21 +139,20 @@ func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, provide
 		    missing_since = COALESCE(missing_since, ?),
 		    sync_error = 'folder missing from provider discovery',
 		    updated_at = CURRENT_TIMESTAMP
-		WHERE account_id = ?
+		WHERE `+scope+`
 		  AND COALESCE(discovery_state, 'active') = 'active'
-		  AND `+identityExpr+` != ''`+folderDiscoveryNotSeenClause(identityExpr, seen), append([]any{completedAt, accountID}, seenArgs...)...); err != nil {
+		  AND `+identityExpr+` != ''`+folderDiscoveryNotSeenClause(identityExpr, seen), append([]any{completedAt}, args...)...); err != nil {
 		return FolderDiscoveryResult{}, fmt.Errorf("mark missing folders: %w", err)
 	}
 
 	cutoff := completedAt.Add(-folderRemovalGracePeriod)
 	removedQuery := `SELECT f.id
 		FROM folders f
-		WHERE f.account_id = ?
+		WHERE f.missing_since <= ? AND ` + scope + `
 		  AND COALESCE(f.discovery_state, 'active') = 'missing'
 		  AND f.missing_since IS NOT NULL
-		  AND f.missing_since <= ?
 		  AND ` + identityExpr + ` != ''` + folderDiscoveryNotSeenClause(identityExpr, seen)
-	removedRows, err := tx.QueryContext(ctx, removedQuery, append([]any{accountID, cutoff}, seenArgs...)...)
+	removedRows, err := tx.QueryContext(ctx, removedQuery, append([]any{cutoff}, args...)...)
 	if err != nil {
 		return FolderDiscoveryResult{}, fmt.Errorf("find confirmed removed folders: %w", err)
 	}
@@ -149,7 +168,7 @@ func (db *DB) ReconcileDiscoveredFolders(ctx context.Context, accountID, provide
 	if len(seen) > 0 {
 		if _, err := tx.ExecContext(ctx, `UPDATE folders
 			SET last_seen_at = ?
-			WHERE account_id = ? AND `+identityExpr+` IN (`+seenClause+`)`, append([]any{completedAt, accountID}, seenArgs...)...); err != nil {
+			WHERE `+scope+` AND `+identityExpr+` IN (`+seenClause+`)`, append([]any{completedAt}, args...)...); err != nil {
 			return FolderDiscoveryResult{}, fmt.Errorf("record discovered folders: %w", err)
 		}
 	}

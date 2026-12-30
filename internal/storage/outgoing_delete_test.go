@@ -224,3 +224,53 @@ func TestDeletingFolderCancelsWaitingSends(t *testing.T) {
 		})
 	}
 }
+
+// A shared mailbox keeps its folders' roles apart from the account's own, so
+// deleting in one is told by its own Trash. Its archive keeps the send.
+func TestDeletingInSharedMailboxCancelsWaitingSend(t *testing.T) {
+	const box = "sales@example.com"
+	for _, test := range []struct {
+		name   string
+		remove func(ctx context.Context, db *DB, id int64) (DeletedSendOutcome, error)
+		want   DeletedSendOutcome
+	}{
+		{"message into Trash", func(ctx context.Context, db *DB, id int64) (DeletedSendOutcome, error) {
+			return db.MoveMessagesAndQueueForUserOutcome(ctx, []int64{id}, "shared-plans", "shared-trash", "default")
+		}, DeletedSendOutcome{Canceled: 1}},
+		{"message into Archive", func(ctx context.Context, db *DB, id int64) (DeletedSendOutcome, error) {
+			return db.MoveMessagesAndQueueForUserOutcome(ctx, []int64{id}, "shared-plans", "shared-archive", "default")
+		}, DeletedSendOutcome{}},
+		{"folder into Trash", func(ctx context.Context, db *DB, _ int64) (DeletedSendOutcome, error) {
+			return db.MoveFolder(ctx, "acc", "shared-plans", "shared-trash", box+"/Plans", box+"/Deleted Items/Plans", "Plans", '/')
+		}, DeletedSendOutcome{Canceled: 1}},
+		{"folder for good", func(ctx context.Context, db *DB, _ int64) (DeletedSendOutcome, error) {
+			return db.RemoveDeletedFolders(ctx, "acc", FolderDiscoveryOutlook, []string{"shared-plans"})
+		}, DeletedSendOutcome{Canceled: 1}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			db, id, due := seedScheduledSendTest(t, "outlook", OutgoingSendPending)
+			ctx := context.Background()
+			if err := db.UpsertFolders(ctx, []UpsertFolderInput{
+				{ID: "shared-plans", AccountID: "acc", RemoteID: box + "/Plans", ProviderRemoteID: box + ":PLANS", Name: "Plans", Role: "custom", SharedMailbox: box, SharedRole: "custom", Selectable: true},
+				{ID: "shared-archive", AccountID: "acc", RemoteID: box + "/Archive", ProviderRemoteID: box + ":ARCHIVE", Name: "Archive", Role: "custom", SharedMailbox: box, SharedRole: "archive", Selectable: true},
+				{ID: "shared-trash", AccountID: "acc", RemoteID: box + "/Deleted Items", ProviderRemoteID: box + ":TRASH", Name: "Deleted Items", Role: "custom", SharedMailbox: box, SharedRole: "trash", Selectable: true},
+			}); err != nil {
+				t.Fatalf("UpsertFolders() error = %v", err)
+			}
+			if _, err := db.Write().Exec(`UPDATE messages SET graph_mailbox = ? WHERE id = ?`, box, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Write().Exec(`UPDATE message_folder_state SET folder_id = 'shared-plans' WHERE message_id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			outcome, err := test.remove(ctx, db, id)
+			if err != nil || outcome != test.want {
+				t.Fatalf("outcome = %#v, %v, want %#v", outcome, err, test.want)
+			}
+			claimed, err := db.ClaimDueOutgoingSends(ctx, due.Add(time.Second), 10)
+			if want := 1 - test.want.Canceled; err != nil || len(claimed) != want {
+				t.Fatalf("claimed = %d, %v, want %d", len(claimed), err, want)
+			}
+		})
+	}
+}

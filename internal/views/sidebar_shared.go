@@ -12,10 +12,11 @@ import (
 // sidebarSharedMailbox is one shared mailbox an account can open, with its
 // folders, as the sidebar shows it under the account.
 type sidebarSharedMailbox struct {
-	Email   string
-	Name    string
-	Folders []models.Folder
-	Unread  int
+	Email     string
+	Name      string
+	Folders   []models.Folder
+	Unread    int
+	SyncStale bool
 }
 
 // sidebarSplitSharedFolders separates an account's own folders from those of
@@ -35,8 +36,9 @@ func sidebarSplitSharedFolders(folders []models.Folder) ([]models.Folder, []side
 			i = len(shared)
 			index[folder.SharedMailbox] = i
 			shared = append(shared, sidebarSharedMailbox{
-				Email: folder.SharedMailbox,
-				Name:  sharedmailbox.MailboxName(folder.SharedMailbox, folder.SharedMailboxName, ""),
+				Email:     folder.SharedMailbox,
+				SyncStale: folder.SharedMailboxStale,
+				Name:      sharedmailbox.MailboxName(folder.SharedMailbox, folder.SharedMailboxName, ""),
 			})
 		}
 		shared[i].Folders = append(shared[i].Folders, folder)
@@ -117,9 +119,8 @@ func sidebarFolderCollapsedState(settings map[string]string) map[string]bool {
 }
 
 // accountOpensSharedMailboxes reports whether an account's menu offers its
-// shared mailboxes: IMAP lists them in its shared namespaces and JMAP as
-// further accounts of the login. Gmail, Outlook and DAV accounts have none
-// that Gofer reads.
+// shared mailboxes: IMAP lists them in its shared namespaces, JMAP as
+// further accounts of the login. Outlook users enter addresses manually.
 func accountOpensSharedMailboxes(account models.Account) bool {
-	return account.EmailSyncEnabled && !account.IsDeleting && (account.Provider == "imap" || account.Provider == providers.ProviderJMAP)
+	return account.EmailSyncEnabled && !account.IsDeleting && (account.Provider == "imap" || account.Provider == providers.ProviderJMAP || account.Provider == providers.ProviderOutlook)
 }

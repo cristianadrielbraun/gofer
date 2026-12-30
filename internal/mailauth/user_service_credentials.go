@@ -41,7 +41,7 @@ const (
 func ownedScopeKey(scope string) string {
 	key := strings.ToLower(scope)
 	switch key {
-	case "contacts.readwrite", "calendars.read", "calendars.readwrite", "mail.readwrite", "mail.send", "mailboxsettings.readwrite":
+	case "contacts.readwrite", "calendars.read", "calendars.readwrite", "mail.readwrite", "mail.send", "mail.readwrite.shared", "mail.send.shared", "mailboxsettings.readwrite":
 		return "https://graph.microsoft.com/" + key
 	default:
 		return key
@@ -209,6 +209,9 @@ func (s *UserCredentials) publishServiceRefresh(ctx context.Context, record user
 			}
 		}
 		observed, _ := token.Extra("scope").(string)
+		if record.Provider == providers.OAuthMicrosoft {
+			observed = MicrosoftGrantScopes(observed, sharedMailEnabled(record.grantedScopes))
+		}
 		granted := mergeKnownScopes(record.grantedScopes, observed)
 		result, err := s.routing.System().Write().ExecContext(ctx, `UPDATE gofer_mailbox_credentials
    SET refresh_token_ciphertext=CASE WHEN ? IS NULL THEN refresh_token_ciphertext ELSE ? END,

@@ -211,3 +211,81 @@ func TestUserDraftCopiesAreRemovedAfterDraftsIsRenumbered(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// So does deleting one written in a shared Outlook mailbox, which goes into
+// that mailbox's own Trash.
+func TestUserDeletingScheduledMessageInSharedMailbox(t *testing.T) {
+	f, api, ids := newOutlookSharedDraftFixture(t)
+	account := f.accounts["alice"].ID
+	const sales = "sales@example.com"
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		return db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{{ID: "sales-trash", AccountID: account, RemoteID: sales + "/Deleted Items", ProviderRemoteID: sales + ":TRASH", Name: "Deleted Items", Role: "custom", SharedMailbox: sales, SharedRole: "trash", Selectable: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour).UTC().Truncate(5 * time.Minute)
+	f.compose(t, "alice", "/compose/schedule", url.Values{"account_id": {account}, "identity_id": {ids[sales]}, "draft_id": {"<offer@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}, "schedule_at": {at.Format(time.RFC3339)}})
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	var messageID int64
+	send := func() (status, folder string) {
+		t.Helper()
+		if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT o.message_id, o.status, s.folder_id FROM outgoing_sends o JOIN message_folder_state s ON s.message_id = o.message_id AND s.is_deleted = 0`).Scan(&messageID, &status, &folder)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return status, folder
+	}
+	if status, folder := send(); status != storage.OutgoingSendPending || folder != sales {
+		t.Fatalf("scheduled message is %s in %s", status, folder)
+	}
+	rec := f.request("alice", http.MethodPost, "/api/messages/delete", `{"targets":[{"id":"`+strconv.FormatInt(messageID, 10)+`"}],"folder_id":"`+sales+`"}`)
+	var answer map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK || answer["sends_canceled"] != float64(1) {
+		t.Fatalf("delete = %d %s (%v), want sends_canceled 1", rec.Code, rec.Body.String(), err)
+	}
+	if status, folder := send(); status != storage.OutgoingSendCanceled || folder != "sales-trash" {
+		t.Fatalf("deleted message is %s in %s, want canceled in the mailbox's Trash", status, folder)
+	}
+	if api.acceptedCount("alice") != 0 {
+		t.Fatal("deleted message was sent")
+	}
+}
+
+// Archiving a draft from the reader before Outlook has synced it takes it to
+// the archive of the shared mailbox it was written in.
+func TestUserArchivingNewDraftInSharedMailbox(t *testing.T) {
+	f, api, ids := newOutlookSharedDraftFixture(t)
+	account := f.accounts["alice"].ID
+	const sales = "sales@example.com"
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		return db.UpsertFolders(t.Context(), []storage.UpsertFolderInput{{ID: "sales-archive", AccountID: account, RemoteID: sales + "/Archive", ProviderRemoteID: sales + ":ARCHIVE", Name: "Archive", Role: "custom", SharedMailbox: sales, SharedRole: "archive", Selectable: true}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.compose(t, "alice", "/compose/draft", url.Values{"account_id": {account}, "identity_id": {ids[sales]}, "draft_id": {"<offer@example.com>"}, "body": {"Lunch"}, "subject": {"Plans"}, "to": {"alex@example.com"}})
+	waitUserIMAP(t, func() bool { return f.pendingProviderDrafts(t, "alice") == 0 })
+	var messageID int64
+	var threadID, folder string
+	read := func() {
+		t.Helper()
+		if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+			return db.Read().QueryRow(`SELECT m.id, COALESCE(m.thread_id, ''), s.folder_id FROM messages m JOIN message_folder_state s ON s.message_id = m.id AND s.is_deleted = 0 WHERE m.internet_message_id = '<offer@example.com>'`).Scan(&messageID, &threadID, &folder)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read(); threadID != "" || folder != sales {
+		t.Fatalf("new draft is in conversation %q and folder %s, want none and %s", threadID, folder, sales)
+	}
+	rec := f.request("alice", http.MethodPost, "/api/messages/"+strconv.FormatInt(messageID, 10)+"/thread/archive?folder_id="+url.QueryEscape(sales), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("archive = %d %s", rec.Code, rec.Body.String())
+	}
+	if read(); folder != "sales-archive" {
+		t.Fatalf("archived draft is in %s, want the mailbox's Archive", folder)
+	}
+	if api.acceptedCount("alice") != 0 {
+		t.Fatal("archived draft was sent")
+	}
+}

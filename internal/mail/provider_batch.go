@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -213,7 +213,7 @@ func sendOutlookBatch(request ProviderRequest, baseURL, method string, payload a
 			requests = append(requests, graphBatchRequest{
 				ID:      strconv.Itoa(len(requests)),
 				Method:  method,
-				URL:     "/me/messages/" + url.PathEscape(id),
+				URL:     providers.GraphMessagePath(id),
 				Headers: headers,
 				Body:    payload,
 			})

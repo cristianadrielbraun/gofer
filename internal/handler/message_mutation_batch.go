@@ -152,7 +152,7 @@ func (h *Handler) sendProviderBatch(ctx context.Context, lead storage.MessageMut
 		}
 		return mail.SendGmailFlagBatch(request, gmailAPIBaseURL, lead.Kind, lead.TargetValue, messages), gone
 	}
-	token, err := h.mailCredentials().GetMicrosoftGraphMailTokenForAccount(ctx, lead.AccountID)
+	token, err := h.outlookMailboxToken(ctx, lead.AccountID, storage.BatchGraphMailbox(infos))
 	if err != nil {
 		return sameMutationError(len(infos), fmt.Errorf("get Outlook token: %w", err)), gone
 	}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -58,7 +59,7 @@ func outgoingSendTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-func outgoingSendSummaryResponseFrom(summary storage.OutgoingSendSummary) outgoingSendSummaryResponse {
+func outgoingSendSummaryResponseFrom(ctx context.Context, summary storage.OutgoingSendSummary) outgoingSendSummaryResponse {
 	return outgoingSendSummaryResponse{
 		ID:                    summary.ID,
 		AccountID:             summary.AccountID,
@@ -67,7 +68,7 @@ func outgoingSendSummaryResponseFrom(summary storage.OutgoingSendSummary) outgoi
 		Transport:             summary.Transport,
 		Status:                summary.Status,
 		AttemptCount:          summary.AttemptCount,
-		LastError:             summary.LastError,
+		LastError:             serverText(ctx, summary.LastError),
 		SendAfter:             outgoingSendTime(summary.SendAfter),
 		NextAttemptAt:         outgoingSendTime(summary.NextAttemptAt),
 		IsScheduled:           summary.IsScheduled,
@@ -108,7 +109,7 @@ func (h *Handler) handleOutgoingSendList(w http.ResponseWriter, r *http.Request)
 	}
 	response := outgoingSendListResponse{Sends: make([]outgoingSendSummaryResponse, 0, len(summaries))}
 	for _, summary := range summaries {
-		response.Sends = append(response.Sends, outgoingSendSummaryResponseFrom(summary))
+		response.Sends = append(response.Sends, outgoingSendSummaryResponseFrom(r.Context(), summary))
 	}
 	writeOutgoingSendJSON(w, http.StatusOK, response)
 }
@@ -128,7 +129,7 @@ func (h *Handler) handleOutgoingSendGet(w http.ResponseWriter, r *http.Request) 
 		writeOutgoingSendError(w, r, http.StatusInternalServerError, "failed to load outgoing send status", false)
 		return
 	}
-	writeOutgoingSendJSON(w, http.StatusOK, outgoingSendSummaryResponseFrom(summary))
+	writeOutgoingSendJSON(w, http.StatusOK, outgoingSendSummaryResponseFrom(r.Context(), summary))
 }
 
 func (h *Handler) parseOutgoingSendConfirmation(r *http.Request) (bool, error) {
@@ -240,5 +241,5 @@ func (h *Handler) writeOutgoingSendResponse(w http.ResponseWriter, r *http.Reque
 		writeOutgoingSendError(w, r, http.StatusInternalServerError, "failed to load outgoing send status", false)
 		return
 	}
-	writeOutgoingSendJSON(w, http.StatusOK, outgoingSendSummaryResponseFrom(summary))
+	writeOutgoingSendJSON(w, http.StatusOK, outgoingSendSummaryResponseFrom(r.Context(), summary))
 }

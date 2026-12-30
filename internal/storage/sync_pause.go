@@ -25,25 +25,26 @@ func migrateV172ToV173(db *sql.DB) error {
 	if version >= 173 {
 		return nil
 	}
-	accounts, err := tableExistsTx(tx, "accounts")
-	if err != nil {
+	if err := addSyncPausedTx(tx); err != nil {
 		return err
-	}
-	if accounts {
-		present, err := columnExistsTx(tx, "accounts", "sync_paused")
-		if err != nil {
-			return err
-		}
-		if !present {
-			if _, err := tx.Exec(`ALTER TABLE accounts ADD COLUMN sync_paused INTEGER NOT NULL DEFAULT 0 CHECK (sync_paused IN (0, 1))`); err != nil {
-				return err
-			}
-		}
 	}
 	if err := markSchemaVersion(tx, 173); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func addSyncPausedTx(tx *sql.Tx) error {
+	accounts, err := tableExistsTx(tx, "accounts")
+	if err != nil || !accounts {
+		return err
+	}
+	present, err := columnExistsTx(tx, "accounts", "sync_paused")
+	if err != nil || present {
+		return err
+	}
+	_, err = tx.Exec(`ALTER TABLE accounts ADD COLUMN sync_paused INTEGER NOT NULL DEFAULT 0 CHECK (sync_paused IN (0, 1))`)
+	return err
 }
 
 // AccountSyncPaused reports whether the account's sync is paused. An unknown

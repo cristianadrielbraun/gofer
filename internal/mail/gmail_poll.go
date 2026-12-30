@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -170,10 +171,6 @@ func (o *SyncOrchestrator) pollGmailAPIForUsers(ctx context.Context, userIDs []s
 				if accountID == "" || seen[accountID] || o.syncPaused(ctx, accountID) {
 					continue
 				}
-				// Graph announces the mailbox changes of subscribed accounts.
-				if provider == providers.ProviderOutlook && o.outlookSubs.subscribed(accountID, time.Now()) {
-					continue
-				}
 				seen[accountID] = true
 				accounts = append(accounts, activePollAccount{id: accountID, provider: provider})
 			}
@@ -250,16 +247,52 @@ func (o *SyncOrchestrator) pollAccountIfDue(ctx context.Context, account activeP
 }
 
 func (o *SyncOrchestrator) checkOutlookInbox(ctx context.Context, accountID string) (bool, error) {
+	return o.checkOutlookInboxes(ctx, accountID, !o.outlookSubs.subscribed(accountID, time.Now()))
+}
+
+// A personal subscription covers /me only; the active poll checks every
+// eligible shared Inbox either way.
+func (o *SyncOrchestrator) checkOutlookInboxes(ctx context.Context, accountID string, personal bool) (bool, error) {
 	ctx = providerquota.Background(ctx)
+	if !personal && !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
+		return false, nil
+	}
+	if err := o.sharedOutlookRetryDeferred(accountID); err != nil {
+		return false, err
+	}
 	graphTokens, ok := o.tokenProvider.(graphMailTokenProvider)
 	if !ok {
 		return false, fmt.Errorf("outlook graph mail token provider is unavailable")
 	}
 	token, err := graphTokens.GetMicrosoftGraphMailTokenForAccount(ctx, accountID)
 	if err != nil {
-		return false, err
+		return false, o.recordOutlookRetry(ctx, err)
 	}
-	return o.outlookInboxChanged(ctx, accountID, token)
+	if o.imapScope != nil {
+		o.userGraphToken = token
+	}
+	var changed bool
+	if personal {
+		changed, err = o.outlookInboxChanged(ctx, accountID, token)
+	}
+	if ctx.Err() != nil {
+		return changed, err
+	}
+	// A missing personal folder does not invalidate delegated cursors.
+	// Never bypass an account error, a retry deadline or a failed sign-in.
+	if err != nil {
+		api, ok := err.(*providerAPIError)
+		if !ok || api.StatusCode != http.StatusNotFound || api.RetryAt.After(time.Now()) || o.userGraphRetryErr != nil {
+			return false, err
+		}
+	}
+	if o.readOutlookShared(ctx, accountID, token, true) && err != nil {
+		// Keep the normal cadence only if a shared Inbox actually synced.
+		// Leave the personal cursor intact for the next regular receive.
+		log.Printf("outlook %s: personal Inbox delta returned 404; shared Inbox still available", accountID)
+		return false, nil
+	}
+	return changed, err
 }
 
 func (o *SyncOrchestrator) gmailAPIPollReserve(accountID string, force bool) bool {

@@ -33,8 +33,12 @@ func (m *Service) GoogleAccountOAuthURL(state string, fullCalendar bool) string 
 	return cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.SetAuthURLParam("include_granted_scopes", "true"))
 }
 
-func (m *Service) MicrosoftAccountOAuthURL(state string) string {
-	return m.microsoftAccountOAuthConfig().AuthCodeURL(state, oauth2.SetAuthURLParam("prompt", "consent"))
+// MicrosoftAccountOAuthURL adds delegated mail permissions only for an
+// explicit shared mailbox reconnect.
+func (m *Service) MicrosoftAccountOAuthURL(state string, shared bool) string {
+	cfg := m.microsoftAccountOAuthConfig()
+	cfg.Scopes = withSharedMailScopes(cfg.Scopes, shared)
+	return cfg.AuthCodeURL(state, oauth2.SetAuthURLParam("prompt", "consent"))
 }
 
 // ExchangeAccountCode redeems a Google sign-in for an account. It goes
@@ -51,9 +55,9 @@ func (m *Service) ExchangeAccountCode(ctx context.Context, code string) (*oauth2
 }
 
 // ExchangeMicrosoftAccountCode is ExchangeAccountCode for Microsoft.
-func (m *Service) ExchangeMicrosoftAccountCode(ctx context.Context, code string) (*oauth2.Token, error) {
+func (m *Service) ExchangeMicrosoftAccountCode(ctx context.Context, code string, shared bool) (*oauth2.Token, error) {
 	proxy := netguard.ProxyFrom(ctx)
-	token, err := m.microsoftAccountOAuthConfig().Exchange(withOAuthProxy(ctx, proxy), code, oauth2.SetAuthURLParam("scope", strings.Join(microsoftAccountTokenExchangeScopes(), " ")))
+	token, err := m.microsoftAccountOAuthConfig().Exchange(withOAuthProxy(ctx, proxy), code, oauth2.SetAuthURLParam("scope", strings.Join(withSharedMailScopes(microsoftAccountTokenExchangeScopes(), shared), " ")))
 	if err != nil {
 		return nil, fmt.Errorf("oauth exchange: %w", err)
 	}

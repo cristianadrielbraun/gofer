@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -46,12 +47,55 @@ func (s *userMailDeliveryScope) providerDraft(ctx context.Context) (bool, error)
 	if s.providerMail != nil && s.providerMail.RetryAt().After(next) {
 		next = s.providerMail.RetryAt()
 	}
+	if at := mail.OutlookMailboxRetryAt(err); at.After(next) {
+		next = at
+	}
 	saveErr := s.call(ctx, func(db *storage.DB) error { return db.FailUserProviderDraft(ctx, *op, status, text, next, rejected) })
 	return saveErr == nil, errors.Join(errors.New(text), saveErr)
 }
 
 func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storage.UserProviderDraftOperation) (bool, error) {
 	p := s.drafts
+	previous := p
+	if s.cfg.Provider == "outlook" && s.providerMail != nil {
+		var err error
+		p, err = s.providerMail.ForOutlookDraft(ctx, op.State.FolderID)
+		if err != nil {
+			return false, err
+		}
+		previous = p
+		if op.State.RemoteID != "" {
+			// The last confirmed version may still be in the old mailbox.
+			// Resolve its Drafts folder independently and recheck access.
+			box, _ := providers.GraphObject(op.State.RemoteID)
+			var folder string
+			var off bool
+			err = s.call(ctx, func(db *storage.DB) error {
+				var e error
+				if box != "" {
+					if off, e = db.SharedMailboxOff(ctx, s.id, box); e != nil || off {
+						return e
+					}
+				}
+				folder, _, e = db.DraftsFolderFor(ctx, s.id, box)
+				return e
+			})
+			if err != nil {
+				return false, err
+			}
+			if off {
+				// The user turned the old mailbox off, or it is no longer
+				// shared with them: Gofer no longer reaches into it, so its
+				// copy of the draft stays there.
+				previous = nil
+			} else if folder != op.State.FolderID {
+				previous, err = s.providerMail.ForOutlookDraft(ctx, folder)
+			}
+		}
+		if err != nil {
+			return false, err
+		}
+	}
 	if p == nil {
 		return false, errors.New("provider drafts are unavailable")
 	}
@@ -71,8 +115,8 @@ func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storag
 				return false, err
 			}
 		}
-		if !tracked && op.State.RemoteID != "" {
-			if err := p.DeleteDraft(ctx, mail.UserProviderDraft{ID: op.State.RemoteID, InternetMessageID: op.State.DraftKey, RevisionToken: op.State.RemoteRevision}); err != nil {
+		if !tracked && op.State.RemoteID != "" && previous != nil {
+			if err := previous.DeleteDraft(ctx, mail.UserProviderDraft{ID: op.State.RemoteID, InternetMessageID: op.State.DraftKey, RevisionToken: op.State.RemoteRevision}); err != nil {
 				return false, err
 			}
 		}
@@ -117,8 +161,10 @@ func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storag
 		}
 		if candidate.ID == "" {
 			remote := mail.UserProviderDraft{}
-			if op.State.RemoteID != "" {
-				remote, err = p.GetDraft(ctx, op.State.RemoteID)
+			// With the old copy out of reach (previous is nil), a new one
+			// is made.
+			if op.State.RemoteID != "" && previous != nil {
+				remote, err = previous.GetDraft(ctx, op.State.RemoteID)
 				if mail.IsUserProviderDraftMissing(err) {
 					remote, err = mail.UserProviderDraft{}, nil
 				}
@@ -128,7 +174,7 @@ func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storag
 				if remote.ID != "" && !remote.BelongsTo(op.State.DraftKey, op.State.RemoteRevision) {
 					return false, errors.New("provider draft remote message changed")
 				}
-			} else {
+			} else if op.State.RemoteID == "" {
 				for _, d := range found {
 					if op.State.RemoteMessageID == "" || d.MessageID == op.State.RemoteMessageID {
 						if remote.ID != "" {
@@ -175,8 +221,8 @@ func (s *userMailDeliveryScope) syncProviderDraft(ctx context.Context, op storag
 	}
 	// Graph replacement preserves the old version until a confirmed candidate
 	// is durable. If deletion/publication fails, retries reuse that candidate.
-	if op.State.RemoteID != "" && op.State.RemoteID != candidate.ID {
-		if err := p.DeleteDraft(ctx, mail.UserProviderDraft{ID: op.State.RemoteID, InternetMessageID: op.State.DraftKey, RevisionToken: op.State.RemoteRevision}); err != nil {
+	if op.State.RemoteID != "" && op.State.RemoteID != candidate.ID && previous != nil {
+		if err := previous.DeleteDraft(ctx, mail.UserProviderDraft{ID: op.State.RemoteID, InternetMessageID: op.State.DraftKey, RevisionToken: op.State.RemoteRevision}); err != nil {
 			return false, err
 		}
 	}

@@ -31,38 +31,43 @@ func migrateV173ToV174(db *sql.DB) error {
 	if version >= 174 {
 		return nil
 	}
-	states, err := tableExistsTx(tx, "message_folder_state")
-	if err != nil {
+	if err := addFurtherCopiesTx(tx); err != nil {
 		return err
-	}
-	if states {
-		present, err := columnExistsTx(tx, "message_folder_state", "is_further_copy")
-		if err != nil {
-			return err
-		}
-		if !present {
-			if _, err := tx.Exec(`ALTER TABLE message_folder_state ADD COLUMN is_further_copy INTEGER NOT NULL DEFAULT 0 CHECK (is_further_copy IN (0, 1))`); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`
-			CREATE TABLE IF NOT EXISTS imap_folder_copies (
-				message_id INTEGER NOT NULL,
-				folder_id TEXT NOT NULL,
-				remote_uid INTEGER NOT NULL CHECK (remote_uid > 0),
-				PRIMARY KEY (folder_id, remote_uid),
-				FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
-			)`); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_imap_folder_copies_message ON imap_folder_copies(message_id, folder_id)`); err != nil {
-			return err
-		}
 	}
 	if err := markSchemaVersion(tx, 174); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// addFurtherCopiesTx adds what tells a message's further copies apart, where
+// it is missing. A database without folder states is left as it is.
+func addFurtherCopiesTx(tx *sql.Tx) error {
+	states, err := tableExistsTx(tx, "message_folder_state")
+	if err != nil || !states {
+		return err
+	}
+	present, err := columnExistsTx(tx, "message_folder_state", "is_further_copy")
+	if err != nil {
+		return err
+	}
+	if !present {
+		if _, err := tx.Exec(`ALTER TABLE message_folder_state ADD COLUMN is_further_copy INTEGER NOT NULL DEFAULT 0 CHECK (is_further_copy IN (0, 1))`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`
+		CREATE TABLE IF NOT EXISTS imap_folder_copies (
+			message_id INTEGER NOT NULL,
+			folder_id TEXT NOT NULL,
+			remote_uid INTEGER NOT NULL CHECK (remote_uid > 0),
+			PRIMARY KEY (folder_id, remote_uid),
+			FOREIGN KEY (message_id, folder_id) REFERENCES message_folder_state(message_id, folder_id) ON DELETE CASCADE
+		)`); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`CREATE INDEX IF NOT EXISTS idx_imap_folder_copies_message ON imap_folder_copies(message_id, folder_id)`)
+	return err
 }
 
 // syncedCopy says what a synced copy of a stored message may change.

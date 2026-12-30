@@ -27,8 +27,8 @@ func microsoftSMTPDeviceSignInScopes() []string {
 // with no grant has nothing to add a permission to. Microsoft is asked
 // nothing.
 func (s *UserCredentials) MicrosoftNeedsSMTPConsentForUser(ctx context.Context, owner, id string) (bool, error) {
-	found, allows, err := s.microsoftSMTPGrant(ctx, owner, id)
-	return found && !allows, err
+	found, scopes, err := s.microsoftMailGrant(ctx, owner, id)
+	return found && !grantAllowsSMTP(scopes), err
 }
 
 // MicrosoftReconnectAsksSMTP reports whether signing the owner's Outlook
@@ -41,27 +41,31 @@ func (s *UserCredentials) MicrosoftReconnectAsksSMTP(ctx context.Context, owner,
 	if mailAccess {
 		return true, nil
 	}
-	_, allows, err := s.microsoftSMTPGrant(ctx, owner, id)
-	return allows, err
+	_, scopes, err := s.microsoftMailGrant(ctx, owner, id)
+	return grantAllowsSMTP(scopes), err
 }
 
-// microsoftSMTPGrant reads whether the account has a Microsoft grant, and
-// whether that grant allows sending over SMTP.
-func (s *UserCredentials) microsoftSMTPGrant(ctx context.Context, owner, id string) (found, allows bool, err error) {
+// microsoftMailGrant reads the recorded permissions without decrypting a
+// token. A reconnect to another Microsoft subject invalidates the grant.
+func (s *UserCredentials) microsoftMailGrant(ctx context.Context, owner, id string) (found bool, scopes string, err error) {
 	err = s.operation(ctx, owner, id, false, func(ctx context.Context) error {
-		var provider, granted string
-		err := s.routing.System().Read().QueryRowContext(ctx, `SELECT provider,COALESCE(NULLIF(granted_scopes,''),scopes) FROM gofer_mailbox_credentials WHERE account_id=? AND user_id=?`, id, owner).Scan(&provider, &granted)
-		if errors.Is(err, sql.ErrNoRows) {
+		return s.withIdentity(ctx, owner, id, false, func(identity userCredentialIdentity) error {
+			if identity.provider != providers.OAuthMicrosoft {
+				return nil
+			}
+			err := s.routing.System().Read().QueryRowContext(ctx, `SELECT COALESCE(NULLIF(granted_scopes,''),scopes) FROM gofer_mailbox_credentials
+                WHERE account_id=? AND user_id=? AND provider=? AND provider_account_id=?`, id, owner, identity.provider, identity.subject).Scan(&scopes)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("read mailbox grant: %w", err)
+			}
+			found = true
 			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read mailbox grant: %w", err)
-		}
-		found = provider == providers.OAuthMicrosoft
-		allows = found && grantAllowsSMTP(granted)
-		return nil
+		})
 	})
-	return found, allows, err
+	return found, scopes, err
 }
 
 // grantAllowsSMTP reports whether granted names SMTP sending under Graph's
@@ -81,8 +85,8 @@ func grantAllowsSMTP(granted string) bool {
 // scopes Microsoft last answered with record it. An account with no grant
 // has nothing to add a permission to. Microsoft is asked nothing.
 func (m *Manager) MicrosoftNeedsSMTPConsentForAccount(ctx context.Context, accountID string) (bool, error) {
-	found, allows, err := m.microsoftSMTPGrant(ctx, accountID)
-	return found && !allows, err
+	found, scopes, err := m.microsoftMailGrant(ctx, accountID)
+	return found && !grantAllowsSMTP(scopes), err
 }
 
 // MicrosoftReconnectAsksSMTP is UserCredentials.MicrosoftReconnectAsksSMTP
@@ -91,19 +95,19 @@ func (m *Manager) MicrosoftReconnectAsksSMTP(ctx context.Context, accountID stri
 	if mailAccess {
 		return true, nil
 	}
-	_, allows, err := m.microsoftSMTPGrant(ctx, accountID)
-	return allows, err
+	_, scopes, err := m.microsoftMailGrant(ctx, accountID)
+	return grantAllowsSMTP(scopes), err
 }
 
 // GetMicrosoftSMTPTokenForAccount returns a token that signs an Outlook
 // account in to Microsoft's SMTP server. A grant that does not allow SMTP
 // sending is ErrMicrosoftSMTPNotGranted, and nothing goes to Microsoft.
 func (m *Manager) GetMicrosoftSMTPTokenForAccount(ctx context.Context, accountID string) (string, error) {
-	_, allows, err := m.microsoftSMTPGrant(ctx, accountID)
+	_, scopes, err := m.microsoftMailGrant(ctx, accountID)
 	if err != nil {
 		return "", err
 	}
-	if !allows {
+	if !grantAllowsSMTP(scopes) {
 		return "", ErrMicrosoftSMTPNotGranted
 	}
 	return m.routeAccountToken(ctx, accountID, func(ctx context.Context) (string, error) {
@@ -112,20 +116,19 @@ func (m *Manager) GetMicrosoftSMTPTokenForAccount(ctx context.Context, accountID
 	})
 }
 
-// microsoftSMTPGrant reads whether the Outlook account has a Microsoft grant,
-// and whether that grant allows sending over SMTP.
-func (m *Manager) microsoftSMTPGrant(ctx context.Context, accountID string) (found, allows bool, err error) {
-	var scopes string
+// microsoftMailGrant reads the grant of the signed-in Outlook account.
+func (m *Manager) microsoftMailGrant(ctx context.Context, accountID string) (found bool, scopes string, err error) {
 	err = m.db.Read().QueryRowContext(ctx, `
-		SELECT oa.scopes FROM accounts account
-		JOIN oauth_accounts oa ON oa.account_id = account.id
-		WHERE account.id = ? AND account.provider = ? AND oa.provider = ?`,
+        SELECT oa.scopes FROM accounts account
+        JOIN oauth_accounts oa ON oa.account_id = account.id
+        WHERE account.id = ? AND account.provider = ? AND oa.provider = ?
+        AND oa.provider_account_id=account.provider_account_id`,
 		accountID, providers.ProviderOutlook, providers.OAuthMicrosoft).Scan(&scopes)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+		return false, "", nil
 	}
 	if err != nil {
-		return false, false, fmt.Errorf("read mailbox grant: %w", err)
+		return false, "", fmt.Errorf("read mailbox grant: %w", err)
 	}
-	return true, grantAllowsSMTP(scopes), nil
+	return true, scopes, nil
 }

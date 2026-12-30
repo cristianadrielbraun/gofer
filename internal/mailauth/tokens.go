@@ -247,6 +247,9 @@ func (m *Manager) refreshOAuthToken(ctx context.Context, accountID string) (stri
 	if record.RefreshToken == "" {
 		return "", fmt.Errorf("no refresh token available for account %s", accountID)
 	}
+	if oauthProvider == providers.OAuthMicrosoft && sharedMailEnabled(record.Scopes) {
+		return m.microsoftToken(ctx, accountID, "mail", false, microsoftGraphMailScopes()...)
+	}
 	token, err := m.refreshToken(ctx, oauthProvider, record.ID, record.RefreshToken)
 	providerquota.BindGmailToken(token, accountID)
 	return token, err
@@ -286,8 +289,8 @@ func (m *Manager) getMicrosoftGraphTokenForAccount(ctx context.Context, accountI
 // valid; otherwise the refresh token is redeemed for one, and a rotated
 // refresh token is kept.
 func (m *Manager) microsoftToken(ctx context.Context, accountID, label string, cached bool, scopes ...string) (string, error) {
-	var accountProvider string
-	if err := m.db.Read().QueryRowContext(ctx, `SELECT provider FROM accounts WHERE id = ?`, accountID).Scan(&accountProvider); err != nil {
+	var accountProvider, subject string
+	if err := m.db.Read().QueryRowContext(ctx, `SELECT provider,coalesce(provider_account_id,'') FROM accounts WHERE id = ?`, accountID).Scan(&accountProvider, &subject); err != nil {
 		return "", fmt.Errorf("query account oauth identity: %w", err)
 	}
 	if accountProvider != providers.ProviderOutlook {
@@ -297,7 +300,13 @@ func (m *Manager) microsoftToken(ctx context.Context, accountID, label string, c
 	if err != nil {
 		return "", err
 	}
-	if cached && record.AccessToken != "" && recordHasScopes(record.Scopes, scopes...) && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) {
+	if label == "mail" && sharedMailEnabled(record.Scopes) {
+		if subject == "" || subject != record.ProviderAccountID {
+			return "", ErrMailboxAuthorizationChanged
+		}
+		scopes = withSharedMailScopes(scopes, true)
+	}
+	if cached && record.AccessToken != "" && ownedGraphHasScopes(record.Scopes, scopes...) && record.ExpiresAt.Valid && record.ExpiresAt.Time.After(time.Now().Add(5*time.Minute)) {
 		return record.AccessToken, nil
 	}
 	if strings.TrimSpace(record.RefreshToken) == "" {
@@ -307,7 +316,7 @@ func (m *Manager) microsoftToken(ctx context.Context, accountID, label string, c
 	if err != nil {
 		return "", err
 	}
-	token, err := refreshTokenForScopes(ctx, cfg, record.RefreshToken, scopes)
+	token, err := refreshMicrosoftMail(ctx, cfg, record.RefreshToken, scopes)
 	if err != nil {
 		return "", fmt.Errorf("refresh microsoft %s token: %w", label, err)
 	}
@@ -317,6 +326,11 @@ func (m *Manager) microsoftToken(ctx context.Context, accountID, label string, c
 	if strings.TrimSpace(token.RefreshToken) != "" && token.RefreshToken != record.RefreshToken {
 		if err := m.storeOAuthRefreshToken(ctx, record.ID, token.RefreshToken); err != nil {
 			return "", fmt.Errorf("store microsoft %s refresh token: %w", label, err)
+		}
+	}
+	if lostSharedMailGrant(scopes, token) {
+		if _, err := m.db.Write().ExecContext(ctx, `UPDATE oauth_accounts SET scopes=? WHERE id=? AND account_id=? AND scopes=?`, MicrosoftGrantScopes(record.Scopes, false), record.ID, accountID, record.Scopes); err != nil {
+			return "", fmt.Errorf("record withdrawn Microsoft shared mail access: %w", err)
 		}
 	}
 	return token.AccessToken, nil
@@ -556,7 +570,7 @@ func (m *Manager) storeOAuthAccessToken(ctx context.Context, oauthAccountID stri
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(scopes) == "" {
+	if strings.TrimSpace(scopes) == "" || credential.Provider == providers.OAuthMicrosoft {
 		var existingScopes string
 		err := m.db.Read().QueryRowContext(ctx,
 			`SELECT scopes FROM oauth_accounts WHERE id = ? AND account_id = ?`, oauthAccountID, credential.AccountID,
@@ -564,8 +578,10 @@ func (m *Manager) storeOAuthAccessToken(ctx context.Context, oauthAccountID stri
 		if err != nil && err != sql.ErrNoRows {
 			return fmt.Errorf("load mailbox OAuth scopes: %w", err)
 		}
-		if err == nil {
+		if strings.TrimSpace(scopes) == "" {
 			scopes = existingScopes
+		} else {
+			scopes = MicrosoftGrantScopes(scopes, sharedMailEnabled(existingScopes))
 		}
 	}
 	accessCiphertext, err := m.encryptOAuthToken(credential, "access", token.AccessToken)

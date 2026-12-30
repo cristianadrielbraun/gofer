@@ -14,6 +14,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providerquota"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/retry"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -22,8 +23,9 @@ import (
 // activity guard and global session bound. It shares that session's identity,
 // credentials, cancellation and durable cooldown; it holds no database lease.
 type UserProviderMail struct {
-	scope    *userIMAPScope
-	lifetime context.Context
+	scope        *userIMAPScope
+	draftMailbox string
+	lifetime     context.Context
 }
 
 type UserProviderSendResult struct {
@@ -57,11 +59,24 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 	scope := p.scope
 	o := NewSyncOrchestrator(nil, nil, nil, scope.tokens)
 	o.imapScope = scope
-	var token string
+	var token, mailbox string
 	var err error
 	if scope.config.Provider == "outlook" {
-		if result, done := p.sendOutlookSMTP(ctx, o, from, recipients, mime); done {
+		if err := scope.call(ctx, func(db *storage.DB) error {
+			var err error
+			mailbox, err = db.OutlookDeliveryMailbox(ctx, scope.id, from, mime)
+			return err
+		}); err != nil {
+			result.Error = err
+			if errors.Is(err, storage.ErrOutlookLookup) {
+				result.Error, result.Retryable = storage.ErrOutlookLookup, true
+			}
 			return result
+		}
+		if mailbox == "" {
+			if result, done := p.sendOutlookSMTP(ctx, o, from, recipients, mime); done {
+				return result
+			}
 		}
 		graph, ok := scope.tokens.(graphMailTokenProvider)
 		if !ok {
@@ -102,7 +117,7 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 		return result
 	}
 	if scope.config.Provider == "outlook" {
-		endpoint, contentType = outlookGraphBaseURL+"/me/sendMail", "text/plain"
+		endpoint, contentType = outlookGraphBaseURL+providers.GraphRoot(mailbox)+"/sendMail", "text/plain"
 		body = []byte(base64.StdEncoding.EncodeToString(mime))
 	}
 	var response struct {
@@ -118,9 +133,15 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 		if scope.config.Provider == "outlook" {
 			headers = outlookImmutableIDHeaders()
 		}
+		if mailbox != "" && !sharedGraphEnabled(ctx, scope.tokens, scope.id) {
+			return errSharedGraphAccess
+		}
 		attempted = true
 		token = access
 		accepted, wireErr = providerMailRaw(ctx, http.MethodPost, endpoint, access, contentType, headers, body, &response)
+		if mailbox != "" {
+			return outlookDelegatedError(wireErr)
+		}
 		return wireErr
 	}
 	err = o.outlookRequest(ctx, token, deliver)
@@ -136,7 +157,7 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 	if accepted {
 		// A success status confirms acceptance even if the optional identity body
 		// is missing or corrupt. Recover its ID during Sent reconciliation.
-		result.Outcome, result.MessageID = models.SendSuccess, strings.TrimSpace(response.ID)
+		result.Outcome, result.MessageID = models.SendSuccess, providers.GraphID(mailbox, strings.TrimSpace(response.ID))
 		if scope.config.Provider == "gmail" {
 			if result.FromWarning = gmailSentFromWarning(ctx, token, result.MessageID, mime); result.FromWarning != "" {
 				// The alias is likely gone from Gmail: take it out of the From menu.
@@ -148,6 +169,9 @@ func (p *UserProviderMail) Send(ctx context.Context, from string, recipients []s
 		return result
 	}
 	result.Error = err
+	if errors.Is(err, errSharedGraphAccess) {
+		return result
+	}
 	if !attempted {
 		result.Retryable = true
 		return result

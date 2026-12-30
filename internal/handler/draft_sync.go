@@ -2,8 +2,11 @@ package handler
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -62,6 +65,139 @@ func (h *Handler) queueIMAPDraftDelete(ctx context.Context, accountID, draftKey 
 		h.signalOutgoingWorker()
 	}
 	return err
+}
+
+// An Outlook draft that Gofer replaced, sent or discarded, or whose From moved
+// it to another mailbox, is removed from Outlook. Left there, it shows up as an
+// old copy, so a removal that fails is tried again for a week.
+const (
+	outlookDraftLeftoverRetry  = 15 * time.Minute
+	outlookDraftLeftoverGiveUp = 7 * 24 * time.Hour
+)
+
+// retireOutlookDraft removes a draft Gofer is done with from Outlook, or
+// remembers it to try again later. An empty providerID is a draft that Outlook
+// never had. An account that is turned off or being deleted keeps its drafts.
+func (h *Handler) retireOutlookDraft(ctx context.Context, account, providerID string) {
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" || h.mailCredentials() == nil {
+		return
+	}
+	subject, err := h.db.OutlookDraftAccount(ctx, account)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Printf("outlook draft leftover account=%s: %v", account, err)
+		}
+		return
+	}
+	h.removeOutlookDraftLeftover(ctx, storage.OutlookDraftLeftover{
+		AccountID: account, ProviderMessageID: providerID, Subject: subject, Since: time.Now(),
+	})
+}
+
+// removeOutlookDraftLeftover tries to remove a draft left behind in Outlook and
+// says whether that is settled: it is gone, it may no longer be removed, or
+// Outlook refused for good. Any other failure is remembered to try again later.
+func (h *Handler) removeOutlookDraftLeftover(ctx context.Context, leftover storage.OutlookDraftLeftover) bool {
+	err := h.deleteOutlookDraft(ctx, &leftover)
+	if err == nil || outlookAPIStatus(err, http.StatusNotFound) {
+		return true
+	}
+	if outlookAPIStatus(err, http.StatusForbidden) {
+		log.Printf("outlook draft leftover account=%s: giving up: %v", leftover.AccountID, err)
+		return true
+	}
+	log.Printf("outlook draft leftover account=%s: %v; trying again later", leftover.AccountID, err)
+	leftover.RetryAt = time.Now().Add(outlookDraftLeftoverRetry)
+	if err := h.db.SaveOutlookDraftLeftover(ctx, leftover); err != nil {
+		log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+	}
+	return false
+}
+
+// deleteOutlookDraft deletes a draft left behind in Outlook. It leaves alone
+// one that may no longer be removed, one that was sent from Outlook meanwhile,
+// which keeps its ID, and, on a later try, one that was edited there since it
+// was left behind. It notes in leftover which version of the draft it tried to
+// delete, for that later try to compare.
+func (h *Handler) deleteOutlookDraft(ctx context.Context, leftover *storage.OutlookDraftLeftover) error {
+	if !h.outlookDraftRemovable(ctx, *leftover) {
+		return nil
+	}
+	box, _ := providers.GraphObject(leftover.ProviderMessageID)
+	token, err := h.outlookMailboxToken(ctx, leftover.AccountID, box)
+	if err != nil {
+		return err
+	}
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(leftover.ProviderMessageID)
+	var current struct {
+		IsDraft   bool      `json:"isDraft"`
+		ChangeKey string    `json:"changeKey"`
+		Modified  time.Time `json:"lastModifiedDateTime"`
+	}
+	if err := h.doOutlookJSON(ctx, http.MethodGet, endpoint+"?$select=isDraft,changeKey,lastModifiedDateTime", token, nil, &current); err != nil {
+		return err
+	}
+	if !current.IsDraft {
+		return nil
+	}
+	if leftover.ChangeKey != "" {
+		if current.ChangeKey != leftover.ChangeKey {
+			return nil
+		}
+	} else if !leftover.RetryAt.IsZero() && current.Modified.After(leftover.Since) {
+		// No try has read the draft yet, so only the time tells. When
+		// Outlook's clock is ahead of Gofer's, this can keep an old copy
+		// nobody edited, which is better than deleting somebody's edit.
+		return nil
+	}
+	leftover.ChangeKey = current.ChangeKey
+	// The mailbox may have been turned off while Outlook answered.
+	if !h.outlookDraftRemovable(ctx, *leftover) {
+		return nil
+	}
+	return h.doOutlookJSON(ctx, http.MethodDelete, endpoint, token, nil, nil)
+}
+
+// outlookDraftRemovable says whether a draft left behind may still be removed:
+// not for longer than a week, only while the account is signed in to the same
+// Microsoft account, and in a shared mailbox only while that is turned on and
+// Microsoft still allows it.
+func (h *Handler) outlookDraftRemovable(ctx context.Context, leftover storage.OutlookDraftLeftover) bool {
+	if time.Since(leftover.Since) >= outlookDraftLeftoverGiveUp || h.mailCredentials() == nil {
+		return false
+	}
+	subject, err := h.db.OutlookDraftAccount(ctx, leftover.AccountID)
+	if err != nil || subject != leftover.Subject {
+		return false
+	}
+	box, _ := providers.GraphObject(leftover.ProviderMessageID)
+	if box == "" {
+		return true
+	}
+	active, err := h.db.OutlookSenderMailbox(ctx, leftover.AccountID, box)
+	return err == nil && box == active && h.mailCredentials().MicrosoftSharedEnabled(ctx, leftover.AccountID)
+}
+
+func (h *Handler) runDueOutlookDraftLeftovers(ctx context.Context) {
+	leftovers, err := h.db.DueOutlookDraftLeftovers(ctx, time.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("outlook draft leftovers: %v", err)
+		}
+		return
+	}
+	for _, leftover := range leftovers {
+		if ctx.Err() != nil {
+			return
+		}
+		if !h.removeOutlookDraftLeftover(ctx, leftover) {
+			continue
+		}
+		if err := h.db.ForgetOutlookDraftLeftover(ctx, leftover.AccountID, leftover.ProviderMessageID); err != nil {
+			log.Printf("outlook draft leftover account=%s: %v", leftover.AccountID, err)
+		}
+	}
 }
 
 func (h *Handler) runDueIMAPDraftOperations(ctx context.Context) {

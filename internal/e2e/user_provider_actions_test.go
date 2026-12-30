@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,6 +38,7 @@ type providerActionAPI struct {
 	rejectOld, throttle, missing   bool
 	lookupCount                    int
 	lookupCopies                   []map[string]string // what a Message-ID lookup finds, instead of lookupCount copies of m1
+	sharedCopies                   []map[string]string // what the same lookup finds in the shared mailbox sales@example.com
 	labels                         map[string]map[string]string
 	appliedLabels                  map[string]map[string]bool
 	badLabelCreate                 bool
@@ -145,7 +147,7 @@ func (a *providerActionAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case r.Method == "POST" && (r.URL.Path == "/users/me/messages/send" || r.URL.Path == "/me/sendMail"):
+	case r.Method == "POST" && (r.URL.Path == "/users/me/messages/send" || r.URL.Path == "/me/sendMail" || r.URL.Path == "/users/sales@example.com/sendMail"):
 		if a.sendStatus != 0 {
 			http.Error(w, "synthetic send rejection", a.sendStatus)
 			return
@@ -223,6 +225,8 @@ func (a *providerActionAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": "same-label-id", "name": name, "displayName": name})
 	case r.Method == "DELETE":
 		w.WriteHeader(204)
+	case r.Method == "GET" && r.URL.Path == "/users/sales@example.com/messages":
+		_ = json.NewEncoder(w).Encode(map[string]any{"value": a.sharedCopies})
 	case r.Method == "GET" && (r.URL.Path == "/me/messages" || r.URL.Path == "/users/me/messages"):
 		items := []map[string]string{}
 		for i := 0; i < a.lookupCount; i++ {
@@ -924,6 +928,92 @@ func TestUserProviderActionsUnnamedSentCopy(t *testing.T) {
 				}
 				if !tc.want && (calls["m-sent"] != 0 || status != storage.MessageMutationFailed) {
 					t.Fatalf("Sent copy changed %d times, status %q; want the change to wait", calls["m-sent"], status)
+				}
+			})
+		}
+	}
+}
+
+// Mail sent from a shared mailbox can also be in that mailbox's Inbox and in
+// the account's own. Until Outlook names its Sent copy, a change to that copy
+// looks it up in the shared mailbox, and waits while it isn't there yet.
+func TestUserOutlookSharedUnnamedSentCopy(t *testing.T) {
+	const box = "sales@example.com"
+	received := map[string]string{"id": "s-received", "internetMessageId": "<alice@provider.test>", "parentFolderId": "INBOX"}
+	sent := map[string]string{"id": "s-sent", "internetMessageId": "<alice@provider.test>", "parentFolderId": "SENT"}
+	for _, tc := range []struct {
+		name  string
+		found []map[string]string
+		want  bool
+	}{
+		{"both in the shared mailbox", []map[string]string{received, sent}, true},
+		{"only the received one so far", []map[string]string{received}, false},
+	} {
+		for _, action := range []string{"delete", "move"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				f, api := newProviderActionFixture(t, "outlook")
+				api.sharedCopies = tc.found
+				ctx, id := t.Context(), f.accounts["alice"].ID
+				expires := time.Now().Add(time.Hour)
+				scopes := mailauth.MicrosoftGrantScopes(userOutlookHTTPScopes+" Mail.ReadWrite.Shared Mail.Send.Shared", true)
+				if err := f.credentials.UpsertForUser(ctx, "alice", id, "microsoft", "same-subject", "alice-access", "alice-refresh", "Bearer", &expires, scopes); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+					// Only an account that syncs mail can add a mailbox.
+					if _, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled=1 WHERE id=?`, id); err != nil {
+						return err
+					}
+					if err := db.AddOutlookMailbox(ctx, id, "same-subject", box); err != nil {
+						return err
+					}
+					if _, err := db.Write().Exec(`UPDATE accounts SET email_sync_enabled=0 WHERE id=?`, id); err != nil {
+						return err
+					}
+					var folders []storage.UpsertFolderInput
+					for remote, role := range map[string]string{"INBOX": "inbox", "SENT": "sent", "TRASH": "trash"} {
+						folders = append(folders, storage.UpsertFolderInput{ID: "sales-" + role, AccountID: id, RemoteID: box + "/" + remote, ProviderRemoteID: providers.GraphID(box, remote), Name: remote, Role: "custom", SharedMailbox: box, SharedRole: role, Selectable: true})
+					}
+					if err := db.UpsertFolders(ctx, folders); err != nil {
+						return err
+					}
+					if _, err := db.Write().Exec(`INSERT INTO messages(id,account_id,internet_message_id,graph_mailbox,thread_id,subject,from_email) VALUES(2,?,'<alice@provider.test>',?,'shared-thread','private',?)`, id, box, box); err != nil {
+						return err
+					}
+					if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id,folder_id,is_read,is_deleted,remote_message_id) VALUES(2,'sales-inbox',0,0,?)`, providers.GraphID(box, "s-received")); err != nil {
+						return err
+					}
+					if _, err := db.Write().Exec(`INSERT INTO message_folder_state(message_id,folder_id,is_read,is_deleted) VALUES(2,'sales-sent',1,0)`); err != nil {
+						return err
+					}
+					if action == "move" {
+						return db.MoveMessageAndQueue(ctx, 2, "sales-sent", "sales-trash")
+					}
+					return db.PermanentlyDeleteMessageAndQueue(ctx, 2, "sales-sent")
+				}); err != nil {
+					t.Fatal(err)
+				}
+				_ = f.imap.Sync(ctx, "alice", id)
+				var status, failure string
+				waitUserIMAP(t, func() bool {
+					_ = f.routing.WithUser(ctx, "alice", func(db *storage.DB) error {
+						return db.Read().QueryRow(`SELECT status,last_error FROM message_mutations`).Scan(&status, &failure)
+					})
+					return status == storage.MessageMutationApplied || status == storage.MessageMutationFailed
+				})
+				api.mu.Lock()
+				defer api.mu.Unlock()
+				changed := map[string]int{}
+				for _, path := range []string{"/me/messages/m1", "/users/" + box + "/messages/s-received", "/users/" + box + "/messages/s-sent"} {
+					changed[path] = api.calls["alice|DELETE|"+path] + api.batched["alice|DELETE|"+path] + api.calls["alice|POST|"+path+"/move"]
+				}
+				want := map[string]int{"/me/messages/m1": 0, "/users/" + box + "/messages/s-received": 0, "/users/" + box + "/messages/s-sent": 0}
+				wantStatus := storage.MessageMutationFailed
+				if tc.want {
+					want["/users/"+box+"/messages/s-sent"], wantStatus = 1, storage.MessageMutationApplied
+				}
+				if !maps.Equal(changed, want) || status != wantStatus {
+					t.Fatalf("changes on Outlook = %v, status %q %q; want %v, %q", changed, status, failure, want, wantStatus)
 				}
 			})
 		}

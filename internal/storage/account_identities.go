@@ -358,15 +358,30 @@ func (db *DB) DeleteAccountIdentityGuarded(ctx context.Context, userID, accountI
 			return err
 		}
 	}
-	var source string
+	var source, provider string
 	err = tx.QueryRowContext(ctx, `
-		SELECT i.source FROM account_identities i JOIN accounts a ON a.id = i.account_id
-		WHERE a.user_id = ? AND a.id = ? AND i.id = ?`, userID, accountID, identityID).Scan(&source)
+		SELECT i.source, a.provider FROM account_identities i JOIN accounts a ON a.id = i.account_id
+		WHERE a.user_id = ? AND a.id = ? AND i.id = ?`, userID, accountID, identityID).Scan(&source, &provider)
 	if err != nil {
 		return err
 	}
 	if source == models.IdentitySourceProvider {
 		return ErrProviderIdentity
+	}
+	if provider == providers.ProviderOutlook {
+		// A hand-made From address has no link yet. Remember its removal
+		// too, so a later opt-in cannot regenerate it on the next sync.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO shared_mailbox_identities(identity_id,account_id,mailbox_email,state)
+			SELECT i.id,i.account_id,sm.email,'deleted' FROM account_identities i
+			JOIN shared_mailboxes sm ON sm.account_id=i.account_id AND sm.email=i.email COLLATE NOCASE
+			WHERE i.id=? AND i.account_id=?
+			ON CONFLICT DO NOTHING`, identityID, accountID); err != nil {
+			return fmt.Errorf("remember removed Outlook sender: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE shared_mailbox_identities SET state='deleted',updated_at=CURRENT_TIMESTAMP
+			WHERE identity_id=? AND account_id=? AND state<>'deleted'`, identityID, accountID); err != nil {
+			return fmt.Errorf("mark Outlook sender deleted: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM account_identities WHERE id = ? AND account_id = ?`, identityID, accountID); err != nil {
 		return err

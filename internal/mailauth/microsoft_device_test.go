@@ -120,7 +120,7 @@ func TestMicrosoftDeviceSignInWaitsThenReturnsGrant(t *testing.T) {
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
 
-	signIn, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false)
+	signIn, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", MicrosoftMailAccess{})
 	if err != nil {
 		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
 	}
@@ -172,7 +172,7 @@ func TestMicrosoftDeviceSignInAsksForOneServiceOnly(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 
-	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", false); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", MicrosoftMailAccess{}); err != nil {
 		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
 	}
 	for _, scope := range strings.Fields(server.scope) {
@@ -192,7 +192,7 @@ func TestMicrosoftDeviceSignInAsksForOneServiceOnly(t *testing.T) {
 func TestMicrosoftDeviceSignInAsksForSMTPWhenAllowed(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
-	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", true); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", MicrosoftMailAccess{SMTP: true}); err != nil {
 		t.Fatalf("StartMicrosoftDeviceSignIn() error = %v", err)
 	}
 	scopes := strings.Fields(server.scope)
@@ -205,7 +205,7 @@ func TestMicrosoftDeviceSignInBelongsToItsSession(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
-	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", MicrosoftMailAccess{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.MicrosoftDeviceSignIn(ctx, "state", "bob", "session"); !errors.Is(err, ErrAccountOAuthFlowUserMismatch) {
@@ -226,7 +226,7 @@ func TestMicrosoftDeviceSignInEndsWhenDeclined(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "authorization_declined")
 	m := newMicrosoftDeviceService(server)
 	ctx := context.Background()
-	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", false); err != nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(ctx, "state", "alice", "session", MicrosoftMailAccess{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.PollMicrosoftDeviceSignIn(ctx, "state", "alice", "session"); !errors.Is(err, ErrMicrosoftDeviceDeclined) {
@@ -241,7 +241,7 @@ func TestMicrosoftDeviceSignInRequiresDeviceMode(t *testing.T) {
 	server := newMicrosoftDeviceServer(t, "success")
 	m := newMicrosoftDeviceService(server)
 	m.config.MicrosoftDeviceCode = false
-	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", false); err == nil {
+	if _, err := m.StartMicrosoftDeviceSignIn(context.Background(), "state", "alice", "session", MicrosoftMailAccess{}); err == nil {
 		t.Fatal("redirect configuration started a device sign-in")
 	}
 }

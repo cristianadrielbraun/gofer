@@ -126,7 +126,8 @@ func (q *userMailDelivery) Run(ctx context.Context, owner, id string, providerMa
 
 func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 	var claimed []storage.OutgoingSend
-	var calendarReply, mailboxOff bool
+	var calendarReply bool
+	var refusal string
 	if err := s.call(ctx, func(db *storage.DB) error {
 		var err error
 		claimed, err = db.ClaimDueOutgoingSendsForAccount(ctx, s.id, time.Now(), 1)
@@ -134,11 +135,31 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 			// A message scheduled, or held for undo, from a shared mailbox
 			// that was turned off since isn't sent from it either. It stays
 			// failed, to be retried once the mailbox is on again.
-			if mailboxOff, err = db.SharedMailboxOff(ctx, s.id, claimed[0].EnvelopeFrom); err != nil || mailboxOff {
-				if err == nil {
-					err = db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, errComposeSharedMailboxOff.Error())
+			if off, err := db.SharedMailboxOff(ctx, s.id, claimed[0].EnvelopeFrom); err != nil {
+				if s.cfg.Provider == providers.ProviderOutlook {
+					return fmt.Errorf("%w: %w", storage.ErrOutlookLookup, err)
 				}
 				return err
+			} else if off {
+				refusal = errComposeSharedMailboxOff.Error()
+				return db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, refusal)
+			}
+			if s.cfg.Provider == providers.ProviderOutlook && claimed[0].Transport == storage.OutgoingTransportSMTP {
+				var snapshot outgoingMessageSnapshot
+				check := json.Unmarshal(claimed[0].MessageJSON, &snapshot)
+				if check == nil {
+					check = checkOutlookIdentitySMTP(ctx, db, claimed[0], snapshot)
+				}
+				if errors.Is(check, storage.ErrOutlookLookup) {
+					return check
+				}
+				if check != nil {
+					refusal = "conflicting Outlook senders"
+					if errors.Is(check, storage.ErrOutlookConsent) || errors.Is(check, storage.ErrOutlookUnavailable) {
+						refusal = check.Error()
+					}
+					return db.FinishOutgoingSendWithError(ctx, claimed[0].ID, storage.OutgoingSendFailed, refusal)
+				}
 			}
 			_, replyErr := db.CalendarReplyForSend(ctx, claimed[0].ID)
 			calendarReply = replyErr == nil
@@ -148,14 +169,23 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 		}
 		return err
 	}); err != nil {
+		if len(claimed) > 0 && errors.Is(err, storage.ErrOutlookLookup) {
+			send := claimed[0]
+			return false, s.call(ctx, func(db *storage.DB) error {
+				if send.AttemptCount >= outgoingSendMaxAttempts {
+					return db.FinishOutgoingSendWithError(ctx, send.ID, storage.OutgoingSendFailed, storage.ErrOutlookLookup.Error())
+				}
+				return db.FinishOutgoingSendWithRetry(ctx, send.ID, storage.ErrOutlookLookup.Error(), time.Now().Add(outgoingSendRetryDelayWithJitter(send.AttemptCount, s.runner.h.outgoingRandomValue())))
+			})
+		}
 		return false, err
 	}
 	if len(claimed) == 0 {
 		return false, nil
 	}
 	send := claimed[0]
-	if mailboxOff {
-		s.runner.h.userIMAP.Events().Publish(mail.Event{Type: mail.EventSendResult, UserID: s.owner, AccountID: s.id, Status: storage.OutgoingSendFailed, Error: errComposeSharedMailboxOff.Error(), Payload: map[string]any{"send_id": send.ID}})
+	if refusal != "" {
+		s.runner.h.userIMAP.Events().Publish(mail.Event{Type: mail.EventSendResult, UserID: s.owner, AccountID: s.id, Status: storage.OutgoingSendFailed, Error: refusal, Payload: map[string]any{"send_id": send.ID}})
 		return true, nil
 	}
 	if calendarReply {
@@ -506,7 +536,7 @@ func (s *userMailDeliveryScope) cacheSent(ctx context.Context, send storage.Outg
 			return err
 		}
 		var err error
-		id, err = db.GetMessageLocalIDByInternetIDInternal(ctx, s.id, msg.MessageID)
+		id, err = db.SentMessageID(ctx, s.id, msg.MessageID, folder)
 		return err
 	})
 	if err != nil {

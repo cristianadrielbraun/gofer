@@ -6,12 +6,14 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/imap"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -156,6 +158,12 @@ func (o *SyncOrchestrator) backfillOutlookMessageSizes(ctx context.Context, acco
 	if err != nil {
 		return
 	}
+	if !sharedGraphEnabled(ctx, o.tokenProvider, accountID) {
+		ids = slices.DeleteFunc(ids, func(id string) bool {
+			box, _ := providers.GraphObject(id)
+			return box != ""
+		})
+	}
 	sizes := make(map[string]int64, len(ids))
 	for start := 0; start < len(ids); start += outlookSizeBatchSize {
 		chunk := ids[start:min(start+outlookSizeBatchSize, len(ids))]
@@ -177,7 +185,7 @@ func fetchOutlookMessageSizes(ctx context.Context, token string, ids []string, s
 		requests = append(requests, providerBatchRequest{
 			ID:      strconv.Itoa(i),
 			Method:  http.MethodGet,
-			URL:     "/me/messages/" + url.PathEscape(id) + query,
+			URL:     providers.GraphMessagePath(id) + query,
 			Headers: outlookImmutableIDHeaders(),
 		})
 	}
@@ -188,6 +196,10 @@ func fetchOutlookMessageSizes(ctx context.Context, token string, ids []string, s
 	for _, response := range envelope.Responses {
 		i, err := strconv.Atoi(response.ID)
 		if err != nil || i < 0 || i >= len(ids) {
+			continue
+		}
+		// A denied shared copy must not pause size lookups for the account.
+		if box, _ := providers.GraphObject(ids[i]); box != "" && response.Status == http.StatusForbidden {
 			continue
 		}
 		if response.Status == http.StatusNotFound {

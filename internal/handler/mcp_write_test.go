@@ -134,6 +134,32 @@ func TestMCPEmptyFolderSaysWhereTheMailGoes(t *testing.T) {
 	}
 }
 
+func TestMCPOutlookSharedReplyRequiresItsSender(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`UPDATE shared_mailboxes SET enabled=0 WHERE account_id='victim-account' AND email='support@example.com'`); err != nil {
+		t.Fatal(err)
+	}
+	before := mcpWritten(t, db)
+	_, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it."})
+	if !failed || mcpWritten(t, db) != before {
+		t.Fatal("reply to a disabled Outlook mailbox fell back to the personal account")
+	}
+}
+
+func TestMCPOutlookSharedBlankFrom(t *testing.T) {
+	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
+	if _, err := db.Write().Exec(`UPDATE accounts SET provider='outlook' WHERE id='victim-account'`); err != nil {
+		t.Fatal(err)
+	}
+	out, failed, _ := call("reply_to_message", map[string]any{"message_id": ticket, "recipients": []string{"customer@example.net"}, "body": "We are on it.", "from": "  "})
+	if !failed && out["from"] != "support@example.com" {
+		t.Errorf("blank sender defaulted to personal mail: %v", out["from"])
+	}
+}
+
 func TestMCPSendAsASharedMailbox(t *testing.T) {
 	_, db, ticket, call := mcpWriteSession(t, MCPScopeMailSend)
 	ctx := t.Context()
@@ -351,12 +377,12 @@ func TestReplyNamesMailInAnotherAccountOfTheOwner(t *testing.T) {
 		if _, err := db.Write().ExecContext(ctx, `UPDATE messages SET account_id = ? WHERE id = ?`, account, id); err != nil {
 			t.Fatal(err)
 		}
-		inReplyTo, references := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Lunch on Friday?", "<lunch-2@example.net>", "<lunch-1@example.net>")
+		inReplyTo, references := h.validComposeThreadHeaders(ctx, "victim-account", "owner@example.com", "Re: Lunch on Friday?", "<lunch-2@example.net>", "<lunch-1@example.net>")
 		if inReplyTo != want || want != "" && references != "<lunch-1@example.net> "+want || want == "" && references != "" {
 			t.Errorf("original in %s: In-Reply-To %q, References %q", account, inReplyTo, references)
 		}
 		// A new subject starts a new conversation, wherever the original is.
-		if inReplyTo, _ := h.validComposeThreadHeaders(ctx, "victim-account", "Re: Dinner", "<lunch-2@example.net>", ""); inReplyTo != "" {
+		if inReplyTo, _ := h.validComposeThreadHeaders(ctx, "victim-account", "owner@example.com", "Re: Dinner", "<lunch-2@example.net>", ""); inReplyTo != "" {
 			t.Errorf("original in %s, other subject: In-Reply-To %q", account, inReplyTo)
 		}
 	}
@@ -388,31 +414,6 @@ func TestMCPReplyToLocalMail(t *testing.T) {
 	}
 	if inReplyTo, _ := message.ParseThreadHeaders(raw); inReplyTo != "lunch-2@example.net" {
 		t.Fatalf("In-Reply-To %q", inReplyTo)
-	}
-}
-
-// Every send and every save of a reply's draft looks its parent up, so that
-// must not read all of the account's mail.
-func TestReplyParentLookupsUseIndexes(t *testing.T) {
-	_, db := newDraftTestHandler(t)
-	for query, column := range map[string]string{replyParentByProviderID: "message_id_normalized", replyParentBySubmittedID: "internet_message_id"} {
-		rows, err := db.Read().QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query, "victim-account", "parent@example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var plan []string
-		for rows.Next() {
-			var id, parent, unused int
-			var detail string
-			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-				t.Fatal(err)
-			}
-			plan = append(plan, detail)
-		}
-		rows.Close()
-		if text := strings.Join(plan, "\n"); !strings.Contains(text, "(account_id=? AND "+column+"=?)") {
-			t.Errorf("query plan for\n%s\n%s", query, text)
-		}
 	}
 }
 

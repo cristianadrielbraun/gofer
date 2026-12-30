@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -21,7 +22,7 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 	if m.AccountID != scope.id || info.AccountID != scope.id || m.ProviderType != provider || info.AccountProvider != provider {
 		return errors.New("queued mutation account or provider changed")
 	}
-	request, err := userProviderMutationRequest(ctx, scope)
+	request, err := userProviderMutationRequest(ctx, scope, info.GraphMailbox)
 	if err != nil {
 		return err
 	}
@@ -42,7 +43,7 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 	original := strings.TrimSpace(info.RemoteMessageID)
 	id := original
 	if id == "" {
-		id, err = resolveUserProviderMutationID(ctx, provider, info.InternetMessageID, sourceID, info.OtherCopyIDs, request)
+		id, err = resolveUserProviderMutationID(ctx, provider, info.GraphMailbox, info.InternetMessageID, sourceID, info.OtherCopyIDs, request)
 		if errors.Is(err, errProviderMutationGone) && m.Kind == storage.MessageMutationDelete {
 			return scope.call(ctx, func(db *storage.DB) error {
 				return db.CompleteProviderMutation(ctx, m, scope.config.ProviderAccountID, original, info.InternetMessageID, "", "", true)
@@ -60,7 +61,7 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 	case storage.MessageMutationDelete:
 		endpoint := gmailAPIBaseURL + "/users/me/messages/" + url.PathEscape(id)
 		if provider == "outlook" {
-			endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(id)
+			endpoint = outlookGraphBaseURL + providers.GraphMessagePath(id)
 		}
 		err = request(http.MethodDelete, endpoint, nil, nil)
 		if status, ok := providerAPIStatus(err); ok && status == 404 {
@@ -84,6 +85,12 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 			if destinationID == "" {
 				return errors.New("Outlook move destination has no provider identity")
 			}
+			box, rawID := providers.GraphObject(id)
+			var destination string
+			destination, err = providers.GraphDestination(id, destinationID)
+			if err != nil {
+				return err
+			}
 			// Retry/finalization recovery checks the current parent before repeating a
 			// move. Immutable IDs remain stable, but older cached IDs may need lookup.
 			if m.AttemptCount > 1 {
@@ -91,20 +98,23 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 					ID     string `json:"id"`
 					Parent string `json:"parentFolderId"`
 				}
-				err = request(http.MethodGet, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id)+"?$select=id,parentFolderId", nil, &current)
-				if status, ok := providerAPIStatus(err); ok && status == 404 {
-					id, err = resolveUserProviderMutationID(ctx, provider, info.InternetMessageID, sourceID, info.OtherCopyIDs, request)
+				err = request(http.MethodGet, outlookGraphBaseURL+providers.GraphMessagePath(id)+"?$select=id,parentFolderId", nil, &current)
+				if status, ok := providerAPIStatus(err); box == "" && ok && status == 404 {
+					id, err = resolveUserProviderMutationID(ctx, provider, info.GraphMailbox, info.InternetMessageID, sourceID, info.OtherCopyIDs, request)
 					if err == nil {
-						err = request(http.MethodGet, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id)+"?$select=id,parentFolderId", nil, &current)
+						err = request(http.MethodGet, outlookGraphBaseURL+providers.GraphMessagePath(id)+"?$select=id,parentFolderId", nil, &current)
 					}
 				}
 				if err != nil {
 					return err
 				}
-				if current.ID == "" || current.ID != id {
+				if box == "" {
+					rawID = id
+				}
+				if current.ID == "" || current.ID != rawID {
 					return errors.New("Outlook move recovery returned a different message")
 				}
-				if current.Parent == destinationID {
+				if current.Parent == destination {
 					movedID = id
 					break
 				}
@@ -112,9 +122,9 @@ func (s *UserIMAP) applyProviderMutation(ctx context.Context, scope *userIMAPSco
 			var moved struct {
 				ID string `json:"id"`
 			}
-			err = request(http.MethodPost, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id)+"/move", map[string]string{"destinationId": destinationID}, &moved)
+			err = request(http.MethodPost, outlookGraphBaseURL+providers.GraphMessagePath(id)+"/move", map[string]string{"destinationId": destination}, &moved)
 			if err == nil {
-				movedID = strings.TrimSpace(moved.ID)
+				movedID = providers.GraphID(box, strings.TrimSpace(moved.ID))
 				if movedID == "" {
 					return errors.New("Outlook move returned no message identity")
 				}
@@ -161,7 +171,7 @@ func applyUserProviderFlag(provider string, m storage.MessageMutation, id string
 		}
 		payload = map[string]any{"flag": map[string]string{"flagStatus": status}}
 	}
-	return request(http.MethodPatch, outlookGraphBaseURL+"/me/messages/"+url.PathEscape(id), payload, nil)
+	return request(http.MethodPatch, outlookGraphBaseURL+providers.GraphMessagePath(id), payload, nil)
 }
 
 // applyUserProviderFolderCopies makes a change reach the further copies of
@@ -192,7 +202,7 @@ func applyUserProviderFolderCopies(ctx context.Context, scope *userIMAPScope, m 
 	for _, id := range info.FolderCopyIDs {
 		endpoint := gmailAPIBaseURL + "/users/me/messages/" + url.PathEscape(id)
 		if provider == "outlook" {
-			endpoint = outlookGraphBaseURL + "/me/messages/" + url.PathEscape(id)
+			endpoint = outlookGraphBaseURL + providers.GraphMessagePath(id)
 		}
 		var err error
 		switch {
@@ -205,7 +215,12 @@ func applyUserProviderFolderCopies(ctx context.Context, scope *userIMAPScope, m 
 		case provider == "gmail":
 			err = applyUserGmailMove(id, destinationID, role, sourceID, info.FolderRole, request)
 		default:
-			err = request(http.MethodPost, endpoint+"/move", map[string]string{"destinationId": destinationID}, nil)
+			var dest string
+			dest, err = providers.GraphDestination(id, destinationID)
+			if err != nil {
+				return err
+			}
+			err = request(http.MethodPost, endpoint+"/move", map[string]string{"destinationId": dest}, nil)
 		}
 		if status, ok := providerAPIStatus(err); ok && status == 404 {
 			err = nil
@@ -217,7 +232,7 @@ func applyUserProviderFolderCopies(ctx context.Context, scope *userIMAPScope, m 
 	return nil
 }
 
-func userProviderMutationRequest(ctx context.Context, scope *userIMAPScope) (userMutationRequest, error) {
+func userProviderMutationRequest(ctx context.Context, scope *userIMAPScope, box string) (userMutationRequest, error) {
 	provider := scope.config.Provider
 	o := NewSyncOrchestrator(nil, nil, nil, scope.tokens)
 	o.imapScope = scope
@@ -243,12 +258,19 @@ func userProviderMutationRequest(ctx context.Context, scope *userIMAPScope) (use
 		return o.outlookRequest(ctx, token, func(access string) error {
 			headers := map[string]string(nil)
 			if provider == "outlook" {
+				if box != "" && !sharedGraphEnabled(ctx, scope.tokens, scope.id) {
+					return errSharedGraphAccess
+				}
 				if err := validateUserGraphEndpoint(endpoint); err != nil {
 					return err
 				}
 				headers = outlookImmutableIDHeaders()
 			}
-			return providerJSON(ctx, method, endpoint, access, headers, body, out)
+			err := providerJSON(ctx, method, endpoint, access, headers, body, out)
+			if provider == "outlook" && box != "" {
+				return outlookDelegatedError(err)
+			}
+			return err
 		})
 	}
 	return request, nil
@@ -256,13 +278,14 @@ func userProviderMutationRequest(ctx context.Context, scope *userIMAPScope) (use
 
 type userMutationRequest func(string, string, any, any) error
 
-// resolveUserProviderMutationID looks a message up by its Message-ID. For a
+// resolveUserProviderMutationID looks a message up by its Message-ID, in the
+// shared mailbox outlookMailbox or, when that is empty, the account's own. For a
 // change to one copy, outlookFolderID is the Graph id of the folder the copy
 // is in and others are the ids of the message's other copies; both are empty
 // when any copy will do. An id no message has is errProviderMutationGone,
 // unless there are others: then Outlook has the message under another
 // Message-ID, as it does for a while with mail sent over SMTP.
-func resolveUserProviderMutationID(ctx context.Context, provider, internetID, outlookFolderID string, others []string, request userMutationRequest) (string, error) {
+func resolveUserProviderMutationID(ctx context.Context, provider, outlookMailbox, internetID, outlookFolderID string, others []string, request userMutationRequest) (string, error) {
 	if strings.TrimSpace(internetID) == "" {
 		return "", errors.New("provider message identity is unavailable")
 	}
@@ -291,7 +314,7 @@ func resolveUserProviderMutationID(ctx context.Context, provider, internetID, ou
 		}
 		return result.Messages[0].ID, nil
 	}
-	copies, err := FindOutlookCopies(ProviderRequest(request), outlookGraphBaseURL, internetID)
+	copies, err := FindOutlookCopies(ProviderRequest(request), outlookGraphBaseURL, outlookMailbox, internetID)
 	if err != nil {
 		return "", err
 	}

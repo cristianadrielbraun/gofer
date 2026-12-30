@@ -682,3 +682,42 @@ func TestUserOAuthKeepsTheWizardsSenderName(t *testing.T) {
 		})
 	}
 }
+
+// A reconnect that asks Microsoft for shared mail and comes back refused, as
+// every one does once an organization withdraws that permission, points to
+// signing in for personal mail only. Any other refusal keeps the usual message.
+func TestUserOAuthSharedMailRefusalPointsToPersonalSignIn(t *testing.T) {
+	f := newUserOAuthFixture(t, nil)
+	assertOAuthSuccess(t, f.callback("alice", "outlook", f.start(t, "alice", "outlook", "add"), "alice-grant"))
+	id := f.accounts(t, "alice")[0].ID
+	refused := func(shared string) string {
+		t.Helper()
+		path := "/api/accounts/oauth2/authorize"
+		form := url.Values{"provider": {"outlook"}, "email_address": {"shared@mail.test"}, "display_name": {"alice mailbox"}, "flow_action": {"reconnect"}, "account_id": {id}, "shared_mail": {shared}, auth.CSRFFormFieldName: {csrfProofForSession(t, f.h.auth, f.sessions["alice"].Token, path)}}
+		rec := httptest.NewRecorder()
+		f.h.auth.Middleware(http.HandlerFunc(f.h.handleUserAccountOAuthAuthorize)).ServeHTTP(rec, f.request("alice", "POST", path, form.Encode()))
+		location := mustOutsideAddress(t, rec)
+		rec = httptest.NewRecorder()
+		callback := "/auth/microsoft/mailbox/callback?state=" + url.QueryEscape(location.Query().Get("state")) + "&error=access_denied"
+		f.h.auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.h.handleUserAccountOAuthCallback(w, r, "outlook") })).ServeHTTP(rec, f.request("alice", "GET", callback, ""))
+		back, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return back.Query().Get("error")
+	}
+	if got := refused("true"); got != "oauth_no_code" {
+		t.Fatalf("first refusal offered a personal-only reconnect: %q", got)
+	}
+	expires := time.Now().Add(time.Hour)
+	scopes := mailauth.MicrosoftGrantScopes("https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite Mail.ReadWrite.Shared Mail.Send.Shared", true)
+	if err := f.h.userCredentials.UpsertForUser(t.Context(), "alice", id, "microsoft", "same-subject", "fake", "", "Bearer", &expires, scopes); err != nil {
+		t.Fatal(err)
+	}
+	if got := refused("true"); got != "outlook_shared_refused" {
+		t.Fatalf("shared sign-in refused: error=%q", got)
+	}
+	if got := refused("false"); got != "oauth_no_code" {
+		t.Fatalf("personal sign-in refused: error=%q", got)
+	}
+}

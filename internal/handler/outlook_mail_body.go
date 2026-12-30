@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
+	"github.com/cristianadrielbraun/gofer/internal/providers"
 )
 
 const outlookGraphMIMEFetchMaxBytes = message.MaxDownloadBytes
@@ -28,7 +28,7 @@ func (h *Handler) fetchOutlookGraphMessageMIME(ctx context.Context, messageID in
 }
 
 func (h *Handler) fetchOutlookGraphMessageMIMEByID(ctx context.Context, token, providerMessageID string) ([]byte, error) {
-	endpoint := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(providerMessageID) + "/$value"
+	endpoint := outlookGraphBaseURL + providers.GraphMessagePath(providerMessageID) + "/$value"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

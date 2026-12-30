@@ -98,6 +98,29 @@ func (w *outlookImportWriter) ensureFolder(ctx context.Context, name string) (st
 }
 
 func (w *outlookImportWriter) upload(ctx context.Context, folderID string, msg mailImportMessage) error {
+	box, raw := providers.GraphObject(folderID)
+	if raw == "" {
+		return errors.New("missing Outlook destination")
+	}
+	if box != "" {
+		if normalized, err := providers.OutlookSharedAddress(box, ""); err != nil || normalized != box || w.shared == nil {
+			return storage.ErrOutlookUnavailable
+		}
+		// Check again after each token refresh, including attachment uploads.
+		scoped := *w
+		token := w.token
+		scoped.token = func(ctx context.Context, refresh bool) (string, error) {
+			access, err := token(ctx, refresh)
+			if err != nil {
+				return "", err
+			}
+			if err := w.shared(ctx, box); err != nil {
+				return "", err
+			}
+			return access, nil
+		}
+		w = &scoped
+	}
 	payload, later, err := outlookMessageJSON(msg)
 	if err != nil {
 		return err
@@ -106,7 +129,7 @@ func (w *outlookImportWriter) upload(ctx context.Context, folderID string, msg m
 		ID      string `json:"id"`
 		IsDraft bool   `json:"isDraft"`
 	}
-	err = w.call(ctx, http.MethodPost, outlookGraphBaseURL+"/me/mailFolders/"+url.PathEscape(folderID)+"/messages", "application/json",
+	err = w.call(ctx, http.MethodPost, outlookGraphBaseURL+providers.GraphFolderPath(folderID)+"/messages", "application/json",
 		func() io.Reader { return bytes.NewReader(payload) }, &created)
 	if err != nil {
 		return err
@@ -114,7 +137,7 @@ func (w *outlookImportWriter) upload(ctx context.Context, folderID string, msg m
 	if created.ID == "" {
 		return errors.New("Outlook did not return the new message")
 	}
-	message := outlookGraphBaseURL + "/me/messages/" + url.PathEscape(created.ID)
+	message := outlookGraphBaseURL + providers.GraphRoot(box) + "/messages/" + url.PathEscape(created.ID)
 	remove := func() { _ = w.call(ctx, http.MethodDelete, message, "", func() io.Reader { return nil }, nil) }
 	if created.IsDraft {
 		remove()

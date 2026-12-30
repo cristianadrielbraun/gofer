@@ -104,7 +104,7 @@ func TestAccountWizardBandNamesEveryStep(t *testing.T) {
 		"edit iCloud":        {dialog: EditAccountDialog(iCloudEditData()), mail: 3, incoming: "1 | Mail sync | App-specific password"},
 		"edit JMAP":          {dialog: edit("jmap"), mail: 3, incoming: "1 | Server and login | JMAP"},
 		"edit Gmail":         {dialog: edit("gmail"), mail: 3, incoming: "1 | Mail sync | Gmail API"},
-		"edit Outlook":       {dialog: edit("outlook"), mail: 3, incoming: "1 | Mail sync | Microsoft Graph"},
+		"edit Outlook":       {dialog: edit("outlook"), mail: 3, incoming: "1 | Mail sync | Outlook"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := tc.ctx
