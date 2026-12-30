@@ -29,6 +29,7 @@ var mcpPinnedAnnotations = map[string]mcp.ToolAnnotations{
 	"list_messages":             {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"search_messages":           {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"read_message":              {ReadOnlyHint: true, OpenWorldHint: hintFalse},
+	"read_attachment":           {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"list_tags":                 {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"list_identities":           {ReadOnlyHint: true, OpenWorldHint: hintFalse},
 	"list_signatures":           {ReadOnlyHint: true, OpenWorldHint: hintFalse},

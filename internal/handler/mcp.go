@@ -216,6 +216,7 @@ func (h *Handler) newMCPServer() *mcp.Server {
 // mcpToolScopes, or tools/list never shows it.
 func (h *Handler) addMCPTools(server *mcp.Server) {
 	h.addMCPReadTools(server)
+	h.addMCPAttachmentTools(server)
 	h.addMCPMailWriteTools(server)
 	h.addMCPCalendarTools(server)
 	h.addMCPContactTools(server)

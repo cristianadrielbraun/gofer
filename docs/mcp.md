@@ -68,7 +68,7 @@ Each tool needs a scope, chosen when you allow a client or make a token:
 
 | Scope | Tools |
 | --- | --- |
-| Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
+| Read mail (`mail.read`) | `list_accounts`, `list_folders`, `get_keep_mail_locally`, `get_unread_summary`, `list_messages`, `search_messages`, `read_message`, `read_attachment`, `list_tags`, `list_identities`, `list_signatures`, `list_calendars` |
 | Organize mail (`mail.organize`) | `mark_messages` (read, unread, starred), `move_messages`, `archive_messages`, `mark_spam`, `tag_messages`, `delete_messages` (to Trash), `delete_messages_for_good` (from Trash), `mark_folder_read`, `empty_folder` (Trash for good, Spam to Trash) |
 | Send mail (`mail.send`) | `send_message` (now or later, with attachments), `save_draft`, `discard_draft`, `reply_to_message` (and reply-all), `forward_message`, `get_send_status` |
 | Read calendars (`calendar.read`) | `list_events` (between two days, up to a year), `read_event` (description, organizer, guests and their answers, meeting link) |
@@ -83,6 +83,12 @@ only on your own mail. Deleting for good, emptying Trash or Spam, deleting a
 folder, tag, event or contact and removing an account need `confirm: true`, so
 a client asks you first. Each call is logged with the token's name. A client is
 shown only the tools its token's scopes allow.
+
+`read_attachment` gives the file of an attachment that `read_message` lists, up
+to 25 MB, the most that can be attached to a message in Gofer. A file that isn't
+on Gofer's server yet is downloaded from the mail server first, as when you
+download it in Gofer. The file comes as an embedded resource whose address ends
+in its name.
 
 `delete_messages` moves mail to Trash and never deletes it for good. It moves
 every message of the call or none: when one is already in Trash, or its mailbox
