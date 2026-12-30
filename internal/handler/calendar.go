@@ -250,7 +250,7 @@ func calendarViewEvent(ctx context.Context, event storage.CalendarEvent) views.C
 		SourceColor:    event.SourceColor,
 		Summary:        event.Summary,
 		Location:       event.Location,
-		Meeting:        calendarMeetingLabel(ctx, event),
+		Meeting:        calendarMeetingLabel(event),
 		Status:         event.Status,
 		ResponseStatus: response,
 		AllDay:         event.AllDay,
@@ -343,13 +343,9 @@ func viewsCalendarLocation(uiSettings map[string]string) *time.Location {
 	return time.Local
 }
 
-func calendarMeetingLabel(ctx context.Context, event storage.CalendarEvent) string {
-	joinURL := calendar.MeetingJoinURL(string(calendarOutlookCachedMeetingJSON(event)))
-	switch {
-	case calendar.TeamsJoinURL(joinURL) != "":
-		return i18n.T(ctx, "server.calendar.teams_meeting")
-	case calendar.GoogleMeetJoinURL(joinURL) != "":
-		return i18n.T(ctx, "calendar.meet.title")
-	}
-	return ""
+// calendarMeetingLabel names the online meeting service an event uses, or is
+// "" without one Gofer knows.
+func calendarMeetingLabel(event storage.CalendarEvent) string {
+	service, _ := calendar.MeetingServiceOf(calendar.MeetingJoinURL(string(calendarOutlookCachedMeetingJSON(event))))
+	return service.Name
 }
