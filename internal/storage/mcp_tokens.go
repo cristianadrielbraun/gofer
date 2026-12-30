@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -389,11 +390,54 @@ func (db *DB) RevokeMCPToken(ctx context.Context, userID, id string, audit MCPAc
 	return tx.Commit()
 }
 
+// MCPTokenChange is what a token's owner may change about it.
+type MCPTokenChange struct {
+	Name      string
+	Scopes    []string
+	Mailboxes []string // as MCPToken.Mailboxes: none means every mailbox
+	// Audit records that the person changed it.
+	Audit MCPAccessAudit
+}
+
 // personalMCPToken reads, in tx, one of the tokens the user made in Settings.
 // Any other is sql.ErrNoRows.
 func personalMCPToken(ctx context.Context, tx *sql.Tx, userID, id string) (MCPToken, error) {
 	return scanMCPToken(tx.QueryRowContext(ctx, `SELECT `+mcpTokenColumns+` FROM mcp_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.id = ? AND t.user_id = ? AND t.kind = 'personal'`, id, userID).Scan)
+}
+
+// UpdateMCPToken changes what one of the user's tokens is called, may do and
+// reaches. Its text and expiry stay, and what it may do is read on every
+// request, so the change counts from the next one. A token that isn't theirs,
+// was given to an app, or no longer works is sql.ErrNoRows: an edit can't
+// bring one back. A change to what it already is records nothing.
+func (db *DB) UpdateMCPToken(ctx context.Context, userID, id string, change MCPTokenChange) error {
+	tx, err := db.Write().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	token, err := personalMCPToken(ctx, tx, userID, id)
+	if err != nil {
+		return err
+	}
+	if !token.Active(time.Now().UTC()) {
+		return sql.ErrNoRows
+	}
+	name := strings.TrimSpace(change.Name)
+	if name == token.Name && slices.Equal(change.Scopes, token.Scopes) && slices.Equal(change.Mailboxes, token.Mailboxes) {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE mcp_tokens SET name = ?, scopes = ?, mailboxes = ? WHERE id = ?`,
+		name, strings.Join(change.Scopes, " "), joinMailboxKeys(change.Mailboxes), token.ID); err != nil {
+		return fmt.Errorf("change MCP token: %w", err)
+	}
+	if change.Audit != nil {
+		if err := change.Audit(ctx, tx); err != nil {
+			return fmt.Errorf("record MCP token change: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 // RemoveEndedMCPToken deletes one of the user's tokens that no longer works,

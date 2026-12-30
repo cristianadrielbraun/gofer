@@ -319,7 +319,7 @@ func (h *Handler) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		scopes := validMCPScopes(r.PostForm["scope"])
-		mailboxes, mailboxErr := h.mcpChosenMailboxes(ctx, user.ID, mcpFormAllMailboxes(r.PostForm), r.PostForm["mailbox"])
+		mailboxes, mailboxErr := h.mcpChosenMailboxes(ctx, user.ID, mcpFormAllMailboxes(r.PostForm), r.PostForm["mailbox"], nil)
 		switch {
 		case page.VerifyURL != "":
 			// Allowed without a recent verification: the page below asks

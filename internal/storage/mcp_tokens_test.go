@@ -494,22 +494,52 @@ func TestOldEndedMCPTokensLeaveTheList(t *testing.T) {
 	}
 }
 
-// Only the owner can remove a token, and only once it no longer works. Tokens
-// given to apps belong to the app's sign-in and stay.
-func TestMCPTokenRemove(t *testing.T) {
+// Only the owner can change a token, and only while it works; only the owner
+// can remove one, and only once it doesn't. Tokens given to apps belong to
+// the app's sign-in and take neither.
+func TestMCPTokenChangeAndRemove(t *testing.T) {
 	ctx := context.Background()
 	db := newIdentitiesTestDB(t)
-	past := time.Now().UTC().Add(-time.Hour)
-	ids := map[string]string{}
-	for _, in := range []MCPTokenInput{{Name: "Laptop"}, {Name: "Old", ExpiresAt: &past}, {Name: "App", Kind: "oauth", ExpiresAt: &past}} {
-		in.UserID, in.Scopes = "default", []string{"mail.read"}
-		token, _, err := db.CreateMCPToken(ctx, in)
-		if err != nil {
+	now := time.Now().UTC()
+	past := now.Add(-time.Hour)
+	token, secret, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Laptop", Scopes: []string{"mail.read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired, _, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "Old", Scopes: []string{"mail.read"}, ExpiresAt: &past})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _, err := db.CreateMCPToken(ctx, MCPTokenInput{UserID: "default", Name: "App", Kind: "oauth", Scopes: []string{"mail.read"}, ExpiresAt: &past})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audits := 0
+	change := MCPTokenChange{Name: " Phone ", Scopes: []string{"mail.read", "mail.send"}, Mailboxes: []string{"account:a1"}, Audit: func(context.Context, *sql.Tx) error { audits++; return nil }}
+	for _, try := range []struct{ user, id string }{{"someone-else", token.ID}, {"default", expired.ID}, {"default", app.ID}, {"default", "unknown"}} {
+		if err := db.UpdateMCPToken(ctx, try.user, try.id, change); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("change %+v = %v", try, err)
+		}
+	}
+	for range 2 { // the second changes nothing
+		if err := db.UpdateMCPToken(ctx, "default", token.ID, change); err != nil {
 			t.Fatal(err)
 		}
-		ids[in.Name] = token.ID
 	}
-	for _, try := range []struct{ user, id string }{{"default", ids["Laptop"]}, {"someone-else", ids["Old"]}, {"default", ids["App"]}} {
+	got, err := db.VerifyMCPToken(ctx, secret, now)
+	if err != nil || got.Name != "Phone" || !slices.Equal(got.Scopes, change.Scopes) || !slices.Equal(got.Mailboxes, change.Mailboxes) || audits != 1 {
+		t.Fatalf("changed token = %+v, %v, recorded %d times", got, err, audits)
+	}
+	// A change that can't be recorded isn't made.
+	failing := MCPTokenChange{Name: "Tablet", Scopes: change.Scopes, Audit: func(context.Context, *sql.Tx) error { return errors.New("no room") }}
+	if err := db.UpdateMCPToken(ctx, "default", token.ID, failing); err == nil {
+		t.Fatal("a change was made without its record")
+	}
+	if got, _ := db.VerifyMCPToken(ctx, secret, now); got.Name != "Phone" {
+		t.Fatalf("name = %q", got.Name)
+	}
+
+	for _, try := range []struct{ user, id string }{{"default", token.ID}, {"someone-else", expired.ID}, {"default", app.ID}} {
 		if err := db.RemoveEndedMCPToken(ctx, try.user, try.id); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("remove %+v = %v", try, err)
 		}
@@ -518,13 +548,16 @@ func TestMCPTokenRemove(t *testing.T) {
 	if _, err := db.Write().Exec(`UPDATE users SET auth_version = auth_version + 1 WHERE id = 'default'`); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Laptop", "Old"} {
-		if err := db.RemoveEndedMCPToken(ctx, "default", ids[name]); err != nil {
+	if err := db.UpdateMCPToken(ctx, "default", token.ID, failing); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("change after a password change = %v", err)
+	}
+	for _, id := range []string{token.ID, expired.ID} {
+		if err := db.RemoveEndedMCPToken(ctx, "default", id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var left string
-	if err := db.Read().QueryRow(`SELECT group_concat(id) FROM mcp_tokens`).Scan(&left); err != nil || left != ids["App"] {
+	if err := db.Read().QueryRow(`SELECT group_concat(id) FROM mcp_tokens`).Scan(&left); err != nil || left != app.ID {
 		t.Fatalf("tokens left = %q, %v", left, err)
 	}
 }

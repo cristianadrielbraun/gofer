@@ -396,9 +396,23 @@ func (h *Handler) mcpMailboxChoices(ctx context.Context, userID string) ([]views
 	return out, nil
 }
 
+// mcpWithRemovedMailboxes adds to choices the mailboxes of keys that are no
+// longer in Gofer, such as a shared mailbox turned off for now. Changing a
+// token shows them, so that it doesn't lose one without the person noticing.
+func mcpWithRemovedMailboxes(ctx context.Context, choices []views.MCPMailboxChoice, keys []string) []views.MCPMailboxChoice {
+	out := slices.Clone(choices)
+	for _, key := range keys {
+		if !slices.ContainsFunc(choices, func(c views.MCPMailboxChoice) bool { return c.Key == key }) {
+			out = append(out, views.MCPMailboxChoice{Key: key, Label: i18n.T(ctx, "settings.mcp.mailbox_removed"), Removed: true})
+		}
+	}
+	return out
+}
+
 // mcpChosenMailboxes keeps the chosen keys that are the user's mailboxes;
-// all means every mailbox, which is stored as none.
-func (h *Handler) mcpChosenMailboxes(ctx context.Context, userID string, all bool, chosen []string) ([]string, error) {
+// all means every mailbox, which is stored as none. current are the keys a
+// token already has: one no longer in Gofer can still be chosen from them.
+func (h *Handler) mcpChosenMailboxes(ctx context.Context, userID string, all bool, chosen, current []string) ([]string, error) {
 	if all {
 		return nil, nil
 	}
@@ -406,6 +420,7 @@ func (h *Handler) mcpChosenMailboxes(ctx context.Context, userID string, all boo
 	if err != nil {
 		return nil, err
 	}
+	choices = mcpWithRemovedMailboxes(ctx, choices, current)
 	want := map[string]bool{}
 	for _, key := range chosen {
 		want[key] = true

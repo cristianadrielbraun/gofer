@@ -39,7 +39,7 @@ type MCPCreatedToken struct {
 	ExpiresAt *time.Time
 }
 
-// MCPTokenForm is the dialog that makes a token: open again, with what was
+// MCPTokenForm is the dialog that makes or changes a token: open again, with what was
 // chosen and what to fix, when a try failed.
 type MCPTokenForm struct {
 	Open     bool
@@ -67,6 +67,8 @@ type MCPMailboxChoice struct {
 	Label   string
 	Account string
 	Shared  bool
+	// Removed is a mailbox a token has that is no longer in Gofer.
+	Removed bool
 }
 
 // MCPGrantRow is one app let in through OAuth.
@@ -95,9 +97,14 @@ type MCPTokenRow struct {
 	LastUsedAt *time.Time
 	Revoked    bool
 	Expired    bool
-	// RevokeCSRF and RemoveCSRF prove a request to revoke or remove it came
-	// from this page.
+	// Edit is what the dialog that changes it holds, and EditMailboxes the
+	// mailboxes it offers, those of the token that were removed included.
+	Edit          MCPTokenForm
+	EditMailboxes []MCPMailboxChoice
+	// RevokeCSRF, EditCSRF and RemoveCSRF prove a request to revoke, change
+	// or remove it came from this page.
 	RevokeCSRF string
+	EditCSRF   string
 	RemoveCSRF string
 }
 
@@ -131,6 +138,15 @@ func mcpScopeDescription(ctx context.Context, scope string) string {
 func mcpScopeDefault(scope string) bool { return scope == "mail.read" }
 
 func mcpDate(ctx context.Context, t time.Time) string { return i18n.Dates(ctx).Date(t) }
+
+// mcpTokenExpiryNote says when the token being changed expires, which can't
+// be changed.
+func mcpTokenExpiryNote(ctx context.Context, row MCPTokenRow) string {
+	if row.ExpiresAt == nil {
+		return i18n.T(ctx, "settings.mcp.edit_no_expiry")
+	}
+	return i18n.T(ctx, "settings.mcp.edit_expiry", "date", mcpDate(ctx, *row.ExpiresAt))
+}
 
 func mcpTokenStatus(ctx context.Context, row MCPTokenRow) string {
 	switch {
