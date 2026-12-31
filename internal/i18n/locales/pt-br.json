@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "Os e-mails que você abre sempre ficam neste servidor.",
   "settings.keep_content.confirm_opened_days": "Os e-mails que você não abre há {days} dias são removidos deste servidor. Eles continuam nas suas pastas e são baixados de novo quando você os abre, mas até lá a busca não encontra as palavras dentro deles. E-mails com estrela, rascunhos e os que são guardados de qualquer forma não são removidos.",
   "server.text.couldnt_change_which_folders_are_kept": "Não foi possível alterar quais pastas são guardadas.",
+  "server.text.one_of_the_guests_is_another_address_of": "Um dos convidados é outro endereço desta conta. Adicione outras pessoas como convidados.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Seu servidor de agenda envia os convites e não reconhece o endereço do organizador como um dos seus.",
   "settings.folders.keep_window_days": "os últimos {days} dias",
   "settings.folders.keep_window_all": "tudo",
   "settings.folders.keep_note": "Esta conta guarda {window} neste servidor. No menu de cada pasta você escolhe se os e-mails dela entram.",

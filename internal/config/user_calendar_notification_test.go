@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -440,7 +441,7 @@ func TestUserCalendarNotificationRetryEventWriterWaitAndRollback(t *testing.T) {
 }
 
 func TestUserCalendarNotificationRetryEventContentBinding(t *testing.T) {
-	for _, mode := range []string{"matching", "uid", "organizer", "method", "malformed", "additional-calendar", "foreign-event"} {
+	for _, mode := range []string{"matching", "alias", "alias-of-another-event", "uid", "organizer", "method", "malformed", "additional-calendar", "foreign-event"} {
 		t.Run(mode, func(t *testing.T) {
 			_, accounts, sources := newOwnedNotificationFixture(t)
 			input := notificationInput(t, sources["alice"])
@@ -448,6 +449,15 @@ func TestUserCalendarNotificationRetryEventContentBinding(t *testing.T) {
 			_ = json.Unmarshal(input.MessageJSON, &payload)
 			raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:original-uid\r\nORGANIZER:mailto:alice@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 			switch mode {
+			case "alias", "alias-of-another-event":
+				raw = strings.Replace(raw, "mailto:alice@example.com", "mailto:team@example.com", 1)
+				input.EnvelopeFrom, payload["from_email"] = "team@example.com", "team@example.com"
+				if err := accounts.WithUser(t.Context(), "alice", func(_ *AccountStore, db *storage.DB) error {
+					_, err := db.SaveAccountIdentityGuarded(t.Context(), "alice", models.Identity{AccountID: input.AccountID, Email: "team@example.com"}, nil)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
 			case "uid":
 				raw = strings.Replace(raw, "UID:original-uid", "UID:another-meeting", 1)
 			case "organizer":
@@ -468,6 +478,9 @@ func TestUserCalendarNotificationRetryEventContentBinding(t *testing.T) {
 			seedCalendarSyncEvents(t, accounts)
 			if err := accounts.WithUser(t.Context(), "alice", func(_ *AccountStore, db *storage.DB) error {
 				_, err := db.Write().Exec(`UPDATE calendar_events SET remote_id=?,ical_uid='original-uid' WHERE id='same-event'`, sources["alice"].Source().RemoteID+"meeting.ics")
+				if err == nil && mode == "alias" {
+					_, err = db.Write().Exec(`UPDATE calendar_events SET organizer_email='team@example.com' WHERE id='same-event'`)
+				}
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -485,10 +498,11 @@ func TestUserCalendarNotificationRetryEventContentBinding(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = accounts.RetryCalendarNotificationForEvent(t.Context(), control, event)
-			if (err == nil) != (mode == "matching") {
+			allowed := mode == "matching" || mode == "alias"
+			if (err == nil) != allowed {
 				t.Fatal("notification was rebound to wrong event/content", mode, err)
 			}
-			if mode != "matching" {
+			if !allowed {
 				if err := accounts.WithUser(t.Context(), "alice", func(_ *AccountStore, db *storage.DB) error {
 					send, err := db.GetOutgoingSend(t.Context(), attempt.send.ID)
 					if err == nil && (send.Status != storage.OutgoingSendFailed || send.AttemptCount != 1 || string(send.MIMEData) != string(attempt.send.MIMEData)) {
@@ -500,5 +514,39 @@ func TestUserCalendarNotificationRetryEventContentBinding(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestUserCalendarNotificationQueueSenderAddress(t *testing.T) {
+	_, accounts, sources := newOwnedNotificationFixture(t)
+	source := sources["alice"]
+	add := func(owner string, identity models.Identity) {
+		t.Helper()
+		identity.AccountID = sources[owner].service.id
+		if err := accounts.WithUser(t.Context(), owner, func(_ *AccountStore, db *storage.DB) error {
+			_, err := db.SaveAccountIdentityGuarded(t.Context(), owner, identity, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("alice", models.Identity{Email: "team@example.com"})
+	add("alice", models.Identity{Email: "shop@example.org", SMTPHost: "smtp.example.org", SMTPPort: 587, SMTPTLSMode: "starttls", SMTPUsername: "shop"})
+	add("bob", models.Identity{Email: "foreign@example.com"})
+	for _, test := range []struct {
+		from, transport string
+		allowed         bool
+	}{
+		{"team@example.com", storage.OutgoingTransportSMTP, true},
+		{"shop@example.org", storage.OutgoingTransportSMTP, true},
+		{"shop@example.org", storage.OutgoingTransportJMAP, false},
+		{"foreign@example.com", storage.OutgoingTransportSMTP, false},
+		{"stranger@example.com", storage.OutgoingTransportSMTP, false},
+	} {
+		input := notificationInput(t, source)
+		input.ID, input.EnvelopeFrom, input.Transport = "from-"+test.from+test.transport, test.from, test.transport
+		if _, err := accounts.QueueCalendarNotification(t.Context(), source, input); (err == nil) != test.allowed {
+			t.Fatalf("queue from %s over %s: %v", test.from, test.transport, err)
+		}
 	}
 }

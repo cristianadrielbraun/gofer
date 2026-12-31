@@ -13,7 +13,7 @@ import (
 )
 
 func calendarDeliveryAvailable(e storage.CalendarEvent) bool {
-	return e.AccountEmail != "" && strings.EqualFold(e.OrganizerEmail, e.AccountEmail) && (storage.CalendarSourceMailServer(e.SourceProvider) || len(calendarEventParticipants(e.AttendeesJSON)) > 0)
+	return e.OrganizerIsOwn() && (storage.CalendarSourceMailServer(e.SourceProvider) || len(calendarEventParticipants(e.AttendeesJSON)) > 0)
 }
 
 func calendarNotificationBelongsToEvent(d storage.CalendarNotificationDelivery, e storage.CalendarEvent) bool {
@@ -22,7 +22,7 @@ func calendarNotificationBelongsToEvent(d storage.CalendarNotificationDelivery, 
 		return false
 	}
 	uid, err := cal.Events()[0].Props.Text("UID")
-	return err == nil && uid == e.ICalUID && calendarReplyAddress(cal.Events()[0].Props.Get("ORGANIZER").Value) == strings.ToLower(e.AccountEmail) && (d.Method == "REQUEST" || d.Method == "CANCEL")
+	return err == nil && uid == e.ICalUID && e.OrganizerIsOwn() && calendarReplyAddress(cal.Events()[0].Props.Get("ORGANIZER").Value) == strings.ToLower(e.OrganizerEmail) && (d.Method == "REQUEST" || d.Method == "CANCEL")
 }
 
 func (h *Handler) calendarDeliveryData(ctx context.Context, e storage.CalendarEvent) (views.CalendarDeliveryData, error) {

@@ -80,7 +80,7 @@ func (db *DB) ListCalendarIncomingMessages(ctx context.Context, limit int) ([]Ca
  JOIN json_each(CASE WHEN json_valid(e.attendees_json) THEN e.attendees_json ELSE '[]' END) guest
  WHERE a.is_deleting=0 AND a.email_sync_enabled=1 AND a.sync_paused=0
  AND s.provider IN ('caldav','jmap') AND s.is_selected=1 AND s.is_deleted=0 AND e.is_deleted=0
- AND e.series_remote_id='' AND lower(e.organizer_email)=lower(a.email_address)
+ AND e.series_remote_id='' AND `+calendarOrganizerIsOwnSQL("e", "s", "a")+`
  ) SELECT m.id,invited.user_id,invited.account_id,lower(m.from_email)
  FROM invited JOIN messages m ON m.account_id=invited.account_id AND lower(m.from_email)=invited.email
  LEFT JOIN calendar_incoming_messages seen ON seen.message_id=m.id

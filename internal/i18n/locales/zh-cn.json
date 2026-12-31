@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "你打开的邮件始终保留在此服务器上。",
   "settings.keep_content.confirm_opened_days": "你超过 {days} 天未打开的邮件会从此服务器移除。它们仍在各自的文件夹中，打开时会重新下载，但在此之前搜索找不到其中的文字。已加星标的邮件、草稿以及本来就会保留的邮件不会被移除。",
   "server.text.couldnt_change_which_folders_are_kept": "无法更改保留哪些文件夹。",
+  "server.text.one_of_the_guests_is_another_address_of": "其中一位参与者是此账户的另一个地址。请将其他人添加为参与者。",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "邀请由你的日历服务器发送，但它未将组织者的地址识别为你的地址。",
   "settings.folders.keep_window_days": "最近 {days} 天的邮件",
   "settings.folders.keep_window_all": "全部邮件",
   "settings.folders.keep_note": "此账户在此服务器上保留{window}。在每个文件夹的菜单中选择是否包含其邮件。",

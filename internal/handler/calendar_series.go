@@ -280,8 +280,12 @@ func readCalendarProviderSeriesWithCredentials(ctx context.Context, source stora
 		cal, headers, getErr := calendarUpdateCalDAVGet(ctx, client, endpoint, credentials.username, credentials.password)
 		err = getErr
 		if err == nil {
+			organizer := occurrence.AccountEmail
+			if occurrence.OrganizerIsIdentity {
+				organizer = occurrence.OrganizerEmail
+			}
 			if master := calendarMeetingMaster(cal); master != nil && (master.Props.Get("ORGANIZER") != nil || master.Props.Get("ATTENDEE") != nil) {
-				event, err = calendarCalDAVMeetingSeriesEvent(cal, headers, endpoint, occurrence.AccountEmail)
+				event, err = calendarCalDAVMeetingSeriesEvent(cal, headers, endpoint, organizer)
 			} else if calendarOccurrenceScope(deletingScope) {
 				event, err = calendarCalDAVDeleteSeriesEvent(cal, headers, endpoint, location)
 			} else {
@@ -308,7 +312,7 @@ func calendarProviderSeriesResult(source storage.CalendarSource, occurrence stor
 		return storage.CalendarEvent{}, err
 	}
 	stored := calendarStorageEvent(source.UserID, source.ID, event)
-	stored.SourceProvider = source.Provider
+	stored.SourceProvider, stored.OrganizerIsIdentity = source.Provider, occurrence.OrganizerIsIdentity
 	if calendarStoredEditableOnline(stored) {
 		event.OnlineMeeting = nil // Meet and Teams meetings are kept as they are.
 	}

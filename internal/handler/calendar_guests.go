@@ -146,7 +146,7 @@ func calendarMeetingCheckSelfGuest(draft calendar.EventDraft, organizer string) 
 
 func calendarCachedOrganizer(event storage.CalendarEvent) bool {
 	if storage.CalendarSourceMailServer(event.SourceProvider) {
-		return calendarReplyAddress("mailto:"+event.AccountEmail) != "" && strings.EqualFold(event.AccountEmail, event.OrganizerEmail)
+		return event.OrganizerIsOwn() && calendarReplyAddress("mailto:"+event.OrganizerEmail) != ""
 	}
 	return event.ResponseStatus == "organizer"
 }

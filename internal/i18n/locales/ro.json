@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "E-mailurile pe care le deschizi rămân întotdeauna pe acest server.",
   "settings.keep_content.confirm_opened_days": "E-mailurile pe care nu le-ai deschis de {days} de zile sunt eliminate de pe acest server. Ele rămân în dosarele lor și se descarcă din nou când le deschizi, dar până atunci căutarea nu găsește cuvintele din ele. E-mailurile cu stea, ciornele și cele păstrate oricum nu sunt eliminate.",
   "server.text.couldnt_change_which_folders_are_kept": "Nu s-a putut schimba ce dosare se păstrează.",
+  "server.text.one_of_the_guests_is_another_address_of": "Unul dintre invitați este o altă adresă a acestui cont. Adaugă alte persoane ca invitați.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Serverul tău de calendar trimite invitațiile și nu recunoaște adresa organizatorului ca fiind una dintre adresele tale.",
   "settings.folders.keep_window_days": "ultimele {days} de zile",
   "settings.folders.keep_window_all": "tot",
   "settings.folders.keep_note": "Acest cont păstrează {window} pe acest server. În meniul fiecărui dosar alegi dacă e-mailurile lui sunt incluse.",

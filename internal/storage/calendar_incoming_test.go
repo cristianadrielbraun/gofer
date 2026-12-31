@@ -178,3 +178,57 @@ func TestCalendarIncomingSeriesMatchesItsDates(t *testing.T) {
 		t.Fatal("a date is reserved together with its series")
 	}
 }
+
+// Only the calendars whose servers don't say who organizes an event look at
+// the account's identities, and an invitation from a shared address stays one.
+func TestCalendarOrganizerIsIdentity(t *testing.T) {
+	db, err := New(filepath.Join(t.TempDir(), "organizer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, statement := range []string{
+		`INSERT INTO users(id,username,username_normalized) VALUES('owner','owner','owner'),('foreign','foreign','foreign')`,
+		`INSERT INTO accounts(id,user_id,provider,email_address) VALUES('account','owner','imap','alex@example.com'),('second','owner','imap','sam@example.com'),('foreign-account','foreign','imap','kim@example.com')`,
+		`INSERT INTO account_identities(id,account_id,email) VALUES('team','account','Team@example.com'),('desk','account','desk@example.com'),('second','second','second@example.com'),('foreign','foreign-account','foreign@example.com')`,
+	} {
+		if _, err := db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.ReplaceCalendarSources(t.Context(), "owner", "account", "caldav", []CalendarSource{{ID: "source", RemoteID: "https://cal.example.com/", IsSelected: true}}); err != nil {
+		t.Fatal(err)
+	}
+	start, end := time.Now(), time.Now().Add(time.Hour)
+	for _, test := range []struct {
+		name, provider, organizer, attendees string
+		identity, own                        bool
+	}{
+		{"alias", "caldav", "team@example.com", `[{"email":"guest@example.com"}]`, true, true},
+		{"alias over JMAP", "jmap", "team@example.com", `[{"email":"guest@example.com"}]`, true, true},
+		{"alias listed as a guest", "caldav", "team@example.com", `[{"email":"TEAM@example.com"},{"email":"guest@example.com"}]`, true, true},
+		{"alias without guests", "caldav", "team@example.com", ``, true, true},
+		{"the account itself", "caldav", "alex@example.com", `[{"email":"guest@example.com"}]`, false, true},
+		{"the user is invited", "caldav", "team@example.com", `[{"email":"Alex@example.com"}]`, false, false},
+		{"another alias is invited", "caldav", "team@example.com", `[{"email":"desk@example.com"}]`, false, false},
+		{"another account's alias", "caldav", "second@example.com", `[]`, false, false},
+		{"another person's alias", "caldav", "foreign@example.com", `[]`, false, false},
+		{"no organizer", "caldav", "", `[]`, false, false},
+		{"Google", "gmail", "team@example.com", `[{"email":"guest@example.com"}]`, false, false},
+		{"Outlook", "outlook", "team@example.com", `[{"email":"guest@example.com"}]`, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := db.Write().Exec(`UPDATE calendar_sources SET provider=?`, test.provider); err != nil {
+				t.Fatal(err)
+			}
+			event := CalendarEvent{ID: "event", RemoteID: "event.ics", ICalUID: "uid", OrganizerEmail: test.organizer, StartAt: &start, EndAt: &end, AttendeesJSON: test.attendees}
+			if err := db.ReplaceCalendarEvents(t.Context(), "owner", "source", []CalendarEvent{event}, start.Add(-time.Hour), end.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := db.GetCalendarEvent(t.Context(), "owner", "event")
+			if err != nil || got.OrganizerIsIdentity != test.identity || got.OrganizerIsOwn() != test.own {
+				t.Fatalf("identity %t, own %t, %v", got.OrganizerIsIdentity, got.OrganizerIsOwn(), err)
+			}
+		})
+	}
+}

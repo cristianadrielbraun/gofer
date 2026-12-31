@@ -28,6 +28,12 @@ func calendarMeetingEvent(component *ical.Component) ical.Event {
 // A CalDAV series meeting the organizer owns: Gofer writes the invitations
 // and cancellations for the whole series and for single dates itself.
 func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
+	for _, organizer := range []string{"one@example.com", "team@example.com"} {
+		t.Run(organizer, func(t *testing.T) { testCalendarCalDAVSeriesMeeting(t, organizer) })
+	}
+}
+
+func testCalendarCalDAVSeriesMeeting(t *testing.T, organizer string) {
 	h := calendarCreateFixture(t)
 	body, etag, writes, resource := "", `"v0"`, 0, ""
 	deleted := false
@@ -113,6 +119,7 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 		recipients string
 	}
 	seen := map[string]bool{}
+	var created calendar.RemoteEvent
 	// Each new email, checked as the sender would just before sending it.
 	newSends := func() []sent {
 		rows, err := h.db.Read().Query(`SELECT id FROM outgoing_sends ORDER BY created_at, id`)
@@ -141,6 +148,9 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 			unlock()
 			if err != nil {
 				t.Fatalf("%s to %v not allowed: %v", snapshot.CalendarNotification.Method, send.EnvelopeRecipients, err)
+			}
+			if created.RemoteID != "" && send.EnvelopeFrom != organizer {
+				t.Fatalf("sent from %s, want %s", send.EnvelopeFrom, organizer)
 			}
 			result = append(result, sent{send, snapshot.CalendarNotification.Method + "\n" + snapshot.CalendarNotification.Calendar, strings.Join(send.EnvelopeRecipients, ",")})
 		}
@@ -192,23 +202,32 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	draft := calendarProviderDraft(t, false)
 	draft.Recurrence = &calendar.RecurrenceDraft{Frequency: "weekly", Interval: 1, Count: 4}
 	draft.GuestsSet, draft.Guests = true, []calendar.GuestDraft{{Email: "guest@example.com"}}
-	created, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft)
+	first, err := h.createCalDAVMeeting(davTestContext(t), source, credentials, draft)
 	if err != nil {
 		t.Fatal(err)
 	}
 	invites := expect("create", newSends(), "guest@example.com")
+	created = first
 	if !strings.Contains(invites[0].calendar, "RRULE:") {
 		t.Fatal("series invitation without its repeat rule")
 	}
 	endpoint := created.RemoteID
+	if organizer != "one@example.com" {
+		// Another calendar app organized it from the account's alias.
+		if _, err := h.db.Write().Exec(`INSERT INTO account_identities(id,account_id,email) VALUES('alias','one-account',?)`, organizer); err != nil {
+			t.Fatal(err)
+		}
+		body = strings.ReplaceAll(body, "mailto:one@example.com", "mailto:"+organizer)
+	}
 	series := func() storage.CalendarEvent {
 		cal, _ := calendarUpdateDecodeICS([]byte(body))
-		event, err := calendarMeetingNormalized(cal, http.Header{"Etag": {etag}}, endpoint, "one@example.com")
+		event, err := calendarMeetingNormalized(cal, http.Header{"Etag": {etag}}, endpoint, organizer)
 		if err != nil {
 			t.Fatal(err)
 		}
 		stored := calendarStorageEvent("one", "one-source", event)
 		stored.SourceProvider, stored.AccountEmail = "caldav", "one@example.com"
+		stored.OrganizerIsIdentity = organizer != stored.AccountEmail
 		return stored
 	}
 
@@ -250,7 +269,7 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.SeriesRemoteID != endpoint || !saved.StartAt.Equal(moved) || !calendarMeetingGuestsMatch(saved.Attendees, one.Guests, "one@example.com") {
+	if saved.SeriesRemoteID != endpoint || !saved.StartAt.Equal(moved) || !calendarMeetingGuestsMatch(saved.Attendees, one.Guests, organizer) {
 		t.Fatalf("saved date %+v", saved)
 	}
 	emails := expect("date edit", newSends(), "guest@example.com,third@example.com", "new@example.com")
@@ -267,7 +286,7 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 	// title reaches that date, which keeps its own time and guests; the one
 	// invitation covers the series and the date, so it reaches all guests.
 	cal, _ := calendarUpdateDecodeICS([]byte(body))
-	if _, err := calendarCalDAVMeetingSeriesEvent(cal, http.Header{"Etag": {etag}}, endpoint, "one@example.com"); err != nil {
+	if _, err := calendarCalDAVMeetingSeriesEvent(cal, http.Header{"Etag": {etag}}, endpoint, organizer); err != nil {
 		t.Fatal(err)
 	}
 	draft.Summary = "Team planning"
@@ -282,7 +301,7 @@ func TestCalendarCalDAVSeriesMeetingDatesAndSeries(t *testing.T) {
 		t.Fatal("the changed date was lost")
 	}
 	kept, err := normalizeCalDAVEvent(calendarMeetingEvent(changed), endpoint, etag, time.UTC)
-	if err != nil || kept.Summary != "Team planning" || !kept.StartAt.Equal(moved) || !calendarMeetingGuestsMatch(kept.Attendees, one.Guests, "one@example.com") {
+	if err != nil || kept.Summary != "Team planning" || !kept.StartAt.Equal(moved) || !calendarMeetingGuestsMatch(kept.Attendees, one.Guests, organizer) {
 		t.Fatalf("the changed date did not keep its time and guests and take the new title: %+v %v", kept, err)
 	}
 

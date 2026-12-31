@@ -78,6 +78,17 @@ func calendarNotificationICS(source *ical.Calendar, method string, guests []cale
 	return encodeCalendarReply(cal)
 }
 
+// calendarNotificationOrganizer is the organizer's address in a meeting that
+// is about to be emailed.
+func calendarNotificationOrganizer(cal *ical.Calendar) string {
+	for _, event := range cal.Events() {
+		if organizer := event.Props.Get("ORGANIZER"); organizer != nil {
+			return calendarReplyAddress(organizer.Value)
+		}
+	}
+	return ""
+}
+
 // Queue before writing DAV. Source serialization plus a fresh pre-SMTP read
 // makes this durable across a lost provider response or a process restart.
 func (h *Handler) queueCalendarNotification(ctx context.Context, source storage.CalendarSource, endpoint, key, method string, cal, expected *ical.Calendar, guests []calendar.GuestDraft, deleted bool) error {
@@ -87,11 +98,11 @@ func (h *Handler) queueCalendarNotification(ctx context.Context, source storage.
 		}
 		return p.queueNotification(ctx, source, endpoint, key, method, cal, expected, guests, deleted)
 	}
-	account, err := h.calendarReplyAccount(ctx, source)
+	sender, err := h.calendarMeetingOrganizer(ctx, source, calendarNotificationOrganizer(cal))
 	if err != nil {
 		return err
 	}
-	guests = filterCalendarOrganizerGuests(guests, account.Email)
+	guests = filterCalendarOrganizerGuests(guests, sender.Email)
 	if len(guests) == 0 {
 		return nil
 	}
@@ -140,12 +151,16 @@ func (h *Handler) queueCalendarNotification(ctx context.Context, source storage.
 		subjectKey = "mail.outgoing.calendar.canceled"
 	}
 	textCtx := i18n.ForUser(ctx, source.UserID)
-	msg := &message.OutgoingMessage{FromName: account.FromName(), FromEmail: account.Email, Subject: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), TextBody: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)),
+	msg := &message.OutgoingMessage{Subject: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), TextBody: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)),
 		MessageID: message.NewMessageID(), Date: time.Now().UTC(), CalendarNotification: &message.CalendarNotification{UserID: source.UserID, SourceID: source.ID, ResourceID: endpoint, Method: method, Calendar: body, ExpectedCalendar: desired, Deleted: deleted}}
 	for _, guest := range guests {
 		msg.To = append(msg.To, &mail.Address{Name: guest.Name, Address: guest.Email})
 	}
+	sender.apply(msg)
 	transport := h.calendarSourceEmailTransport(ctx, source)
+	if sender.OwnSMTP {
+		transport = storage.OutgoingTransportSMTP
+	}
 	raw, err := buildOutgoingMIME(transport, msg)
 	if err != nil {
 		return err
@@ -154,7 +169,7 @@ func (h *Handler) queueCalendarNotification(ctx context.Context, source storage.
 	if err != nil {
 		return err
 	}
-	_, err = h.db.QueueOutgoingSend(ctx, storage.QueueOutgoingSendInput{ID: id, AccountID: source.AccountID, Transport: transport, EnvelopeFrom: account.Email, EnvelopeRecipients: recipients, MIMEData: raw, MessageJSON: snapshot})
+	_, err = h.db.QueueOutgoingSend(ctx, storage.QueueOutgoingSendInput{ID: id, AccountID: source.AccountID, Transport: transport, EnvelopeFrom: sender.Email, EnvelopeRecipients: recipients, MIMEData: raw, MessageJSON: snapshot})
 	return err
 }
 
@@ -203,7 +218,17 @@ func (h *Handler) beforeCalendarNotificationSend(ctx context.Context, send stora
 	} else {
 		account, err = h.calendarReplyAccount(ctx, source)
 	}
-	if err != nil || !strings.EqualFold(send.EnvelopeFrom, account.Email) || !strings.EqualFold(msg.FromEmail, account.Email) {
+	if err != nil {
+		return unlock, fmt.Errorf("meeting sending identity changed")
+	}
+	// An identity may have been removed, turned off or given another server
+	// since the message was queued.
+	sender, err := h.calendarAccountOrganizer(ctx, source, account, send.EnvelopeFrom)
+	var configuration calendarReplyConfigurationError
+	if errors.As(err, &configuration) {
+		return unlock, err
+	}
+	if err != nil || !strings.EqualFold(send.EnvelopeFrom, sender.Email) || !strings.EqualFold(msg.FromEmail, sender.Email) || msg.IdentitySMTP != sender.OwnSMTP || (sender.OwnSMTP && msg.IdentityID != sender.IdentityID) {
 		return unlock, fmt.Errorf("meeting sending identity changed")
 	}
 	endpoint, err := calDAVResponseEndpoint(source, note.ResourceID)
@@ -218,7 +243,7 @@ func (h *Handler) beforeCalendarNotificationSend(ctx context.Context, send stora
 	// this organizer, and its recipients are the guests of any of them.
 	allowed := map[string]bool{}
 	for _, event := range icalMessage.Events() {
-		if event.Props.Get("ORGANIZER") == nil || calendarReplyAddress(event.Props.Get("ORGANIZER").Value) != strings.ToLower(account.Email) {
+		if event.Props.Get("ORGANIZER") == nil || calendarReplyAddress(event.Props.Get("ORGANIZER").Value) != strings.ToLower(sender.Email) {
 			return unlock, fmt.Errorf("invalid meeting organizer notification")
 		}
 		for _, person := range event.Props["ATTENDEE"] {

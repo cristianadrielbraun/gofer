@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "Mail you open always stays on this server.",
   "settings.keep_content.confirm_opened_days": "Mail you haven't opened for {days} days is removed from this server. It stays in its folders and downloads again when you open it, but search doesn't find the words inside it until then. Starred mail, drafts and mail that's kept anyway aren't removed.",
   "server.text.couldnt_change_which_folders_are_kept": "Couldn't change which folders are kept.",
+  "server.text.one_of_the_guests_is_another_address_of": "One of the guests is another address of this account. Add other people as guests.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Your calendar server sends the invitations and doesn't know the organizer's address as one of yours.",
   "settings.folders.keep_window_days": "the last {days} days",
   "settings.folders.keep_window_all": "everything",
   "settings.folders.keep_note": "This account keeps {window} on this server. Each folder's menu chooses whether its mail is included.",

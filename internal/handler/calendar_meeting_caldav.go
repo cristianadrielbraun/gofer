@@ -5,58 +5,153 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
+	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	ical "github.com/emersion/go-ical"
 )
 
-// Select exactly one scheduling agent, never both DAV scheduling and SMTP.
-func (h *Handler) calendarMeetingAgent(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, previous ...string) (string, string, string, error) {
-	account, err := h.calendarReplyAccount(ctx, source)
-	if err != nil || calendarReplyAddress("mailto:"+account.Email) == "" {
-		return "", "", "", fmt.Errorf("a valid organizer account is required")
+// calendarOrganizer is who a meeting is organized and emailed as: the
+// account's own address or one of its identities.
+type calendarOrganizer struct {
+	composeSender
+	// own are all the account's addresses, in lower case.
+	own []string
+}
+
+// calendarOrganizerAddress is the identity an event is organized from, or
+// empty for the account's own address, which every other event is checked
+// against.
+func calendarOrganizerAddress(event storage.CalendarEvent) string {
+	if event.OrganizerIsIdentity {
+		return event.OrganizerEmail
 	}
-	organizer := strings.ToLower(account.Email)
+	return ""
+}
+
+// checkGuests refuses the organizer as a guest and, for a meeting of an
+// identity, the account's other addresses: with one of them invited the
+// event would count as an invitation from that identity, not as the user's.
+func (o calendarOrganizer) checkGuests(guests []calendar.GuestDraft) error {
+	for _, guest := range guests {
+		if strings.EqualFold(guest.Email, o.Email) {
+			return fmt.Errorf("you are already the organizer")
+		}
+		if o.IdentityID != "" && slices.Contains(o.own, strings.ToLower(guest.Email)) {
+			return calendarUpdateUnsupported("One of the guests is another address of this account. Add other people as guests.")
+		}
+	}
+	return nil
+}
+
+// calendarMeetingOrganizer is the account of source, or its identity with
+// address. An address the account doesn't have can't organize a meeting, nor
+// can a shared mailbox that is turned off.
+func (h *Handler) calendarMeetingOrganizer(ctx context.Context, source storage.CalendarSource, address string) (calendarOrganizer, error) {
+	account, err := h.calendarReplyAccount(ctx, source)
+	if err != nil {
+		return calendarOrganizer{}, err
+	}
+	return h.calendarAccountOrganizer(ctx, source, account, address)
+}
+
+func (h *Handler) calendarAccountOrganizer(ctx context.Context, source storage.CalendarSource, account models.Account, address string) (calendarOrganizer, error) {
+	if calendarReplyAddress("mailto:"+account.Email) == "" {
+		return calendarOrganizer{}, fmt.Errorf("a valid organizer account is required")
+	}
+	if address == "" || strings.EqualFold(address, account.Email) {
+		return calendarOrganizer{composeSender: accountComposeSender(&account)}, nil
+	}
+	identities, err := h.calendarIdentities(ctx, source)
+	if err != nil {
+		return calendarOrganizer{}, fmt.Errorf("load identities: %w", err)
+	}
+	off := false
+	for _, identity := range identities {
+		if !strings.EqualFold(identity.Email, address) {
+			continue
+		}
+		if identity.Usable() {
+			return calendarOrganizer{composeSender: identityComposeSender(identity), own: ownAddresses(&account, identities)}, nil
+		}
+		off = true
+	}
+	if off {
+		return calendarOrganizer{}, calendarReplyConfigurationError(errComposeSharedMailboxOff.Error())
+	}
+	return calendarOrganizer{}, calendarUpdateUnsupported("Only the organizer can change this meeting.")
+}
+
+func (h *Handler) calendarIdentities(ctx context.Context, source storage.CalendarSource) (identities []models.Identity, err error) {
+	if _, owned := ctx.Value(userCalendarProviderKey{}).(*userCalendarRequest); owned {
+		err = h.userAccounts.WithAccountForUser(ctx, source.UserID, source.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+			identities, err = db.ListAccountIdentities(ctx, source.UserID, source.AccountID)
+			return err
+		})
+		return identities, err
+	}
+	return h.db.ListAccountIdentities(ctx, source.UserID, source.AccountID)
+}
+
+// Select exactly one scheduling agent, never both DAV scheduling and SMTP.
+// The meeting is organized from address, or from the account's own address
+// when that is empty.
+func (h *Handler) calendarMeetingAgent(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, address string, previous ...string) (string, calendarOrganizer, error) {
+	sender, err := h.calendarMeetingOrganizer(ctx, source, address)
+	if err != nil {
+		return "", calendarOrganizer{}, err
+	}
+	sender.Email = strings.ToLower(sender.Email)
+	agent, err := h.calendarSchedulingAgent(ctx, source, credentials, sender, previous...)
+	return agent, sender, err
+}
+
+func (h *Handler) calendarSchedulingAgent(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, sender calendarOrganizer, previous ...string) (string, error) {
 	oldAgent := ""
 	if len(previous) > 0 {
 		oldAgent = previous[0]
 	}
 	if oldAgent == "NONE" {
-		return "", "", "", calendarUpdateUnsupported("Guest delivery is disabled for this meeting.")
+		return "", calendarUpdateUnsupported("Guest delivery is disabled for this meeting.")
 	}
 	auto, addresses, err := calDAVResponseCapabilities(ctx, source, credentials.username, credentials.password)
 	if err != nil {
-		return "", "", "", err
+		return "", err
 	}
 	if auto && oldAgent != "CLIENT" {
 		for _, address := range addresses {
-			if strings.EqualFold(address, organizer) {
-				return "SERVER", organizer, account.FromName(), nil
+			if strings.EqualFold(address, sender.Email) {
+				return "SERVER", nil
 			}
 		}
-		return "", "", "", calendarUpdateUnsupported("The calendar server's scheduling identity does not match this account's email address.")
+		if sender.IdentityID != "" {
+			return "", calendarUpdateUnsupported("Your calendar server sends the invitations and doesn't know the organizer's address as one of yours.")
+		}
+		return "", calendarUpdateUnsupported("The calendar server's scheduling identity does not match this account's email address.")
 	}
 	if !auto && oldAgent == "SERVER" {
-		return "", "", "", calendarUpdateUnsupported("Automatic scheduling is no longer available; refresh this account before changing the meeting.")
+		return "", calendarUpdateUnsupported("Automatic scheduling is no longer available; refresh this account before changing the meeting.")
 	}
 	if p, owned := ctx.Value(userCalendarProviderKey{}).(*userCalendarRequest); owned {
 		if !p.service().SendsEmail() {
-			return "", "", "", calendarReplyConfigurationError("This calendar server needs invitations by email. Configure SMTP for this account first.")
+			return "", calendarReplyConfigurationError("This calendar server needs invitations by email. Configure SMTP for this account first.")
 		}
-		return "CLIENT", organizer, account.FromName(), nil
+		return "CLIENT", nil
 	}
 	if h.accountStore == nil {
-		return "", "", "", fmt.Errorf("configure SMTP before inviting guests")
+		return "", fmt.Errorf("configure SMTP before inviting guests")
 	}
 	cfg, err := h.accountStore.GetConfig(ctx, source.AccountID)
 	if err != nil || !accountSendsEmail(cfg) {
-		return "", "", "", calendarReplyConfigurationError("This calendar server needs invitations by email. Configure SMTP for this account first.")
+		return "", calendarReplyConfigurationError("This calendar server needs invitations by email. Configure SMTP for this account first.")
 	}
-	return "CLIENT", organizer, account.FromName(), nil
+	return "CLIENT", nil
 }
 
 // A meeting is one event, or a series with events for dates changed on their
@@ -180,11 +275,11 @@ func calendarMeetingNormalized(cal *ical.Calendar, headers http.Header, endpoint
 }
 
 func (h *Handler) createCalDAVMeeting(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, draft calendar.EventDraft) (calendar.RemoteEvent, error) {
-	agent, email, name, err := h.calendarMeetingAgent(ctx, source, credentials)
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, "")
 	if err != nil {
 		return calendar.RemoteEvent{}, calendarDeletePreflightError{err}
 	}
-	draft.ScheduleAgent, draft.OrganizerEmail, draft.OrganizerName = agent, email, name
+	draft.ScheduleAgent, draft.OrganizerEmail, draft.OrganizerName = agent, organizer.Email, organizer.Name
 	body, err := calendarCreateICS(draft)
 	if err != nil {
 		return calendar.RemoteEvent{}, calendarDeletePreflightError{err}
@@ -215,7 +310,7 @@ func (h *Handler) readCalDAVMeeting(ctx context.Context, source storage.Calendar
 	if err != nil {
 		return nil, nil, calendar.RemoteEvent{}, err
 	}
-	account, err := h.calendarReplyAccount(ctx, source)
+	organizer, err := h.calendarMeetingOrganizer(ctx, source, calendarOrganizerAddress(existing))
 	if err != nil {
 		return nil, nil, calendar.RemoteEvent{}, err
 	}
@@ -233,7 +328,7 @@ func (h *Handler) readCalDAVMeeting(ctx context.Context, source storage.Calendar
 		}
 		event, err = normalizeCalDAVEvent(cal.Events()[0], endpoint, headers.Get("ETag"), time.UTC)
 	} else {
-		event, err = calendarMeetingNormalized(cal, headers, endpoint, account.Email)
+		event, err = calendarMeetingNormalized(cal, headers, endpoint, organizer.Email)
 	}
 	if err == nil && existing.ICalUID != "" && event.ICalUID != existing.ICalUID {
 		err = errCalendarUpdateConflict
@@ -250,7 +345,8 @@ func (h *Handler) updateCalDAVMeeting(ctx context.Context, source storage.Calend
 	}
 	current, headers, before, err := h.readCalDAVMeeting(ctx, source, credentials, existing)
 	// A guestless appointment may become a meeting; its organizer is still
-	// checked against the linked account, never against submitted form values.
+	// checked against the linked account's addresses, never against submitted
+	// form values.
 	if err != nil {
 		return fail(err)
 	}
@@ -268,10 +364,11 @@ func (h *Handler) updateCalDAVMeeting(ctx context.Context, source storage.Calend
 	if organizer := master.Props.Get("ORGANIZER"); organizer != nil {
 		oldAgent = organizer.Params.Get("SCHEDULE-AGENT")
 	}
-	agent, email, name, err := h.calendarMeetingAgent(ctx, source, credentials, oldAgent)
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, calendarOrganizerAddress(existing), oldAgent)
 	if err != nil {
 		return fail(err)
 	}
+	email, name := organizer.Email, organizer.Name
 	draft.OrganizerEmail, draft.OrganizerName, draft.ScheduleAgent = email, name, agent
 	oldGuests, err := calendarMeetingGuests(before.Attendees)
 	if err != nil {
@@ -280,10 +377,8 @@ func (h *Handler) updateCalDAVMeeting(ctx context.Context, source storage.Calend
 	if !draft.GuestsSet {
 		draft.Guests = filterCalendarOrganizerGuests(oldGuests, email)
 	}
-	for _, guest := range draft.Guests {
-		if strings.EqualFold(guest.Email, email) {
-			return fail(fmt.Errorf("you are already the organizer"))
-		}
+	if err := organizer.checkGuests(draft.Guests); err != nil {
+		return fail(err)
 	}
 	replacement, err := calendarCreateICS(draft)
 	if err != nil {
@@ -465,10 +560,11 @@ func (h *Handler) deleteCalDAVMeeting(ctx context.Context, source storage.Calend
 		return calendarDeletePreflightError{err}
 	}
 	master := calendarMeetingMaster(cal)
-	agent, email, _, err := h.calendarMeetingAgent(ctx, source, credentials, master.Props.Get("ORGANIZER").Params.Get("SCHEDULE-AGENT"))
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, calendarOrganizerAddress(existing), master.Props.Get("ORGANIZER").Params.Get("SCHEDULE-AGENT"))
 	if err != nil {
 		return calendarDeletePreflightError{err}
 	}
+	email := organizer.Email
 	sequence, err := calendarMeetingSequence(cal, true)
 	if err != nil {
 		return calendarDeletePreflightError{err}

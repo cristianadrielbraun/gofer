@@ -225,24 +225,38 @@ func (s *userMailDeliveryScope) send(ctx context.Context) (bool, error) {
 	return s.finishSMTP(ctx, send, snapshot.MessageID, result, err, true)
 }
 
-// sendIdentitySMTP sends a message through the own SMTP server of the
-// identity it is sent as. The server and password are read under the
-// account's lease and used after it.
-func (s *userMailDeliveryScope) sendIdentitySMTP(ctx context.Context, send storage.OutgoingSend, snapshot outgoingMessageSnapshot) (bool, error) {
-	var cfg *models.AccountConfig
-	var password string
+// errUserMailIdentities is a failure to read the identities at all, unlike
+// an identity whose server can't be used.
+type errUserMailIdentities struct{ error }
+
+func (e errUserMailIdentities) Unwrap() error { return e.error }
+
+// identitySMTPRoute is the own SMTP server and password of an identity, read
+// under the account's lease to be used after it.
+func (s *userMailDeliveryScope) identitySMTPRoute(ctx context.Context, identityID string) (cfg *models.AccountConfig, password string, err error) {
 	var routeErr error
 	if err := s.runner.h.userAccounts.WithAccountForUser(ctx, s.owner, s.id, func(accounts *config.AccountStore, db *storage.DB) error {
 		identities, err := db.ListAccountIdentitiesInternal(ctx, s.id)
 		if err != nil {
 			return err
 		}
-		cfg, password, routeErr = identitySMTPRoute(ctx, accounts, identities, snapshot.IdentityID)
+		cfg, password, routeErr = identitySMTPRoute(ctx, accounts, identities, identityID)
 		return nil
 	}); err != nil {
+		return nil, "", errUserMailIdentities{err}
+	}
+	return cfg, password, routeErr
+}
+
+// sendIdentitySMTP sends a message through the own SMTP server of the
+// identity it is sent as.
+func (s *userMailDeliveryScope) sendIdentitySMTP(ctx context.Context, send storage.OutgoingSend, snapshot outgoingMessageSnapshot) (bool, error) {
+	cfg, password, err := s.identitySMTPRoute(ctx, snapshot.IdentityID)
+	var unread errUserMailIdentities
+	if errors.As(err, &unread) {
 		return false, err
 	}
-	result, err := models.SendFailed, routeErr
+	result := models.SendFailed
 	if err == nil && snapshot.MessageID == "" {
 		err = errors.New("unsupported routed outgoing message")
 	}

@@ -14,14 +14,19 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
-func ownedNotificationDeliveryFixture(t *testing.T, host string, port int, kind, remote string, beforeRead func(*userContactPushFixture)) (*userContactPushFixture, string, *atomic.Int32) {
+func ownedNotificationDeliveryFixture(t *testing.T, host string, port int, kind, remote string, beforeRead func(*userContactPushFixture), organizers ...models.Identity) (*userContactPushFixture, string, *atomic.Int32) {
 	t.Helper()
+	organizer := "alice@example.com"
+	if len(organizers) == 1 {
+		organizer = organizers[0].Email
+	}
 	var f *userContactPushFixture
 	calls := &atomic.Int32{}
-	raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Gofer//Fixture//EN\r\nBEGIN:VEVENT\r\nUID:private-uid\r\nDTSTAMP:20261003T090000Z\r\nSEQUENCE:1\r\nDTSTART:20261003T100000Z\r\nDTEND:20261003T110000Z\r\nSUMMARY:Private meeting\r\nORGANIZER;SCHEDULE-AGENT=CLIENT:mailto:alice@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:organizer@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+	raw := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Gofer//Fixture//EN\r\nBEGIN:VEVENT\r\nUID:private-uid\r\nDTSTAMP:20261003T090000Z\r\nSEQUENCE:1\r\nDTSTART:20261003T100000Z\r\nDTEND:20261003T110000Z\r\nSUMMARY:Private meeting\r\nORGANIZER;SCHEDULE-AGENT=CLIENT:mailto:" + organizer + "\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:organizer@example.com\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
 	cal, err := calendarUpdateDecodeICS([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +89,26 @@ func ownedNotificationDeliveryFixture(t *testing.T, host string, port int, kind,
 				return err
 			}
 			return db.ReplaceCalendarSources(t.Context(), owner, id, "caldav", []storage.CalendarSource{{ID: "same-source", RemoteID: dav.URL + "/" + owner + "/primary/", AccessRole: "owner", IsSelected: true}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, identity := range organizers {
+		identity.AccountID = f.accounts["alice"].ID
+		if identity.SMTPHost != "" {
+			if err := f.system.AddPlaintextTransportException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.system.AddPrivateTargetException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(local *config.AccountStore, db *storage.DB) error {
+			saved, err := db.SaveAccountIdentityGuarded(t.Context(), "alice", identity, nil)
+			if err == nil && identity.SMTPHost != "" {
+				err = local.SetIdentitySMTPPassword(t.Context(), "alice", saved.AccountID, saved.ID, "team-secret", nil)
+			}
+			return err
 		}); err != nil {
 			t.Fatal(err)
 		}

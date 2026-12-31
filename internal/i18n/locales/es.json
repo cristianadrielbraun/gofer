@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "El correo que abres siempre se queda en este servidor.",
   "settings.keep_content.confirm_opened_days": "El correo que no abres durante {days} días se quita de este servidor. Sigue en sus carpetas y se vuelve a descargar cuando lo abres, pero hasta entonces la búsqueda no encuentra las palabras que contiene. No se quitan los destacados, los borradores ni el correo que se guarda de todos modos.",
   "server.text.couldnt_change_which_folders_are_kept": "No se pudo cambiar qué carpetas se guardan.",
+  "server.text.one_of_the_guests_is_another_address_of": "Uno de los invitados es otra dirección de esta cuenta. Agrega a otras personas como invitadas.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Tu servidor de calendario envía las invitaciones y no reconoce la dirección del organizador como una de las tuyas.",
   "settings.folders.keep_window_days": "los últimos {days} días",
   "settings.folders.keep_window_all": "todo",
   "settings.folders.keep_note": "Esta cuenta guarda {window} en este servidor. En el menú de cada carpeta eliges si su correo se incluye.",

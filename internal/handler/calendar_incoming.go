@@ -102,7 +102,7 @@ func (h *Handler) processCalendarIncomingMessage(ctx context.Context, candidate 
 			break
 		}
 	}
-	if !invited || !strings.EqualFold(event.AccountEmail, reply.Organizer) || !strings.EqualFold(event.OrganizerEmail, reply.Organizer) {
+	if !invited || !event.OrganizerIsOwn() || !strings.EqualFold(event.OrganizerEmail, reply.Organizer) {
 		return errCalendarIncomingIgnored
 	}
 	if err := h.db.BeginCalendarIncomingDelivery(ctx, candidate, event, reply.Attendee); err != nil {
@@ -122,7 +122,7 @@ func (h *Handler) applyCalendarIncomingReply(ctx context.Context, candidate stor
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(existing.AccountEmail, reply.Organizer) || reply.Attendee != candidate.From {
+	if !existing.OrganizerIsOwn() || !strings.EqualFold(existing.OrganizerEmail, reply.Organizer) || reply.Attendee != candidate.From {
 		return errCalendarIncomingIgnored
 	}
 	source := storage.CalendarSource{ID: existing.SourceID, UserID: existing.UserID}

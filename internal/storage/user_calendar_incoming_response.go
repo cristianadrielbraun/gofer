@@ -97,7 +97,7 @@ func (db *DB) ReserveUserCalendarIncomingResponse(ctx context.Context, m *UserCa
 	}
 	e, source := event.Event(), event.Source()
 	single := e.SeriesRemoteID == "" && !calendarPublicationHasRecurrence(e.RecurrenceJSON)
-	if !CalendarSourceMailServer(source.Provider) || source.UserID != m.candidate.UserID || source.AccountID != m.candidate.AccountID || (single && date != "") || (!single && e.SeriesRemoteID == "") || e.ICalUID == "" || e.AccountEmail == "" || !strings.EqualFold(e.OrganizerEmail, e.AccountEmail) || m.receipt.Event != e.ID || m.receipt.UID != e.ICalUID || m.receipt.Attendee != m.candidate.From || m.receipt.Reason != "processing" || m.receipt.State != "retry" {
+	if !CalendarSourceMailServer(source.Provider) || source.UserID != m.candidate.UserID || source.AccountID != m.candidate.AccountID || (single && date != "") || (!single && e.SeriesRemoteID == "") || e.ICalUID == "" || !e.OrganizerIsOwn() || m.receipt.Event != e.ID || m.receipt.UID != e.ICalUID || m.receipt.Attendee != m.candidate.From || m.receipt.Reason != "processing" || m.receipt.State != "retry" {
 		return nil, ErrCalendarIncomingChanged
 	}
 	role := strings.ToLower(strings.TrimSpace(source.AccessRole))

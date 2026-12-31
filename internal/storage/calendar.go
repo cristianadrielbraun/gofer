@@ -128,6 +128,38 @@ type CalendarEvent struct {
 	SourceHidden      bool
 	SourceProvider    string // Read-only context from the source/account joins.
 	AccountEmail      string
+	// OrganizerIsIdentity is read-only context too: the organizer is one of
+	// the account's identities, and the event is not an invitation from it
+	// (calendarOrganizerIsIdentitySQL).
+	OrganizerIsIdentity bool
+}
+
+// OrganizerIsOwn reports whether the event is organized from the account's
+// own address or one of its identities, so that it can be changed here and
+// its guests' replies count.
+func (e CalendarEvent) OrganizerIsOwn() bool {
+	return e.OrganizerEmail != "" && (e.OrganizerIsIdentity || strings.EqualFold(e.OrganizerEmail, e.AccountEmail))
+}
+
+// calendarOrganizerIsIdentitySQL is the condition that an event was organized
+// from an identity of its account. It takes the query's names for the event,
+// the source and the account. An address can be shared, such as a team's
+// support address: when another address of the account is among the guests,
+// a colleague invited the user from it, and the event stays an invitation.
+// Google and Outlook say themselves who organizes an event.
+func calendarOrganizerIsIdentitySQL(event, source, account string) string {
+	return strings.NewReplacer("{e}", event, "{s}", source, "{a}", account).Replace(`({s}.provider IN ('caldav','jmap') AND {e}.organizer_email<>''
+ AND EXISTS(SELECT 1 FROM account_identities own WHERE own.account_id={a}.id AND lower(own.email)=lower({e}.organizer_email))
+ AND NOT EXISTS(SELECT 1 FROM (
+  SELECT lower(CASE WHEN json_valid(person.value) THEN json_extract(person.value,'$.email') END) AS email
+  FROM json_each(CASE WHEN json_valid({e}.attendees_json) THEN {e}.attendees_json ELSE '[]' END) person) invited
+  WHERE invited.email<>lower({e}.organizer_email) AND (invited.email=lower({a}.email_address)
+   OR EXISTS(SELECT 1 FROM account_identities own WHERE own.account_id={a}.id AND lower(own.email)=invited.email))))`)
+}
+
+// calendarOrganizerIsOwnSQL is CalendarEvent.OrganizerIsOwn as a condition.
+func calendarOrganizerIsOwnSQL(event, source, account string) string {
+	return `(lower(` + event + `.organizer_email)=lower(` + account + `.email_address) OR ` + calendarOrganizerIsIdentitySQL(event, source, account) + `)`
 }
 
 // ReplaceCalendarSources reconciles one provider account's discovered
@@ -795,9 +827,9 @@ func replaceCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID, sourceID s
 	return nil
 }
 
-const calendarEventSelect = calendarEventColumns + calendarEventFrom + ` AND event.is_deleted = 0`
+var calendarEventSelect = calendarEventColumns + calendarEventFrom + ` AND event.is_deleted = 0`
 
-const calendarEventColumns = `
+var calendarEventColumns = `
 		SELECT event.id, event.user_id, event.source_id, event.remote_id,
 		       event.ical_uid, event.series_remote_id, event.etag, event.status,
 		       event.summary, event.description, event.location, event.organizer_name,
@@ -806,7 +838,7 @@ const calendarEventColumns = `
 		       event.recurrence_json, event.attendees_json, event.online_meeting_json,
 		       event.html_link, event.provider_created_at, event.provider_updated_at,
 		       event.is_deleted, source.name, ` + calendarShownColorSQL + `, source.is_hidden, event.response_status,
-		       source.provider, account.email_address, event.reminder_minutes, event.show_as, event.is_private, event.event_type`
+		       source.provider, account.email_address, event.reminder_minutes, event.show_as, event.is_private, event.event_type, ` + calendarOrganizerIsIdentitySQL("event", "source", "account")
 
 const calendarEventFrom = `
 		FROM calendar_events event
@@ -886,7 +918,7 @@ func scanCalendarEvent(row interface{ Scan(...any) error }) (CalendarEvent, erro
 		&event.OnlineMeetingJSON, &event.HTMLLink, &providerCreatedAt, &providerUpdatedAt,
 		&isDeleted, &event.SourceName, &event.SourceColor, &sourceHidden,
 		&event.ResponseStatus,
-		&event.SourceProvider, &event.AccountEmail, &reminder, &event.ShowAs, &private, &event.EventType,
+		&event.SourceProvider, &event.AccountEmail, &reminder, &event.ShowAs, &private, &event.EventType, &event.OrganizerIsIdentity,
 	); err != nil {
 		return CalendarEvent{}, err
 	}

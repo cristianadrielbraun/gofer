@@ -452,7 +452,7 @@ func TestUserCalendarMeetingOwnedOrganizerAndSchedulingAgent(t *testing.T) {
 			} else if mode == "server-capability-lost" {
 				previousAgent = "SERVER"
 			}
-			agent, email, name, err := f.h.calendarMeetingAgent(ctx, p.source.Source(), credentials, previousAgent)
+			agent, organizer, err := f.h.calendarMeetingAgent(ctx, p.source.Source(), credentials, "", previousAgent)
 			allowed := mode == "server" || mode == "client"
 			if (err == nil) != allowed {
 				t.Fatal("owned scheduling selection", mode, agent, err)
@@ -464,8 +464,8 @@ func TestUserCalendarMeetingOwnedOrganizerAndSchedulingAgent(t *testing.T) {
 			if mode == "server" {
 				want = "SERVER"
 			}
-			if agent != want || email != "alice@example.com" || name != "alice" {
-				t.Fatal("organizer not copied from owner", agent, email, name)
+			if agent != want || organizer.Email != "alice@example.com" || organizer.Name != "alice" {
+				t.Fatal("organizer not copied from owner", agent, organizer.Email, organizer.Name)
 			}
 			if mode == "server" {
 				draft := calendarProviderDraft(t, false)

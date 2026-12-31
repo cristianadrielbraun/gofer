@@ -66,6 +66,34 @@ func (s *UserAccountStore) notificationGuard(ctx context.Context, source *UserCa
 	}
 }
 
+// calendarSenderTransport is how a meeting's email leaves when it is sent as
+// address: the account's way, or SMTP for an identity with its own server. An
+// address that is neither the account's nor a usable identity of it is
+// ErrAccountServicesChanged.
+func (s *UserAccountStore) calendarSenderTransport(ctx context.Context, service *AccountServiceSnapshot, address string) (transport string, err error) {
+	if strings.EqualFold(address, service.Identity().EmailAddress) {
+		return service.EmailTransport(), nil
+	}
+	err = s.WithAccountForUser(ctx, service.owner, service.id, func(_ *AccountStore, db *storage.DB) error {
+		identities, err := db.ListAccountIdentities(ctx, service.owner, service.id)
+		if err != nil {
+			return err
+		}
+		for _, identity := range identities {
+			if !identity.Usable() || !strings.EqualFold(address, identity.Email) {
+				continue
+			}
+			transport = service.EmailTransport()
+			if identity.HasOwnSMTP() {
+				transport = storage.OutgoingTransportSMTP
+			}
+			return nil
+		}
+		return ErrAccountServicesChanged
+	})
+	return transport, err
+}
+
 func (s *UserAccountStore) QueueCalendarNotification(ctx context.Context, source *UserCalendarSourceSnapshot, input storage.QueueOutgoingSendInput, event ...*UserCalendarEventSnapshot) (storage.OutgoingSend, error) {
 	if source == nil || source.repository != s || source.source == nil || source.service == nil || !storage.CalendarSourceMailServer(source.Source().Provider) {
 		return storage.OutgoingSend{}, storage.ErrCalendarSourceChanged
@@ -82,8 +110,12 @@ func (s *UserAccountStore) QueueCalendarNotification(ctx context.Context, source
 		}
 		events = append(events, original.event)
 	}
-	identity := service.Identity()
-	if !service.passwordMailbox() || !service.SendsEmail() || input.Transport != service.EmailTransport() || input.AccountID != service.id || !strings.EqualFold(input.EnvelopeFrom, identity.EmailAddress) || !notificationSourceWritable(collection) {
+	if !service.passwordMailbox() || !service.SendsEmail() || input.AccountID != service.id || !notificationSourceWritable(collection) {
+		return storage.OutgoingSend{}, ErrAccountServicesChanged
+	}
+	if transport, err := s.calendarSenderTransport(ctx, service, input.EnvelopeFrom); err != nil {
+		return storage.OutgoingSend{}, err
+	} else if input.Transport != transport {
 		return storage.OutgoingSend{}, ErrAccountServicesChanged
 	}
 	input.MIMEData = append([]byte(nil), input.MIMEData...)
@@ -227,7 +259,7 @@ func (s *UserAccountStore) RetryCalendarNotificationForEvent(ctx context.Context
 	var payload struct {
 		CalendarNotification struct{ UserID, SourceID, ResourceID, Method, Calendar string } `json:"calendar_notification"`
 	}
-	if json.Unmarshal(snapshot.send.MessageJSON, &payload) != nil || payload.CalendarNotification.UserID != proof.Owner || payload.CalendarNotification.SourceID != proof.Source || payload.CalendarNotification.ResourceID != event.Event().RemoteID || !notificationMatchesCalendarEvent(payload.CalendarNotification.Calendar, payload.CalendarNotification.Method, event.Event(), event.service.Identity().EmailAddress) {
+	if json.Unmarshal(snapshot.send.MessageJSON, &payload) != nil || payload.CalendarNotification.UserID != proof.Owner || payload.CalendarNotification.SourceID != proof.Source || payload.CalendarNotification.ResourceID != event.Event().RemoteID || !notificationMatchesCalendarEvent(payload.CalendarNotification.Calendar, payload.CalendarNotification.Method, event.Event(), snapshot.send.EnvelopeFrom) {
 		return storage.OutgoingSend{}, storage.ErrCalendarEventChanged
 	}
 	return s.retryCalendarNotification(ctx, snapshot, false, event)
@@ -265,7 +297,11 @@ func notificationMatchesCalendarEvent(raw, method string, event storage.Calendar
 		return false
 	}
 	address, err := mail.ParseAddress(u.Opaque)
-	return err == nil && address.Name == "" && address.Address == u.Opaque && !strings.ContainsAny(address.Address, "\r\n") && strings.EqualFold(address.Address, sender) && strings.EqualFold(address.Address, event.AccountEmail)
+	organizer := event.AccountEmail
+	if event.OrganizerIsIdentity {
+		organizer = event.OrganizerEmail
+	}
+	return err == nil && address.Name == "" && address.Address == u.Opaque && !strings.ContainsAny(address.Address, "\r\n") && strings.EqualFold(address.Address, sender) && strings.EqualFold(address.Address, organizer)
 }
 
 func (s *UserAccountStore) retryCalendarNotification(ctx context.Context, snapshot *UserCalendarNotificationSnapshot, confirmAmbiguous bool, event *UserCalendarEventSnapshot) (storage.OutgoingSend, error) {

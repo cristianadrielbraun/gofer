@@ -279,7 +279,7 @@ func calendarCachedCalDAVResponse(event storage.CalendarEvent) string {
 	if self == "" || organizer == "" {
 		return ""
 	}
-	if strings.EqualFold(self, organizer) {
+	if event.OrganizerIsIdentity || strings.EqualFold(self, organizer) {
 		return "organizer"
 	}
 	var attendees []struct{ Email, Status string }

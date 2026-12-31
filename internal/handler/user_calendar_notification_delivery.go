@@ -55,6 +55,17 @@ func (s *userMailDeliveryScope) deliverCalendarNotification(ctx context.Context,
 			if err != nil {
 				return err
 			}
+			if snapshot.IdentitySMTP {
+				cfg, password, err := s.identitySMTPRoute(operation, snapshot.IdentityID)
+				if err != nil {
+					return err
+				}
+				if err := h.userAccounts.ValidateCalendarNotification(operation, delivery); err != nil {
+					return err
+				}
+				result, err, _ = smtpclient.SendRawMessageWithTiming(operation, cfg, password, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
+				return err
+			}
 			service := delivery.Source().Service()
 			if service.EmailTransport() == storage.OutgoingTransportJMAP {
 				result, err = sendCalendarEmailOverJMAP(operation, service, func() error { return h.userAccounts.ValidateCalendarNotification(operation, delivery) }, send)

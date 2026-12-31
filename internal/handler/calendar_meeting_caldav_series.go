@@ -272,7 +272,7 @@ func (h *Handler) updateCalDAVMeetingOccurrence(ctx context.Context, source stor
 			return fail(err)
 		}
 	}
-	account, err := h.calendarReplyAccount(ctx, source)
+	organizer, err := h.calendarMeetingOrganizer(ctx, source, calendarOrganizerAddress(existing))
 	if err != nil {
 		return fail(err)
 	}
@@ -284,7 +284,7 @@ func (h *Handler) updateCalDAVMeetingOccurrence(ctx context.Context, source stor
 	if headers.Get("ETag") != existing.ETag {
 		return fail(errCalendarUpdateConflict)
 	}
-	if err := calendarMeetingCalDAVShape(current, headers, account.Email); err != nil {
+	if err := calendarMeetingCalDAVShape(current, headers, organizer.Email); err != nil {
 		return fail(err)
 	}
 	master, override, rid, err := calendarCalDAVOccurrenceResource(current, headers, existing, true)
@@ -298,10 +298,11 @@ func (h *Handler) updateCalDAVMeetingOccurrence(ctx context.Context, source stor
 	if err != nil {
 		return fail(err)
 	}
-	agent, email, name, err := h.calendarMeetingAgent(ctx, source, credentials, master.Props.Get("ORGANIZER").Params.Get("SCHEDULE-AGENT"))
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, calendarOrganizerAddress(existing), master.Props.Get("ORGANIZER").Params.Get("SCHEDULE-AGENT"))
 	if err != nil {
 		return fail(err)
 	}
+	email, name := organizer.Email, organizer.Name
 	// What the date's guests had before this change, for the cancellation.
 	before := override
 	if before == nil {
@@ -349,10 +350,8 @@ func (h *Handler) updateCalDAVMeetingOccurrence(ctx context.Context, source stor
 		if !changed.GuestsSet {
 			changed.Guests = oldGuests
 		}
-		for _, guest := range changed.Guests {
-			if strings.EqualFold(guest.Email, email) {
-				return fail(fmt.Errorf("you are already the organizer"))
-			}
+		if err := organizer.checkGuests(changed.Guests); err != nil {
+			return fail(err)
 		}
 		raw, err := calendarCreateICS(changed)
 		if err != nil {

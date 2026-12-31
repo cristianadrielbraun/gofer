@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "Mails, die du öffnest, bleiben immer auf diesem Server.",
   "settings.keep_content.confirm_opened_days": "Mails, die du {days} Tage lang nicht geöffnet hast, werden von diesem Server entfernt. Sie bleiben in ihren Ordnern und werden beim Öffnen wieder heruntergeladen, aber bis dahin findet die Suche die Wörter darin nicht. Markierte Mails, Entwürfe und Mails, die ohnehin behalten werden, werden nicht entfernt.",
   "server.text.couldnt_change_which_folders_are_kept": "Konnte nicht ändern, welche Ordner behalten werden.",
+  "server.text.one_of_the_guests_is_another_address_of": "Einer der Gäste ist eine andere Adresse dieses Kontos. Füge andere Personen als Gäste hinzu.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Dein Kalenderserver versendet die Einladungen und kennt die Adresse des Organisators nicht als eine deiner Adressen.",
   "settings.folders.keep_window_days": "die letzten {days} Tage",
   "settings.folders.keep_window_all": "alles",
   "settings.folders.keep_note": "Dieses Konto behält {window} auf diesem Server. Im Menü jedes Ordners wählst du, ob seine Mails dazugehören.",

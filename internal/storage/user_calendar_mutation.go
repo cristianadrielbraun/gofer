@@ -63,7 +63,7 @@ func calendarPublicationFields(event CalendarEvent) CalendarEvent {
 	// These fields come from joins, not the event row. Visibility may change
 	// independently without invalidating provider authority.
 	event.SourceName, event.SourceColor, event.SourceProvider, event.AccountEmail = "", "", "", ""
-	event.SourceHidden = false
+	event.SourceHidden, event.OrganizerIsIdentity = false, false
 	for _, at := range []**time.Time{&event.StartAt, &event.EndAt, &event.ProviderCreatedAt, &event.ProviderUpdatedAt} {
 		if *at != nil {
 			if (*at).IsZero() {

@@ -69,7 +69,7 @@ func (h *Handler) processUserCalendarIncoming(ctx context.Context, candidate sto
 			if err != nil {
 				return err
 			}
-			if !strings.EqualFold(event.Event().AccountEmail, reply.Organizer) || !strings.EqualFold(event.Event().OrganizerEmail, reply.Organizer) {
+			if !event.Event().OrganizerIsOwn() || !strings.EqualFold(event.Event().OrganizerEmail, reply.Organizer) {
 				return errCalendarIncomingIgnored
 			}
 			next, err = h.userAccounts.BeginCalendarIncomingDelivery(operation, claim, event)

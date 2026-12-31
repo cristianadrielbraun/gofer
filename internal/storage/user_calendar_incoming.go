@@ -275,7 +275,7 @@ func (db *DB) BeginUserCalendarIncomingDelivery(ctx context.Context, s *UserCale
 	e := event.Event()
 	source := event.Source()
 	c := s.candidate
-	if !CalendarSourceMailServer(source.Provider) || source.AccountID != c.AccountID || e.UserID != c.UserID || source.UserID != c.UserID || e.ICalUID == "" || e.AccountEmail == "" || !strings.EqualFold(e.OrganizerEmail, e.AccountEmail) {
+	if !CalendarSourceMailServer(source.Provider) || source.AccountID != c.AccountID || e.UserID != c.UserID || source.UserID != c.UserID || e.ICalUID == "" || !e.OrganizerIsOwn() {
 		return nil, ErrCalendarIncomingChanged
 	}
 	var guests []struct{ Email string }
@@ -339,14 +339,14 @@ func (db *DB) BeginUserCalendarIncomingDelivery(ctx context.Context, s *UserCale
 	return &next, nil
 }
 
-const calendarIncomingCandidatesSQL = `WITH invited AS (
+var calendarIncomingCandidatesSQL = `WITH invited AS (
  SELECT DISTINCT a.id AS account_id,a.user_id,lower(CASE WHEN json_valid(guest.value) THEN json_extract(guest.value,'$.email') END) AS email
  FROM calendar_events e JOIN calendar_sources s ON s.id=e.source_id AND s.user_id=e.user_id
  JOIN accounts a ON a.id=s.account_id AND a.user_id=s.user_id
  JOIN json_each(CASE WHEN json_valid(e.attendees_json) THEN e.attendees_json ELSE '[]' END) guest
  WHERE a.id=? AND a.user_id=? AND a.is_deleting=0 AND a.email_sync_enabled=1 AND a.sync_paused=0
  AND s.provider IN ('caldav','jmap') AND s.is_selected=1 AND s.is_deleted=0 AND e.is_deleted=0
- AND e.series_remote_id='' AND lower(e.organizer_email)=lower(a.email_address)
+ AND e.series_remote_id='' AND ` + calendarOrganizerIsOwnSQL("e", "s", "a") + `
  ) SELECT m.id,invited.user_id,invited.account_id,lower(m.from_email)
  FROM invited JOIN messages m ON m.account_id=invited.account_id AND lower(m.from_email)=invited.email
  LEFT JOIN calendar_incoming_messages seen ON seen.message_id=m.id

@@ -16,6 +16,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	ical "github.com/emersion/go-ical"
 	"github.com/google/uuid"
@@ -50,7 +51,12 @@ func (p *userCalendarRequest) queueNotification(ctx context.Context, source stor
 		return storage.ErrCalendarSourceChanged
 	}
 	identity := p.service().Identity()
-	guests = filterCalendarOrganizerGuests(guests, identity.EmailAddress)
+	account := models.Account{ID: source.AccountID, Email: identity.EmailAddress, Name: identity.DisplayName, SenderName: identity.SenderName}
+	sender, err := p.h.calendarAccountOrganizer(ctx, source, account, calendarNotificationOrganizer(cal))
+	if err != nil {
+		return err
+	}
+	guests = filterCalendarOrganizerGuests(guests, sender.Email)
 	if len(guests) == 0 {
 		return nil
 	}
@@ -66,7 +72,7 @@ func (p *userCalendarRequest) queueNotification(ctx context.Context, source stor
 	// owner's store; repeated saves never replay accepted/ambiguous deliveries.
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(source.ID+"\x00"+endpoint+"\x00"+key+"\x00"+method+"\x00"+strings.Join(recipients, ","))).String()
 	var previous storage.OutgoingSend
-	err := p.h.userAccounts.WithAccountForUser(ctx, source.UserID, source.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
+	err = p.h.userAccounts.WithAccountForUser(ctx, source.UserID, source.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 		var err error
 		previous, err = db.GetOutgoingSend(ctx, id)
 		return err
@@ -104,11 +110,15 @@ func (p *userCalendarRequest) queueNotification(ctx context.Context, source stor
 		subjectKey = "mail.outgoing.calendar.canceled"
 	}
 	textCtx := i18n.ForUser(ctx, source.UserID)
-	msg := &message.OutgoingMessage{FromName: identity.FromName(), FromEmail: identity.EmailAddress, Subject: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), TextBody: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), MessageID: message.NewMessageID(), Date: time.Now().UTC(), CalendarNotification: &message.CalendarNotification{UserID: source.UserID, SourceID: source.ID, ResourceID: endpoint, Method: method, Calendar: body, ExpectedCalendar: desired, Deleted: deleted}}
+	msg := &message.OutgoingMessage{Subject: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), TextBody: i18n.T(textCtx, subjectKey, "summary", calendarMailSummary(textCtx, summary)), MessageID: message.NewMessageID(), Date: time.Now().UTC(), CalendarNotification: &message.CalendarNotification{UserID: source.UserID, SourceID: source.ID, ResourceID: endpoint, Method: method, Calendar: body, ExpectedCalendar: desired, Deleted: deleted}}
 	for _, guest := range guests {
 		msg.To = append(msg.To, &netmail.Address{Name: guest.Name, Address: guest.Email})
 	}
+	sender.apply(msg)
 	transport := p.service().EmailTransport()
+	if sender.OwnSMTP {
+		transport = storage.OutgoingTransportSMTP
+	}
 	raw, err := buildOutgoingMIME(transport, msg)
 	if err != nil {
 		return err

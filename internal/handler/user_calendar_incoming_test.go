@@ -24,7 +24,7 @@ import (
 type ownedIncomingFixture struct {
 	*userContactPushFixture
 	mu                               sync.Mutex
-	body, etag, uid                  string
+	body, etag, uid, organizer       string
 	reads, writes                    int
 	missingRead, reject, ignoreWrite bool
 	beforeRead, afterWrite           func()
@@ -32,7 +32,7 @@ type ownedIncomingFixture struct {
 
 func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 	t.Helper()
-	f := &ownedIncomingFixture{etag: `"v1"`}
+	f := &ownedIncomingFixture{etag: `"v1"`, organizer: "alice@example.com"}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/alice/cal/event.ics" {
 			t.Error("foreign provider resource", r.URL.Path)
@@ -150,7 +150,7 @@ func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 
 func (f *ownedIncomingFixture) seed(t *testing.T, status string, stamp time.Time, signed bool) storage.CalendarIncomingMessage {
 	t.Helper()
-	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\nDTSTAMP:%s\r\nORGANIZER:mailto:alice@example.com\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, stamp.UTC().Format("20060102T150405Z"), status)
+	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\nDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
 	raw := []byte("From: guest@example.com\r\nTo: alice@example.com\r\nContent-Type: text/calendar; method=REPLY\r\n\r\n" + body)
 	if signed {
 		key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{24}, ed25519.SeedSize))
@@ -181,6 +181,15 @@ func (f *ownedIncomingFixture) seed(t *testing.T, status string, stamp time.Time
 	f.exec(t, `UPDATE messages SET raw_path=? WHERE id=?`, path, c.ID)
 	f.exec(t, `INSERT INTO message_folder_state(message_id,folder_id,remote_uid) VALUES(?,'incoming',?)`, c.ID, c.ID)
 	return c
+}
+
+// organizeFrom makes Alice's meeting one of an identity of her account.
+func (f *ownedIncomingFixture) organizeFrom(t *testing.T, address string) {
+	t.Helper()
+	f.exec(t, `INSERT INTO account_identities(id,account_id,name,email) VALUES('alias',?,'Sales team',?)`, f.accounts["alice"].ID, address)
+	f.exec(t, `UPDATE calendar_events SET organizer_email=? WHERE id='same-event'`, address)
+	f.body = strings.ReplaceAll(f.body, "mailto:"+f.organizer, "mailto:"+address)
+	f.organizer = address
 }
 func (f *ownedIncomingFixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()

@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "開いたメールは常にGoferに保存されます。",
   "settings.keep_content.confirm_opened_days": "{days}日間開いていないメールの保存データをGoferから削除します。メールはフォルダーに残り、開くと再ダウンロードされますが、それまでは本文を検索できません。スター付きメール、下書き、事前保存の対象になっているメールは削除されません。",
   "server.text.couldnt_change_which_folders_are_kept": "保存対象のフォルダーを変更できませんでした。",
+  "server.text.one_of_the_guests_is_another_address_of": "参加者に、このアカウントの別のアドレスが含まれています。他の人を参加者として追加してください。",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "招待はカレンダーサーバーから送信されますが、主催者のアドレスがあなたのアドレスとして登録されていません。",
   "settings.folders.keep_window_days": "直近{days}日間のメール",
   "settings.folders.keep_window_all": "すべてのメール",
   "settings.folders.keep_note": "このアカウントの{window}をGoferに保存します。各フォルダーのメニューで保存対象に含めるかを選択できます。",

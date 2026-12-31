@@ -9374,6 +9374,8 @@
   "settings.keep_content.confirm_opened_always": "La posta che apri resta sempre su questo server.",
   "settings.keep_content.confirm_opened_days": "La posta che non apri da {days} giorni viene rimossa da questo server. Resta nelle sue cartelle e viene scaricata di nuovo quando la apri, ma fino ad allora la ricerca non trova le parole al suo interno. I messaggi speciali, le bozze e la posta conservata comunque non vengono rimossi.",
   "server.text.couldnt_change_which_folders_are_kept": "Impossibile cambiare quali cartelle vengono conservate.",
+  "server.text.one_of_the_guests_is_another_address_of": "Uno degli invitati è un altro indirizzo di questo account. Aggiungi altre persone come invitati.",
+  "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Il tuo server del calendario invia gli inviti e non riconosce l'indirizzo dell'organizzatore come uno dei tuoi.",
   "settings.folders.keep_window_days": "gli ultimi {days} giorni",
   "settings.folders.keep_window_all": "tutto",
   "settings.folders.keep_note": "Questo account conserva {window} su questo server. Nel menu di ogni cartella scegli se includerne la posta.",
