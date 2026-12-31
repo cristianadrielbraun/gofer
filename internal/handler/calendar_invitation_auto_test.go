@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/mail/message"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 	"github.com/emersion/go-msgauth/dkim"
@@ -20,15 +21,15 @@ import (
 // changes an event already in the calendar.
 func TestForwardedMailInvitation(t *testing.T) {
 	raw := invitationTestMail("friend@example.org", "REQUEST", invitationTestEvent("0", ""))
-	if _, err := readMailInvitation(raw, "invite-uid", "guest@example.com", false); err == nil {
+	if _, err := readMailInvitation(raw, "invite-uid", []string{"guest@example.com"}, false); err == nil {
 		t.Fatal("forwarded invitation read as the organizer's")
 	}
-	invitation, err := readMailInvitation(raw, "invite-uid", "guest@example.com", true)
+	invitation, err := readMailInvitation(raw, "invite-uid", []string{"guest@example.com"}, true)
 	if err != nil || invitation.organizer != "host@example.com" || invitation.forwardedBy != "friend@example.org" {
 		t.Fatalf("forwarded: %+v %v", invitation, err)
 	}
 	own := invitationTestMail("friend@example.org", "REQUEST", strings.Replace(invitationTestEvent("0", ""), "ORGANIZER;CN=Host:mailto:host@example.com", "ORGANIZER:mailto:guest@example.com", 1))
-	if _, err := readMailInvitation(own, "invite-uid", "guest@example.com", true); err == nil {
+	if _, err := readMailInvitation(own, "invite-uid", []string{"guest@example.com"}, true); err == nil {
 		t.Fatal("own meeting forwarded back accepted")
 	}
 	source := storage.CalendarSource{ID: "source", Provider: "caldav", RemoteID: "https://dav.example.com/cal/", AccessRole: "owner"}
@@ -80,7 +81,7 @@ func TestImportMailInvitationsOnlyFromSigningOrganizers(t *testing.T) {
 	}
 	run := func(raw []byte) ([]string, error) {
 		var applied []string
-		err := h.importMailInvitations(t.Context(), raw, mailCalendarEvents(raw, "guest@example.com", time.UTC), "guest@example.com", offer, func(invitation mailInvitation, uid, sourceID string) error {
+		err := h.importMailInvitations(t.Context(), raw, mailCalendarEvents(raw, []string{"guest@example.com"}, time.UTC), newMailInvitationAddresses("guest@example.com", nil), offer, func(invitation mailInvitation, uid, sourceID string) error {
 			applied = append(applied, uid+" "+sourceID+" "+invitation.method)
 			return nil
 		})
@@ -105,8 +106,47 @@ func TestImportMailInvitationsOnlyFromSigningOrganizers(t *testing.T) {
 	}
 	// Nothing to do: the card offers nothing.
 	nothing := func(mailCalendarEvent) (*views.MailCalendarInvitation, error) { return nil, nil }
-	if err := h.importMailInvitations(t.Context(), raw, mailCalendarEvents(raw, "guest@example.com", time.UTC), "guest@example.com", nothing, nil); err != nil {
+	if err := h.importMailInvitations(t.Context(), raw, mailCalendarEvents(raw, []string{"guest@example.com"}, time.UTC), newMailInvitationAddresses("guest@example.com", nil), nothing, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Invitations to an alias are the user's own; those to a shared mailbox are
+// for everyone who reads it, and wait on the card.
+func TestImportMailInvitationsToAnIdentity(t *testing.T) {
+	h := &Handler{}
+	raw := signedInvitationTestMail(t, h, invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "")), "example.com")
+	for name, test := range map[string]struct {
+		identity models.Identity
+		invited  bool
+		added    int
+	}{
+		"alias":              {models.Identity{Email: "Guest@example.com"}, true, 1},
+		"shared mailbox":     {models.Identity{Email: "guest@example.com", SharedMailbox: "guest@example.com", SharedState: "active"}, true, 0},
+		"shared mailbox off": {models.Identity{Email: "guest@example.com", SharedMailbox: "guest@example.com", SharedState: "off"}, false, 0},
+		"another alias":      {models.Identity{Email: "desk@example.com"}, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			own := newMailInvitationAddresses("alex@example.com", []models.Identity{test.identity})
+			items := mailCalendarEvents(raw, own.all, time.UTC)
+			if len(items) != 1 || items[0].Invited != test.invited {
+				t.Fatalf("card: %+v", items)
+			}
+			added := 0
+			err := h.importMailInvitations(t.Context(), raw, items, own, func(item mailCalendarEvent) (*views.MailCalendarInvitation, error) {
+				return &views.MailCalendarInvitation{UID: item.UID, SourceID: "source"}, nil
+			}, func(invitation mailInvitation, _, _ string) error {
+				if invitation.account != "guest@example.com" {
+					t.Errorf("added for %s", invitation.account)
+				}
+				added++
+				return nil
+			})
+			var refusal calendarInvitationRefusal
+			if added != test.added || (added == 0) != errors.As(err, &refusal) {
+				t.Fatalf("added %d, %v", added, err)
+			}
+		})
 	}
 }
 
@@ -137,7 +177,7 @@ func TestMailInvitationWithWindowsZone(t *testing.T) {
 	zone := "BEGIN:VTIMEZONE\r\nTZID:Central Europe Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10\r\nEND:STANDARD\r\n" +
 		"BEGIN:DAYLIGHT\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\n"
 	event := strings.NewReplacer("DTSTART:20261002T070000Z", "DTSTART;TZID=Central Europe Standard Time:20261111T150000", "DTEND:20261002T080000Z", "DTEND;TZID=Central Europe Standard Time:20261111T153000").Replace(invitationTestEvent("0", ""))
-	invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", zone+event), "invite-uid", "guest@example.com", false)
+	invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", zone+event), "invite-uid", []string{"guest@example.com"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

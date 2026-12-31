@@ -88,11 +88,18 @@ func (h *Handler) readCalendarResponse(ctx context.Context, source storage.Calen
 		if err != nil {
 			return calendarResponseTarget{}, err
 		}
-		target, err := readCalDAVResponseTarget(ctx, source, event, scope, credentials.username, credentials.password, account.Email)
+		identities, err := h.calendarIdentities(ctx, source)
+		if err != nil {
+			return calendarResponseTarget{}, fmt.Errorf("load identities: %w", err)
+		}
+		target, err := readCalDAVResponseTarget(ctx, source, event, scope, credentials.username, credentials.password, ownAddresses(&account, identities))
 		if err == nil && !target.CalDAV.ServerScheduling {
 			cfg, cfgErr := h.accountStore.GetConfig(ctx, source.AccountID)
 			if cfgErr != nil || !accountSendsEmail(cfg) {
 				return calendarResponseTarget{}, calendarReplyConfigurationError("This server needs replies by email. Configure SMTP for this account before responding.")
+			}
+			if _, err := h.calendarReplySender(ctx, source, account, target.SelfEmail); err != nil {
+				return calendarResponseTarget{}, err
 			}
 		}
 		return target, err

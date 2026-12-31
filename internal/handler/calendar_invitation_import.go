@@ -38,15 +38,16 @@ func (e calendarInvitationRefusal) Error() string { return string(e) }
 // mailInvitation is the scheduling message in an email for one event UID.
 type mailInvitation struct {
 	method, organizer string
-	account           string         // The invited account's address.
+	account           string         // The invited address of the account.
 	forwardedBy       string         // Who sent it on, when not its organizer.
 	calendar          *ical.Calendar // The message's time zones and its events for the UID.
 }
 
 // readMailInvitation finds the REQUEST or CANCEL for uid in an email, and
-// checks it invites (or cancels for) the account. It must come from its
-// organizer, unless forwarded is allowed.
-func readMailInvitation(raw []byte, uid, account string, forwarded bool) (invitation mailInvitation, err error) {
+// checks it invites (or cancels for) one of own, the account's addresses with
+// its main one first. It must come from its organizer, unless forwarded is
+// allowed.
+func readMailInvitation(raw []byte, uid string, own []string, forwarded bool) (invitation mailInvitation, err error) {
 	defer func() {
 		if recover() != nil {
 			err = calendarInvitationRefusal("the invitation could not be read")
@@ -118,7 +119,7 @@ func readMailInvitation(raw []byte, uid, account string, forwarded bool) (invita
 		}
 		calendarInvitationZones(selected)
 		invitation = mailInvitation{method: method, calendar: selected}
-		return invitation, calendarInvitationCheck(&invitation, strings.ToLower(from.Address), strings.ToLower(account), forwarded)
+		return invitation, calendarInvitationCheck(&invitation, strings.ToLower(from.Address), own, forwarded)
 	}
 	return invitation, calendarInvitationRefusal("the email has no invitation for this event")
 }
@@ -166,12 +167,12 @@ func calendarInvitationZones(cal *ical.Calendar) {
 }
 
 // Every event must have one organizer, the email's sender unless forwarded
-// invitations are allowed, list the account as a guest, and otherwise be an
-// ordinary event or series date.
-func calendarInvitationCheck(invitation *mailInvitation, from, account string, forwarded bool) error {
+// invitations are allowed, list the same address of own as a guest, and
+// otherwise be an ordinary event or series date.
+func calendarInvitationCheck(invitation *mailInvitation, from string, own []string, forwarded bool) error {
 	cal := invitation.calendar
 	seen := map[string]bool{}
-	organizer := ""
+	organizer, account := "", ""
 	for _, event := range cal.Events() {
 		props := event.Props
 		address := ""
@@ -185,18 +186,18 @@ func calendarInvitationCheck(invitation *mailInvitation, from, account string, f
 		if address != from && !forwarded {
 			return calendarInvitationRefusal("the invitation isn't from its organizer")
 		}
-		if address == account {
+		if len(own) > 0 && strings.EqualFold(address, own[0]) {
 			return calendarInvitationRefusal("you organize this event")
 		}
-		invited := false
 		for _, person := range props["ATTENDEE"] {
-			email := calendarReplyAddress(person.Value)
-			if email == "" {
+			if calendarReplyAddress(person.Value) == "" {
 				return calendarInvitationRefusal("the invitation has an unsupported guest")
 			}
-			invited = invited || email == account
 		}
-		if !invited {
+		if account == "" {
+			account = calendarComponentInvitedAs(event.Component, own)
+		}
+		if account == "" || calendarComponentInvitedAs(event.Component, []string{account}) == "" {
 			return calendarInvitationRefusal("this account isn't invited")
 		}
 		key := calendarMeetingDateKey(event.Component)

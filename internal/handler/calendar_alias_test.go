@@ -520,3 +520,220 @@ func TestUserCalendarAliasNotificationNeedsTheOwnersIdentity(t *testing.T) {
 		t.Fatalf("sent %s without the identity: %v", id, err)
 	}
 }
+
+// aliasReplyFixture is calendarReplyHandlerFixture with the invitation sent
+// to an identity of the account, me@example.com.
+func aliasReplyFixture(t *testing.T) (*Handler, *replyDAVFixture) {
+	t.Helper()
+	h, f := calendarReplyHandlerFixture(t)
+	for _, statement := range []string{
+		`UPDATE accounts SET email_address='one@example.com' WHERE id='one-account'`,
+		`INSERT INTO account_identities(id,account_id,name,email,reply_to) VALUES('me','one-account','Sales team','me@example.com','desk@example.com')`,
+	} {
+		if _, err := h.db.Write().Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return h, f
+}
+
+func TestCalendarInvitationToAnAliasIsAnsweredFromTheAlias(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("own server %t", own), func(t *testing.T) {
+			h, _ := aliasReplyFixture(t)
+			if own {
+				if _, err := h.db.Write().Exec(`UPDATE account_identities SET smtp_host='smtp.example.org',smtp_port=587,smtp_tls_mode='starttls'`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			event, err := h.db.GetCalendarEvent(t.Context(), "one", "edit-event")
+			if err != nil || event.InvitedIdentity != "me@example.com" || calendarCachedCalDAVResponse(event) != "needsAction" {
+				t.Fatalf("shown as invited %q, answer %q, %v", event.InvitedIdentity, calendarCachedCalDAVResponse(event), err)
+			}
+			send, err := h.db.GetOutgoingSend(t.Context(), queueReplyThroughHandler(t, h))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var snapshot outgoingMessageSnapshot
+			if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			mime := string(send.MIMEData)
+			if send.EnvelopeFrom != "me@example.com" || !strings.Contains(mime, `From: "Sales team" <me@example.com>`) || !strings.Contains(mime, "desk@example.com") || strings.Contains(mime, "one@example.com") {
+				t.Fatalf("answered from %s: %s", send.EnvelopeFrom, mime)
+			}
+			if snapshot.IdentitySMTP != own || (own && snapshot.IdentityID != "me") {
+				t.Fatalf("sent through the wrong server: %+v", snapshot)
+			}
+		})
+	}
+}
+
+func TestCalendarAliasAnswerNeedsTheSameIdentityWhenItLeaves(t *testing.T) {
+	for name, test := range map[string]struct {
+		query, reason string
+	}{
+		"unchanged":  {`UPDATE account_identities SET name='Sales desk'`, ""},
+		"removed":    {`DELETE FROM account_identities`, "sending identity changed"},
+		"readdress":  {`UPDATE account_identities SET email='desk@example.com'`, "sending identity changed"},
+		"own server": {`UPDATE account_identities SET smtp_host='smtp.example.org',smtp_port=587,smtp_tls_mode='starttls'`, "sending identity changed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := aliasReplyFixture(t)
+			send, err := h.db.GetOutgoingSend(t.Context(), queueReplyThroughHandler(t, h))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.db.Write().Exec(test.query); err != nil {
+				t.Fatal(err)
+			}
+			var snapshot outgoingMessageSnapshot
+			if err := json.Unmarshal(send.MessageJSON, &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			unlock, err := h.beforeCalendarReplySend(t.Context(), send, snapshot.outgoingMessage())
+			unlock()
+			if (err == nil) != (test.reason == "") || err != nil && !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("before sending: %v, want %q", err, test.reason)
+			}
+		})
+	}
+}
+
+// The server of the fixture knows me@example.com as the user's address.
+func TestCalendarAliasAnswerFollowsTheServersOwnAddresses(t *testing.T) {
+	for name, test := range map[string]struct {
+		mode      string
+		own       []string
+		body      func(string) string
+		self      string
+		scheduled bool
+		reason    string
+	}{
+		"server knows the alias": {"server", []string{"one@example.com", "me@example.com"}, nil, "me@example.com", true, ""},
+		"server doesn't":         {"foreign", []string{"me@example.com", "foreign@example.com"}, nil, "", false, "doesn't know the invited address"},
+		"organizer wants emails": {"foreign", []string{"me@example.com", "foreign@example.com"}, func(body string) string {
+			return strings.Replace(body, "ORGANIZER:", "ORGANIZER;SCHEDULE-AGENT=CLIENT:", 1)
+		}, "foreign@example.com", false, ""},
+		"no scheduling":     {"fallback", []string{"one@example.com", "me@example.com"}, nil, "me@example.com", false, ""},
+		"both invited":      {"fallback", []string{"other@example.com", "me@example.com"}, nil, "other@example.com", false, ""},
+		"nobody is invited": {"foreign", []string{"me@example.com"}, nil, "", false, errCalendarNotInvitation.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReplyDAVFixture(t, test.mode, "event", "timed")
+			if test.body != nil {
+				f.body = test.body(f.body)
+			}
+			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "event", "user", "pass", test.own)
+			if test.reason != "" {
+				if err == nil || !strings.Contains(err.Error(), test.reason) || f.writes != 0 {
+					t.Fatalf("answer allowed: %v, want %q", err, test.reason)
+				}
+				return
+			}
+			if err != nil || target.SelfEmail != test.self || target.CalDAV.ServerScheduling != test.scheduled {
+				t.Fatalf("answers as %q, by the server %t, %v", target.SelfEmail, target.CalDAV != nil && target.CalDAV.ServerScheduling, err)
+			}
+		})
+	}
+}
+
+// aliasInvitationDAV serves Alice's invitation as one sent to address.
+func aliasInvitationDAV(address string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(204)
+			return
+		}
+		w.Header().Set("Content-Type", "text/calendar")
+		w.Header().Set("ETag", `"v1"`)
+		fmt.Fprintf(w, "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Gofer//Fixture//EN\r\nBEGIN:VEVENT\r\nUID:private-uid\r\nDTSTART:20261003T100000Z\r\nDTEND:20261003T110000Z\r\nSUMMARY:Private invitation\r\nORGANIZER:mailto:organizer@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", address)
+	})
+}
+
+func addOwnedIdentity(t *testing.T, f *userContactPushFixture, owner string, identity models.Identity) {
+	t.Helper()
+	identity.AccountID = f.accounts[owner].ID
+	if identity.SMTPHost != "" {
+		if err := f.system.AddPlaintextTransportException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.system.AddPrivateTargetException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.h.userAccounts.WithUser(t.Context(), owner, func(local *config.AccountStore, db *storage.DB) error {
+		saved, err := db.SaveAccountIdentityGuarded(t.Context(), owner, identity, nil)
+		if err == nil && identity.SMTPHost != "" {
+			err = local.SetIdentitySMTPPassword(t.Context(), owner, saved.AccountID, saved.ID, "team-secret", nil)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUserCalendarInvitationToAnAliasIsAnsweredFromTheAlias(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprintf("own server %t", own), func(t *testing.T) {
+			account, team := newRecordingSMTPServer(t), newRecordingSMTPServer(t)
+			identity := models.Identity{Name: "Sales team", Email: "team@example.com"}
+			used, unused := account, team
+			if own {
+				identity.SMTPHost, identity.SMTPPort, identity.SMTPTLSMode, identity.SMTPUsername = "127.0.0.1", team.port, "plaintext", "team-login"
+				used, unused = team, account
+			}
+			f, _ := ownedReplyInvitationFixture(t, "127.0.0.1", account.port, nil, aliasInvitationDAV("team@example.com"))
+			addOwnedIdentity(t, f, "alice", identity)
+			id, err := queueOwnedReply(t, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if more, err := ownedReplyDeliveryScope(t, f).send(t.Context()); !more || err != nil {
+				t.Fatal("not sent", more, err)
+			}
+			sent := used.messages()
+			if len(sent) != 1 || sent[0].from != "<team@example.com>" || !strings.Contains(sent[0].data, `From: "Sales team" <team@example.com>`) || strings.Contains(sent[0].data, "alice@example.com") {
+				t.Fatalf("sent %+v", sent)
+			}
+			if own && sent[0].login != "team-login:team-secret" {
+				t.Fatalf("signed in as %s", sent[0].login)
+			}
+			if len(unused.messages()) != 0 {
+				t.Fatal("sent through the other server too")
+			}
+			if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(_ *config.AccountStore, db *storage.DB) error {
+				send, err := db.GetOutgoingSend(t.Context(), id)
+				if err == nil && send.Status != storage.OutgoingSendSent {
+					t.Fatalf("recorded as %s: %s", send.Status, send.LastError)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Bob's identity with the same address is no reason to answer as Alice's.
+func TestUserCalendarAliasAnswerNeedsTheOwnersIdentity(t *testing.T) {
+	account := newRecordingSMTPServer(t)
+	f, _ := ownedReplyInvitationFixture(t, "127.0.0.1", account.port, nil, aliasInvitationDAV("team@example.com"))
+	addOwnedIdentity(t, f, "bob", models.Identity{Email: "team@example.com"})
+	if _, err := queueOwnedReply(t, f); err == nil {
+		t.Fatal("answered as an address of someone else")
+	}
+	addOwnedIdentity(t, f, "alice", models.Identity{Email: "team@example.com"})
+	if _, err := queueOwnedReply(t, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(_ *config.AccountStore, db *storage.DB) error {
+		_, err := db.Write().Exec(`DELETE FROM account_identities`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ownedReplyDeliveryScope(t, f).send(t.Context()); err == nil || len(account.messages()) != 0 {
+		t.Fatalf("sent without the identity: %v", err)
+	}
+}

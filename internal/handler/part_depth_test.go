@@ -22,9 +22,9 @@ func TestDeeplyNestedMessagesAreGivenUpOnEarly(t *testing.T) {
 	}
 	raw := []byte(b.String())
 	for name, read := range map[string]func() bool{
-		"events shown with a message": func() bool { return len(mailCalendarEvents(raw, "robin@example.com", time.UTC)) == 0 },
+		"events shown with a message": func() bool { return len(mailCalendarEvents(raw, []string{"robin@example.com"}, time.UTC)) == 0 },
 		"invitation": func() bool {
-			_, err := readMailInvitation(raw, "lunch@example.com", "robin@example.com", false)
+			_, err := readMailInvitation(raw, "lunch@example.com", []string{"robin@example.com"}, false)
 			return err != nil
 		},
 		"import into Outlook": func() bool { _, _, err := outlookMessageJSON(mailImportMessage{Raw: raw}); return err != nil },

@@ -28,7 +28,7 @@ func invitationTestEvent(sequence, extra string) string {
 }
 
 func TestMailInvitationIsFromItsOrganizerToTheAccount(t *testing.T) {
-	if _, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "")), "invite-uid", "guest@example.com", false); err != nil {
+	if _, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "")), "invite-uid", []string{"guest@example.com"}, false); err != nil {
 		t.Fatal(err)
 	}
 	for name, raw := range map[string][]byte{
@@ -41,9 +41,45 @@ func TestMailInvitationIsFromItsOrganizerToTheAccount(t *testing.T) {
 		"extra dates":     invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "RDATE:20261005T070000Z\r\n")),
 		"invalid version": invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("x", "")),
 	} {
-		if _, err := readMailInvitation(raw, "invite-uid", "guest@example.com", false); err == nil {
+		if _, err := readMailInvitation(raw, "invite-uid", []string{"guest@example.com"}, false); err == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// The user is invited at one address in the whole invitation, and it is that
+// address whose answer the calendar then keeps.
+func TestMailInvitationToAnAlias(t *testing.T) {
+	event := func(guest, extra string) string {
+		return strings.Replace(invitationTestEvent("0", extra), "guest@example.com", guest, 1)
+	}
+	series := event("desk@example.com", "RRULE:FREQ=DAILY;COUNT=3\r\n")
+	date := "RECURRENCE-ID:20261003T070000Z\r\n"
+	for name, test := range map[string]struct{ events, account string }{
+		"alias":                      {event("Desk@example.com", ""), "desk@example.com"},
+		"account and alias":          {event("desk@example.com", "ATTENDEE:mailto:alex@example.com\r\n"), "alex@example.com"},
+		"same alias on a date":       {series + event("desk@example.com", date), "desk@example.com"},
+		"another alias on a date":    {series + event("team@example.com", date), ""},
+		"nobody":                     {event("other@example.com", ""), ""},
+		"organized by the account":   {strings.Replace(event("desk@example.com", ""), "host@example.com", "alex@example.com", 1), ""},
+		"organized by another alias": {strings.Replace(event("desk@example.com", ""), "host@example.com", "team@example.com", 1), "desk@example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", test.events), "invite-uid", []string{"alex@example.com", "team@example.com", "desk@example.com"}, true)
+			if (err == nil) != (test.account != "") || err == nil && invitation.account != test.account {
+				t.Fatalf("invited as %q, want %q, %v", invitation.account, test.account, err)
+			}
+		})
+	}
+
+	source, credentials, body := invitationTestCalendar(t)
+	invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", strings.Replace(event("desk@example.com", ""), "PARTSTAT=NEEDS-ACTION", "PARTSTAT=ACCEPTED", 1)), "invite-uid", []string{"alex@example.com", "desk@example.com"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := applyCalDAVInvitation(davTestContext(t), source, credentials, invitation, storage.CalendarEvent{})
+	if err != nil || !strings.Contains(body(endpoint), "desk@example.com") || strings.Contains(body(endpoint), "PARTSTAT=ACCEPTED") {
+		t.Fatalf("added with the sender's answer: %v %s", err, body(endpoint))
 	}
 }
 
@@ -94,7 +130,7 @@ func TestCalDAVInvitationAddUpdateAndCancel(t *testing.T) {
 	credentials := calendarCredentials{username: "user", password: "pass", baseURL: source.RemoteID}
 	invitation := func(method, events string) mailInvitation {
 		t.Helper()
-		result, err := readMailInvitation(invitationTestMail("host@example.com", method, events), "invite-uid", "guest@example.com", false)
+		result, err := readMailInvitation(invitationTestMail("host@example.com", method, events), "invite-uid", []string{"guest@example.com"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,7 +242,7 @@ func TestInvitationIsAddedUnansweredAndWithoutEmailAlarms(t *testing.T) {
 	source, credentials, body := invitationTestCalendar(t, "guest@example.com", "guest.alias@example.com")
 	apply := func(events string, existing storage.CalendarEvent) (string, error) {
 		t.Helper()
-		invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", events), "invite-uid", "guest@example.com", false)
+		invitation, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", events), "invite-uid", []string{"guest@example.com"}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -280,7 +316,7 @@ func TestInvitationOrganizedByTheReadersOtherAddressIsRefused(t *testing.T) {
 	source, credentials, body := invitationTestCalendar(t, "guest@example.com", "Guest.Alias@example.com")
 	event := strings.Replace(invitationTestEvent("0", "ATTENDEE:mailto:third@example.net\r\n"), "mailto:host@example.com", "mailto:guest.alias@example.com", 1)
 	for _, from := range []string{"guest.alias@example.com", "someone@example.net"} {
-		invitation, err := readMailInvitation(invitationTestMail(from, "REQUEST", event), "invite-uid", "guest@example.com", true)
+		invitation, err := readMailInvitation(invitationTestMail(from, "REQUEST", event), "invite-uid", []string{"guest@example.com"}, true)
 		if err != nil {
 			t.Fatal(err)
 		}

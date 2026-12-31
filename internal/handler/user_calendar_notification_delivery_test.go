@@ -94,24 +94,7 @@ func ownedNotificationDeliveryFixture(t *testing.T, host string, port int, kind,
 		}
 	}
 	for _, identity := range organizers {
-		identity.AccountID = f.accounts["alice"].ID
-		if identity.SMTPHost != "" {
-			if err := f.system.AddPlaintextTransportException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.system.AddPrivateTargetException(t.Context(), "smtp", identity.SMTPHost, identity.SMTPPort, "fixture"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(local *config.AccountStore, db *storage.DB) error {
-			saved, err := db.SaveAccountIdentityGuarded(t.Context(), "alice", identity, nil)
-			if err == nil && identity.SMTPHost != "" {
-				err = local.SetIdentitySMTPPassword(t.Context(), "alice", saved.AccountID, saved.ID, "team-secret", nil)
-			}
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
+		addOwnedIdentity(t, f, "alice", identity)
 	}
 	source, err := f.h.userAccounts.SnapshotCalendarSource(t.Context(), "alice", "same-source")
 	if err != nil {

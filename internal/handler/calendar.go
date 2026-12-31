@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -264,9 +265,10 @@ func calendarViewEvent(ctx context.Context, event storage.CalendarEvent) views.C
 }
 
 // CalDAV sync retains per-attendee PARTSTAT, rather than a provider "self"
-// flag. For display only, match the linked mailbox exactly; never use another
-// guest's reply or guess based on the number of attendees. Response actions
-// continue to verify identity and version with the server independently.
+// flag. For display only, match the linked mailbox or its invited identity
+// exactly; never use another guest's reply or guess based on the number of
+// attendees. Response actions continue to verify identity and version with the
+// server independently.
 func calendarCachedCalDAVResponse(event storage.CalendarEvent) string {
 	address := func(value string) string {
 		value = strings.TrimSpace(value)
@@ -275,7 +277,7 @@ func calendarCachedCalDAVResponse(event storage.CalendarEvent) string {
 		}
 		return calendarReplyAddress(value)
 	}
-	self, organizer := address(event.AccountEmail), address(event.OrganizerEmail)
+	self, organizer := address(cmp.Or(event.InvitedIdentity, event.AccountEmail)), address(event.OrganizerEmail)
 	if self == "" || organizer == "" {
 		return ""
 	}

@@ -149,6 +149,18 @@ func ownedReplySMTPServer(t *testing.T, final string, beforeFinal func(string), 
 
 func ownedReplyDeliveryFixture(t *testing.T, smtpHost string, smtpPort int, beforeDAV func(*userContactPushFixture, *http.Request), provider ...http.Handler) (*userContactPushFixture, string, *atomic.Int32) {
 	t.Helper()
+	f, calls := ownedReplyInvitationFixture(t, smtpHost, smtpPort, beforeDAV, provider...)
+	id, err := queueOwnedReply(t, f)
+	if err != nil {
+		t.Fatal("native reply queue", err)
+	}
+	return f, id, calls
+}
+
+// ownedReplyInvitationFixture is ownedReplyDeliveryFixture before Alice
+// answers the invitation.
+func ownedReplyInvitationFixture(t *testing.T, smtpHost string, smtpPort int, beforeDAV func(*userContactPushFixture, *http.Request), provider ...http.Handler) (*userContactPushFixture, *atomic.Int32) {
+	t.Helper()
 	var f *userContactPushFixture
 	calls := &atomic.Int32{}
 	dav := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +224,12 @@ func ownedReplyDeliveryFixture(t *testing.T, smtpHost string, smtpPort int, befo
 			t.Fatal(err)
 		}
 	}
+	return f, calls
+}
+
+// queueOwnedReply accepts Alice's invitation, which queues the email about it.
+func queueOwnedReply(t *testing.T, f *userContactPushFixture) (string, error) {
+	t.Helper()
 	event, err := f.h.userAccounts.SnapshotCalendarEvent(t.Context(), "alice", "same-event")
 	if err != nil {
 		t.Fatal(err)
@@ -231,10 +249,7 @@ func ownedReplyDeliveryFixture(t *testing.T, smtpHost string, smtpPort int, befo
 		id = result.DeliveryID
 		return err
 	})
-	if err != nil {
-		t.Fatal("native reply queue", err)
-	}
-	return f, id, calls
+	return id, err
 }
 
 func ownedReplyDeliveryScope(t *testing.T, f *userContactPushFixture) *userMailDeliveryScope {

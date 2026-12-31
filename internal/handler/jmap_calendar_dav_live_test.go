@@ -491,7 +491,7 @@ func TestJMAPCalendarLiveInvitations(t *testing.T) {
 			"DTSTART:" + start.Format("20060102T150405Z") + "\r\nDTEND:" + start.Add(time.Hour).Format("20060102T150405Z") + "\r\nSUMMARY:Gofer live import " + tag + "\r\n" +
 			"ORGANIZER;CN=Omar Haddad:mailto:omar.haddad@example.test\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:" + live.user + "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
 	}
-	invitation, err := readMailInvitation(invitationMail("REQUEST", "0"), uid, live.user, false)
+	invitation, err := readMailInvitation(invitationMail("REQUEST", "0"), uid, []string{live.user}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestJMAPCalendarLiveInvitations(t *testing.T) {
 		t.Fatalf("forwarded messages = %d, %v", forwarded, err)
 	}
 
-	cancellation, err := readMailInvitation(invitationMail("CANCEL", "1"), uid, live.user, false)
+	cancellation, err := readMailInvitation(invitationMail("CANCEL", "1"), uid, []string{live.user}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

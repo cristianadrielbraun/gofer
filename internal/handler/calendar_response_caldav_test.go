@@ -204,7 +204,7 @@ func TestCalDAVResponsePaths(t *testing.T) {
 			for _, answer := range []string{"accepted", "tentative", "declined"} {
 				t.Run(scope+"/"+mode+"/"+answer, func(t *testing.T) {
 					f := newReplyDAVFixture(t, mode, scope, "timed")
-					target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, scope, "user", "pass", "me@example.com")
+					target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, scope, "user", "pass", []string{"me@example.com"})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -247,7 +247,7 @@ func TestCalDAVResponseOccurrenceDates(t *testing.T) {
 	for _, kind := range []string{"timed", "all-day", "dst", "first", "moved"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newReplyDAVFixture(t, "server", "occurrence", kind)
-			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "occurrence", "user", "pass", "me@example.com")
+			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "occurrence", "user", "pass", []string{"me@example.com"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -280,7 +280,7 @@ func TestCalDAVResponseGuards(t *testing.T) {
 	for _, mode := range []string{"stale", "foreign", "organizer", "duplicate", "delegated", "none", "options-fail", "cross-principal", "report-race", "race", "denied", "unconfirmed", "pending", "delivery-failed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newReplyDAVFixture(t, mode, "occurrence", "timed")
-			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "occurrence", "user", "pass", "me@example.com")
+			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "occurrence", "user", "pass", []string{"me@example.com"})
 			post := mode == "race" || mode == "denied" || mode == "unconfirmed" || mode == "pending" || mode == "delivery-failed"
 			if !post {
 				if err == nil || f.writes != 0 {
@@ -307,7 +307,7 @@ func TestCalDAVReplyIdentityAndTimezoneFallback(t *testing.T) {
 	for _, mode := range []string{"server", "fallback", "client"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newReplyDAVFixture(t, mode, "series", "dst")
-			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "series", "user", "pass", "different@example.com")
+			target, err := readCalDAVResponseTarget(davTestContext(t), f.source, f.event, "series", "user", "pass", []string{"different@example.com"})
 			if mode != "server" {
 				if err == nil {
 					t.Fatal("email fallback impersonated another attendee")

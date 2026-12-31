@@ -132,6 +132,10 @@ type CalendarEvent struct {
 	// the account's identities, and the event is not an invitation from it
 	// (calendarOrganizerIsIdentitySQL).
 	OrganizerIsIdentity bool
+	// InvitedIdentity is read-only context as well: the identity of the
+	// account that someone else's event invites, when it doesn't invite the
+	// account's own address (calendarInvitedIdentitySQL). Empty otherwise.
+	InvitedIdentity string
 }
 
 // OrganizerIsOwn reports whether the event is organized from the account's
@@ -155,6 +159,20 @@ func calendarOrganizerIsIdentitySQL(event, source, account string) string {
   FROM json_each(CASE WHEN json_valid({e}.attendees_json) THEN {e}.attendees_json ELSE '[]' END) person) invited
   WHERE invited.email<>lower({e}.organizer_email) AND (invited.email=lower({a}.email_address)
    OR EXISTS(SELECT 1 FROM account_identities own WHERE own.account_id={a}.id AND lower(own.email)=invited.email))))`)
+}
+
+// calendarInvitedIdentitySQL is CalendarEvent.InvitedIdentity as an
+// expression. With several identities invited, it is the first in the
+// account's order.
+func calendarInvitedIdentitySQL(event, source, account string) string {
+	return strings.NewReplacer("{e}", event, "{s}", source, "{a}", account).Replace(`COALESCE((SELECT lower(own.email) FROM account_identities own
+ WHERE own.account_id={a}.id AND {s}.provider IN ('caldav','jmap') AND {e}.organizer_email<>''
+ AND lower({e}.organizer_email) NOT IN (lower({a}.email_address),lower(own.email))
+ AND lower(own.email) IN (SELECT lower(CASE WHEN json_valid(person.value) THEN json_extract(person.value,'$.email') END)
+  FROM json_each(CASE WHEN json_valid({e}.attendees_json) THEN {e}.attendees_json ELSE '[]' END) person)
+ AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid({e}.attendees_json) THEN {e}.attendees_json ELSE '[]' END) person
+  WHERE lower(CASE WHEN json_valid(person.value) THEN json_extract(person.value,'$.email') END)=lower({a}.email_address))
+ ORDER BY own.sort_order,own.created_at,own.id LIMIT 1),'')`)
 }
 
 // calendarOrganizerIsOwnSQL is CalendarEvent.OrganizerIsOwn as a condition.
@@ -838,7 +856,7 @@ var calendarEventColumns = `
 		       event.recurrence_json, event.attendees_json, event.online_meeting_json,
 		       event.html_link, event.provider_created_at, event.provider_updated_at,
 		       event.is_deleted, source.name, ` + calendarShownColorSQL + `, source.is_hidden, event.response_status,
-		       source.provider, account.email_address, event.reminder_minutes, event.show_as, event.is_private, event.event_type, ` + calendarOrganizerIsIdentitySQL("event", "source", "account")
+		       source.provider, account.email_address, event.reminder_minutes, event.show_as, event.is_private, event.event_type, ` + calendarOrganizerIsIdentitySQL("event", "source", "account") + `, ` + calendarInvitedIdentitySQL("event", "source", "account")
 
 const calendarEventFrom = `
 		FROM calendar_events event
@@ -918,7 +936,7 @@ func scanCalendarEvent(row interface{ Scan(...any) error }) (CalendarEvent, erro
 		&event.OnlineMeetingJSON, &event.HTMLLink, &providerCreatedAt, &providerUpdatedAt,
 		&isDeleted, &event.SourceName, &event.SourceColor, &sourceHidden,
 		&event.ResponseStatus,
-		&event.SourceProvider, &event.AccountEmail, &reminder, &event.ShowAs, &private, &event.EventType, &event.OrganizerIsIdentity,
+		&event.SourceProvider, &event.AccountEmail, &reminder, &event.ShowAs, &private, &event.EventType, &event.OrganizerIsIdentity, &event.InvitedIdentity,
 	); err != nil {
 		return CalendarEvent{}, err
 	}

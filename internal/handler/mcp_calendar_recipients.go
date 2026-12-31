@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
@@ -30,11 +31,26 @@ func withMCPRecipients(ctx context.Context, declared []string, own map[string]bo
 
 // mcpCalendarRecipients is ctx for an MCP call on event that declared
 // declared. The user's own addresses, those of the event's account and its
-// identities, may be named too.
+// identities, may be named too. An event organized from, or that invites, a
+// shared mailbox the token may not send as is refused: the email about it
+// would come from there.
 func (h *Handler) mcpCalendarRecipients(ctx context.Context, userID string, event storage.CalendarEvent, source storage.CalendarSource, declared []string) (context.Context, error) {
 	identities, err := h.mcpAccountIdentities(ctx, userID, source.AccountID)
 	if err != nil {
 		return ctx, err
+	}
+	sender := event.InvitedIdentity
+	if event.OrganizerIsIdentity {
+		sender = event.OrganizerEmail
+	}
+	if sender != "" {
+		allows, err := h.mcpSenders(ctx, &models.Account{ID: source.AccountID, Identities: identities})
+		if err != nil {
+			return ctx, err
+		}
+		if !allows(sender) {
+			return ctx, fmt.Errorf("this token may not send as %s (see list_accounts)", sender)
+		}
 	}
 	own := map[string]bool{}
 	for _, address := range ownAddresses(&models.Account{Email: event.AccountEmail}, identities) {

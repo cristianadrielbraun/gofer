@@ -9379,6 +9379,7 @@
   "server.text.one_of_the_guests_is_another_address_of": "One of the guests is another address of this account. Add other people as guests.",
   "server.text.the_organizer_of_an_event_can_t_be": "The organizer of an event can't be changed.",
   "server.text.this_account_doesn_t_have_that_address_reopen": "This account doesn't have that address. Reopen the event and choose another one to send from.",
+  "server.text.your_calendar_server_sends_the_answers_and_doesn": "Your calendar server sends the answers and doesn't know the invited address as one of yours.",
   "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Your calendar server sends the invitations and doesn't know the organizer's address as one of yours.",
   "settings.folders.keep_window_days": "the last {days} days",
   "settings.folders.keep_window_all": "everything",

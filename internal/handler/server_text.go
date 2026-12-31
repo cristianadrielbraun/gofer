@@ -1276,6 +1276,7 @@ var serverTextKeys = map[string]string{
 	"Web Push is not set up for this browser.":                               "server.error.web_push_is_not_set_up_for",
 	"Web Push is not set up for this browser. Turn notifications off and on again to register it.": "server.error.web_push_is_not_set_up_for_alt",
 	"You are already the organizer; add other people as guests.":                                   "server.text.you_are_already_the_organizer_add_other_people",
+	"Your calendar server sends the answers and doesn't know the invited address as one of yours.": "server.text.your_calendar_server_sends_the_answers_and_doesn",
 	"You organize this event.":                                        "server.msg.you_organize_this_event",
 	"Your accounts changed. Reload the page and try again.":           "server.error.your_accounts_changed_reload_the_page_and",
 	"Your rules changed. Reload the page and try again.":              "server.error.your_rules_changed_reload_the_page_and",

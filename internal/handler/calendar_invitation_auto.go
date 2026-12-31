@@ -29,7 +29,7 @@ const (
 // importMailInvitations does what the cards of an email's invitations
 // offer, for those its organizer sent and signed. offer says what a card
 // offers, and apply does it.
-func (h *Handler) importMailInvitations(ctx context.Context, raw []byte, items []mailCalendarEvent, address string, offer func(mailCalendarEvent) (*views.MailCalendarInvitation, error), apply func(invitation mailInvitation, uid, sourceID string) error) error {
+func (h *Handler) importMailInvitations(ctx context.Context, raw []byte, items []mailCalendarEvent, own mailInvitationAddresses, offer func(mailCalendarEvent) (*views.MailCalendarInvitation, error), apply func(invitation mailInvitation, uid, sourceID string) error) error {
 	done := map[string]bool{}
 	verified := false
 	var problems []error
@@ -46,7 +46,7 @@ func (h *Handler) importMailInvitations(ctx context.Context, raw []byte, items [
 		if card == nil {
 			continue
 		}
-		invitation, err := readMailInvitation(raw, item.UID, address, false)
+		invitation, err := readMailInvitation(raw, item.UID, own.personal, false)
 		if err != nil {
 			problems = append(problems, err)
 			continue
@@ -146,7 +146,7 @@ func (h *Handler) runCalendarInvitationTick(ctx context.Context) {
 }
 
 func (h *Handler) processCalendarInvitationMessage(ctx context.Context, candidate storage.CalendarInvitationMessage) error {
-	items, accountID, raw, address, err := h.readMailCalendarMessage(ctx, strconv.FormatInt(candidate.ID, 10))
+	items, accountID, raw, own, err := h.readMailCalendarMessage(ctx, strconv.FormatInt(candidate.ID, 10))
 	if err != nil {
 		return err
 	}
@@ -161,12 +161,12 @@ func (h *Handler) processCalendarInvitationMessage(ctx context.Context, candidat
 		return err
 	}
 	applied := false
-	err = h.importMailInvitations(ctx, raw, items, address, func(item mailCalendarEvent) (*views.MailCalendarInvitation, error) {
+	err = h.importMailInvitations(ctx, raw, items, own, func(item mailCalendarEvent) (*views.MailCalendarInvitation, error) {
 		candidates, err := h.db.ListMailCalendarEvents(ctx, candidate.UserID, accountID, item.UID)
 		if err != nil {
 			return nil, err
 		}
-		return mailCalendarInvitationOffer(ctx, item, candidates, sources, accountID, address), nil
+		return mailCalendarInvitationOffer(ctx, item, candidates, sources, accountID, own.all[0]), nil
 	}, func(invitation mailInvitation, uid, sourceID string) error {
 		err := h.applyMailInvitation(ctx, accountID, invitation, uid, sourceID)
 		applied = applied || err == nil
@@ -219,7 +219,7 @@ func (h *Handler) runUserCalendarInvitations(ctx context.Context, owner, account
 
 func (h *Handler) processUserCalendarInvitation(ctx context.Context, candidate storage.CalendarInvitationMessage) error {
 	return h.userIMAP.RunUserServiceWork(ctx, candidate.UserID, func(ctx context.Context) error {
-		items, raw, _, err := h.readUserMailCalendarEvents(ctx, strconv.FormatInt(candidate.ID, 10))
+		items, raw, own, _, err := h.readUserMailCalendarEvents(ctx, strconv.FormatInt(candidate.ID, 10))
 		if err != nil {
 			return err
 		}
@@ -238,7 +238,7 @@ func (h *Handler) processUserCalendarInvitation(ctx context.Context, candidate s
 			return err
 		}
 		applied := false
-		err = h.importMailInvitations(ctx, raw.Bytes(), items, raw.EmailAddress(), func(item mailCalendarEvent) (*views.MailCalendarInvitation, error) {
+		err = h.importMailInvitations(ctx, raw.Bytes(), items, own, func(item mailCalendarEvent) (*views.MailCalendarInvitation, error) {
 			var candidates []storage.CalendarEvent
 			err := h.userAccounts.WithAccountForUser(ctx, candidate.UserID, candidate.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 				var err error

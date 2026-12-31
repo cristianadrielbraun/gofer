@@ -11,6 +11,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -190,5 +191,39 @@ func TestUserCalendarReplyRetryNativeRejectsChangedInvitationAndInFlightAuthorit
 				t.Fatal("retry preflight wrote Calendar", puts)
 			}
 		})
+	}
+}
+
+// An answer from an identity with its own server doesn't need the account's
+// SMTP to work, neither when it is tried again nor when it is sent.
+func TestUserCalendarReplyRetryUsesTheInvitedIdentitysServer(t *testing.T) {
+	account, team := newRecordingSMTPServer(t), newRecordingSMTPServer(t)
+	f, _ := ownedReplyInvitationFixture(t, "127.0.0.1", account.port, nil, aliasInvitationDAV("team@example.com"))
+	addOwnedIdentity(t, f, "alice", models.Identity{Email: "team@example.com", SMTPHost: "127.0.0.1", SMTPPort: team.port, SMTPTLSMode: "plaintext", SMTPUsername: "team-login"})
+	id, err := queueOwnedReply(t, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.userAccounts.WithUser(t.Context(), "alice", func(_ *config.AccountStore, db *storage.DB) error {
+		if _, err := db.Write().Exec(`UPDATE outgoing_sends SET status='failed',attempt_count=1 WHERE id=?`, id); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`UPDATE accounts SET smtp_username='broken',encrypted_smtp_password=x'010203'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	control, err := f.h.userAccounts.SnapshotCalendarReplyControl(t.Context(), "alice", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.userIMAP.RunUserServiceWork(t.Context(), "alice", func(ctx context.Context) error { return f.h.retryUserCalendarReply(ctx, control, false) }); err != nil {
+		t.Fatal(err)
+	}
+	if more, err := ownedReplyDeliveryScope(t, f).send(t.Context()); !more || err != nil {
+		t.Fatal("not sent", more, err)
+	}
+	if sent := team.messages(); len(sent) != 1 || sent[0].from != "<team@example.com>" || len(account.messages()) != 0 {
+		t.Fatalf("sent %+v", sent)
 	}
 }

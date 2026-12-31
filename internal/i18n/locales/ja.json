@@ -9379,6 +9379,7 @@
   "server.text.one_of_the_guests_is_another_address_of": "参加者に、このアカウントの別のアドレスが含まれています。他の人を参加者として追加してください。",
   "server.text.the_organizer_of_an_event_can_t_be": "予定の主催者は変更できません。",
   "server.text.this_account_doesn_t_have_that_address_reopen": "このアカウントにそのアドレスはありません。予定を開き直して、別の送信元アドレスを選んでください。",
+  "server.text.your_calendar_server_sends_the_answers_and_doesn": "返答はカレンダーサーバーから送信されますが、招待されたアドレスがあなたのアドレスとして登録されていません。",
   "server.text.your_calendar_server_sends_the_invitations_and_doesn": "招待はカレンダーサーバーから送信されますが、主催者のアドレスがあなたのアドレスとして登録されていません。",
   "settings.folders.keep_window_days": "直近{days}日間のメール",
   "settings.folders.keep_window_all": "すべてのメール",

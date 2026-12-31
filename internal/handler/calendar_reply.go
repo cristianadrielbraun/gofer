@@ -94,19 +94,36 @@ func (h *Handler) calendarReplyAccount(ctx context.Context, source storage.Calen
 	return models.Account{}, sql.ErrNoRows
 }
 
+// calendarReplySender is who an emailed answer comes from: the address of the
+// account that was invited.
+func (h *Handler) calendarReplySender(ctx context.Context, source storage.CalendarSource, account models.Account, invited string) (calendarOrganizer, error) {
+	sender, err := h.calendarAccountOrganizer(ctx, source, account, invited)
+	if errors.Is(err, errCalendarNotOrganizer) || (err == nil && !strings.EqualFold(sender.Email, invited)) {
+		return calendarOrganizer{}, calendarReplyConfigurationError("Email replies require this account's sending address to match the invited attendee.")
+	}
+	return sender, err
+}
+
 func (h *Handler) queueCalDAVResponse(ctx context.Context, source storage.CalendarSource, event storage.CalendarEvent, target calendarResponseTarget, response string) (calendarResponseResult, error) {
 	fail := func(err error) (calendarResponseResult, error) {
 		return calendarResponseResult{}, calendarDeletePreflightError{err}
 	}
 	account, err := h.calendarReplyAccount(ctx, source)
-	if err != nil || !strings.EqualFold(account.Email, target.SelfEmail) {
+	if err != nil {
 		return fail(calendarReplyConfigurationError("Email replies require this account's sending address to match the invited attendee."))
+	}
+	sender, err := h.calendarReplySender(ctx, source, account, target.SelfEmail)
+	if err != nil {
+		return fail(err)
 	}
 	cfg, err := h.accountStore.GetConfig(ctx, source.AccountID)
 	if err != nil || !accountSendsEmail(cfg) {
 		return fail(calendarReplyConfigurationError("This server needs replies by email. Configure SMTP for this account before responding."))
 	}
 	transport := calendarEmailTransport(cfg.Provider)
+	if sender.OwnSMTP {
+		transport = storage.OutgoingTransportSMTP
+	}
 	desired, reply, err := prepareCalDAVResponse(target, response)
 	if err != nil {
 		return fail(err)
@@ -117,9 +134,10 @@ func (h *Handler) queueCalDAVResponse(ctx context.Context, source storage.Calend
 	}
 	organizer := calendarReplyAddress(target.CalDAV.Selected.Props.Get("ORGANIZER").Value)
 	textCtx := i18n.ForUser(ctx, source.UserID)
-	msg := &message.OutgoingMessage{FromName: account.FromName(), FromEmail: account.Email, To: []*mail.Address{{Address: organizer}},
+	msg := &message.OutgoingMessage{To: []*mail.Address{{Address: organizer}},
 		Subject: i18n.T(textCtx, "mail.outgoing.calendar."+response, "summary", calendarMailSummary(textCtx, target.Event.Summary)), TextBody: i18n.T(textCtx, "mail.outgoing.calendar.response."+response),
 		CalendarReply: reply, MessageID: message.NewMessageID(), Date: time.Now().UTC()}
+	sender.apply(msg)
 	raw, err := buildOutgoingMIME(transport, msg)
 	if err != nil {
 		return fail(err)
@@ -138,6 +156,20 @@ func (h *Handler) queueCalDAVResponse(ctx context.Context, source storage.Calend
 	}
 	h.signalOutgoingWorker()
 	return calendarResponseResult{Event: target.Event, Pending: true, Delivery: "email", DeliveryID: id}, nil
+}
+
+// calendarReplySenderUnchanged refuses a queued answer when the identity it
+// comes from was removed, turned off or given another way to send since.
+func (h *Handler) calendarReplySenderUnchanged(ctx context.Context, source storage.CalendarSource, account models.Account, invited string, msg *message.OutgoingMessage) error {
+	sender, err := h.calendarAccountOrganizer(ctx, source, account, invited)
+	var configuration calendarReplyConfigurationError
+	if errors.As(err, &configuration) {
+		return err
+	}
+	if err != nil || !strings.EqualFold(sender.Email, invited) || !strings.EqualFold(msg.FromEmail, invited) || msg.IdentitySMTP != sender.OwnSMTP || (sender.OwnSMTP && msg.IdentityID != sender.IdentityID) {
+		return fmt.Errorf("calendar reply sending identity changed")
+	}
+	return nil
 }
 
 // Run immediately before SMTP, including every safe retry. Canceled, stale or
@@ -167,7 +199,13 @@ func (h *Handler) beforeCalendarReplySend(ctx context.Context, send storage.Outg
 		return unlock, fmt.Errorf("calendar reply access is no longer available")
 	}
 	account, err := h.calendarReplyAccount(ctx, source)
-	if err != nil || source.AccountID != send.AccountID || !strings.EqualFold(account.Email, payload.SelfEmail) || !strings.EqualFold(send.EnvelopeFrom, account.Email) || len(send.EnvelopeRecipients) != 1 || send.EnvelopeRecipients[0] != payload.Organizer {
+	if err != nil {
+		return unlock, fmt.Errorf("calendar reply sending identity changed")
+	}
+	if err := h.calendarReplySenderUnchanged(ctx, source, account, payload.SelfEmail, msg); err != nil {
+		return unlock, err
+	}
+	if source.AccountID != send.AccountID || !strings.EqualFold(send.EnvelopeFrom, payload.SelfEmail) || len(send.EnvelopeRecipients) != 1 || send.EnvelopeRecipients[0] != payload.Organizer {
 		return unlock, fmt.Errorf("calendar reply sending identity changed")
 	}
 	target, err := h.readCalendarResponse(ctx, source, payload.Event, payload.Scope)

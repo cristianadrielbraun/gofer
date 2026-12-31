@@ -66,7 +66,7 @@ func (s *UserAccountStore) notificationGuard(ctx context.Context, source *UserCa
 	}
 }
 
-// calendarSenderTransport is how a meeting's email leaves when it is sent as
+// calendarSenderTransport is how a calendar's email leaves when it is sent as
 // address: the account's way, or SMTP for an identity with its own server. An
 // address that is neither the account's nor a usable identity of it is
 // ErrAccountServicesChanged.

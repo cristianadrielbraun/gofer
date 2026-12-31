@@ -19,30 +19,33 @@ import (
 // Mail IDs are local to the authenticated owner's store; neither a submitted
 // account nor the central database can resolve them. Raw recovery keeps no lease
 // over its provider request and validates the saved retrieval identity afterward.
-func (h *Handler) readUserMailCalendarEvents(ctx context.Context, mailID string) ([]mailCalendarEvent, *mail.RawMessage, *time.Location, error) {
+func (h *Handler) readUserMailCalendarEvents(ctx context.Context, mailID string) ([]mailCalendarEvent, *mail.RawMessage, mailInvitationAddresses, *time.Location, error) {
+	var own mailInvitationAddresses
 	id, err := strconv.ParseInt(mailID, 10, 64)
 	if err != nil || id <= 0 {
-		return nil, nil, nil, sql.ErrNoRows
+		return nil, nil, own, nil, sql.ErrNoRows
 	}
 	raw, err := h.userIMAP.ReadRawMessage(ctx, h.userID(ctx), id)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, own, nil, err
 	}
 	var location *time.Location
 	if err := h.userAccounts.WithAccountForUser(ctx, h.userID(ctx), raw.AccountID(), func(_ *config.AccountStore, db *storage.DB) error {
 		location = viewsCalendarLocation(db.GetUISettings(ctx, h.userID(ctx)))
-		return nil
+		identities, err := db.ListAccountIdentities(ctx, h.userID(ctx), raw.AccountID())
+		own = newMailInvitationAddresses(raw.EmailAddress(), identities)
+		return err
 	}); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, own, nil, err
 	}
 	if err := h.userIMAP.ValidateRawMessage(ctx, raw); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, own, nil, err
 	}
 	data := raw.Bytes()
 	if len(data) > message.CalendarIncomingMaxSize {
-		return nil, raw, location, nil
+		return nil, raw, own, location, nil
 	}
-	return mailCalendarEvents(data, raw.EmailAddress(), location), raw, location, nil
+	return mailCalendarEvents(data, own.all, location), raw, own, location, nil
 }
 
 func (h *Handler) matchUserMailCalendarEvent(ctx context.Context, account string, item mailCalendarEvent) (*config.UserCalendarEventSnapshot, error) {
@@ -101,7 +104,7 @@ func (h *Handler) renderUserMailCalendarFooter(ctx context.Context, w http.Respo
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var cards []views.MailCalendarEventData
 	err := h.userIMAP.RunUserServiceWork(ctx, h.userID(ctx), func(ctx context.Context) error {
-		items, raw, location, err := h.readUserMailCalendarEvents(ctx, emailID)
+		items, raw, _, location, err := h.readUserMailCalendarEvents(ctx, emailID)
 		if err != nil {
 			return err
 		}
@@ -173,12 +176,12 @@ func (h *Handler) handleUserMailCalendarInvitation(w http.ResponseWriter, r *htt
 		return
 	}
 	err := h.userIMAP.RunUserServiceWork(ctx, owner, func(ctx context.Context) error {
-		_, raw, _, err := h.readUserMailCalendarEvents(ctx, emailID)
+		_, raw, own, _, err := h.readUserMailCalendarEvents(ctx, emailID)
 		if err != nil {
 			return err
 		}
 		// Asked for, a forwarded invitation can be added too.
-		invitation, err := readMailInvitation(raw.Bytes(), uid, raw.EmailAddress(), true)
+		invitation, err := readMailInvitation(raw.Bytes(), uid, own.all, true)
 		if err != nil {
 			return err
 		}

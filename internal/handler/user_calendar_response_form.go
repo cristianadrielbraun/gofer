@@ -12,6 +12,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -61,6 +62,11 @@ func (h *Handler) userSeriesResponse(ctx context.Context, userID, eventID string
 	return target, err
 }
 
+func (p *userCalendarRequest) replyAccount() models.Account {
+	identity := p.service().Identity()
+	return models.Account{ID: p.service().AccountID(), Name: identity.DisplayName, SenderName: identity.SenderName, Email: identity.EmailAddress}
+}
+
 func (p *userCalendarRequest) readResponseTarget(ctx context.Context, scope string) (calendarResponseTarget, error) {
 	if err := p.responseAccess(ctx); err != nil {
 		return calendarResponseTarget{}, err
@@ -79,9 +85,19 @@ func (p *userCalendarRequest) readResponseTarget(ctx context.Context, scope stri
 	}
 	var target calendarResponseTarget
 	if storage.CalendarSourceMailServer(source.Provider) {
-		target, err = readCalDAVResponseTarget(operation, source, event, scope, credentials.username, credentials.password, p.service().Identity().EmailAddress)
-		if err == nil && target.CalDAV != nil && !target.CalDAV.ServerScheduling && !p.service().SendsEmail() {
-			return calendarResponseTarget{}, calendarReplyConfigurationError("This server needs replies by email. Configure SMTP for this account before responding.")
+		identities, identitiesErr := p.h.calendarIdentities(operation, source)
+		if identitiesErr != nil {
+			return calendarResponseTarget{}, identitiesErr
+		}
+		account := p.replyAccount()
+		target, err = readCalDAVResponseTarget(operation, source, event, scope, credentials.username, credentials.password, ownAddresses(&account, identities))
+		if err == nil && target.CalDAV != nil && !target.CalDAV.ServerScheduling {
+			if !p.service().SendsEmail() {
+				return calendarResponseTarget{}, calendarReplyConfigurationError("This server needs replies by email. Configure SMTP for this account before responding.")
+			}
+			if _, err := p.h.calendarReplySender(operation, source, account, target.SelfEmail); err != nil {
+				return calendarResponseTarget{}, err
+			}
 		}
 	} else {
 		target, err = readCalendarResponseTarget(operation, source, event, scope, credentials.token)
@@ -96,7 +112,7 @@ func (p *userCalendarRequest) readResponseTarget(ctx context.Context, scope stri
 }
 
 func (h *Handler) verifyUserMailInvitation(ctx context.Context, p *userCalendarRequest, mailID string) (*mail.RawMessage, error) {
-	items, raw, _, err := h.readUserMailCalendarEvents(ctx, mailID)
+	items, raw, _, _, err := h.readUserMailCalendarEvents(ctx, mailID)
 	if err != nil || raw == nil || raw.AccountID() != p.event.Source().AccountID {
 		return nil, userCalendarFormFailure{http.StatusForbidden, "This email does not match this account's invitation."}
 	}

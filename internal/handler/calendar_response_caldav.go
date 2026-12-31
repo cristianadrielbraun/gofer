@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/mail"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -175,7 +177,40 @@ func calDAVResponseSelf(event *ical.Component, identities []string) (*ical.Prop,
 	return self, status, nil
 }
 
-func readCalDAVResponseTarget(ctx context.Context, source storage.CalendarSource, cached storage.CalendarEvent, scope, username, password, mailbox string) (calendarResponseTarget, error) {
+// calendarInvitedAs is which of own, an account's addresses with its main one
+// first, is among the guests of an event. Empty is none, or an event the
+// account itself organizes: its identities are only guests of its own there.
+func calendarInvitedAs(own []string, organizer string, guests []string) string {
+	if len(own) == 0 || strings.EqualFold(own[0], organizer) {
+		return ""
+	}
+	for _, address := range own {
+		if address != "" && !strings.EqualFold(address, organizer) && slices.ContainsFunc(guests, func(guest string) bool { return strings.EqualFold(guest, address) }) {
+			return strings.ToLower(address)
+		}
+	}
+	return ""
+}
+
+// calendarComponentInvitedAs is calendarInvitedAs for an event of a calendar
+// file.
+func calendarComponentInvitedAs(event *ical.Component, own []string) string {
+	organizer := ""
+	if prop := event.Props.Get("ORGANIZER"); prop != nil {
+		organizer = calendarReplyAddress(prop.Value)
+	}
+	var guests []string
+	for _, person := range event.Props["ATTENDEE"] {
+		guests = append(guests, calendarReplyAddress(person.Value))
+	}
+	return calendarInvitedAs(own, organizer, guests)
+}
+
+// readCalDAVResponseTarget reads the invitation from the server, and finds
+// which of the user's addresses it invites: those the server schedules for,
+// or those in own, the account's addresses with its main one first, when the
+// answer is sent by email.
+func readCalDAVResponseTarget(ctx context.Context, source storage.CalendarSource, cached storage.CalendarEvent, scope, username, password string, own []string) (calendarResponseTarget, error) {
 	target := calendarResponseTarget{Scope: scope}
 	resource := cached.RemoteID
 	if cached.SeriesRemoteID != "" {
@@ -276,9 +311,17 @@ func readCalDAVResponseTarget(ctx context.Context, source storage.CalendarSource
 		return target, err
 	}
 	if !auto {
-		identities = []string{strings.ToLower(mailbox)}
+		identities = []string{calendarComponentInvitedAs(selected, own)}
 	}
 	self, status, err := calDAVResponseSelf(selected, identities)
+	if invited := calendarComponentInvitedAs(selected, own); auto && errors.Is(err, errCalendarNotInvitation) && invited != "" && !slices.Contains(identities, invited) {
+		// Changing the answer on the server would tell nobody, and only
+		// the organizer can say that the answer is to come by email.
+		if !strings.EqualFold(selected.Props.Get("ORGANIZER").Params.Get("SCHEDULE-AGENT"), "CLIENT") {
+			return target, calendarReplyConfigurationError("Your calendar server sends the answers and doesn't know the invited address as one of yours.")
+		}
+		self, status, err = calDAVResponseSelf(selected, []string{invited})
+	}
 	if err != nil {
 		return target, err
 	}
@@ -307,7 +350,7 @@ func readCalDAVResponseTarget(ctx context.Context, source storage.CalendarSource
 			return target, fmt.Errorf("this invitation disables scheduling replies")
 		}
 	}
-	if !auto && (mailbox == "" || !strings.EqualFold(mailbox, selfEmail)) {
+	if !auto && !slices.ContainsFunc(own, func(address string) bool { return strings.EqualFold(address, selfEmail) }) {
 		return target, calendarReplyConfigurationError("Email replies require this account's sending address to match the invited attendee.")
 	}
 	remote, err := calDAVResponseEvent(selected, endpoint, etag)

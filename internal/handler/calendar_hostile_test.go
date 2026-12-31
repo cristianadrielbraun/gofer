@@ -122,7 +122,7 @@ func TestMailInvitationThatRepeatsTooOftenIsRefused(t *testing.T) {
 		"FREQ=HOURLY;INTERVAL=24;BYHOUR=10":     false,
 		"FREQ=MONTHLY;INTERVAL=999999999999999": false,
 	} {
-		_, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "RRULE:"+rule+"\r\n")), "invite-uid", "guest@example.com", false)
+		_, err := readMailInvitation(invitationTestMail("host@example.com", "REQUEST", invitationTestEvent("0", "RRULE:"+rule+"\r\n")), "invite-uid", []string{"guest@example.com"}, false)
 		if (err == nil) != accepted {
 			t.Errorf("%s: %v, want accepted %v", rule, err, accepted)
 		}

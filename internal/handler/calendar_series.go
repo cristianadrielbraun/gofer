@@ -312,7 +312,7 @@ func calendarProviderSeriesResult(source storage.CalendarSource, occurrence stor
 		return storage.CalendarEvent{}, err
 	}
 	stored := calendarStorageEvent(source.UserID, source.ID, event)
-	stored.SourceProvider, stored.OrganizerIsIdentity = source.Provider, occurrence.OrganizerIsIdentity
+	stored.SourceProvider, stored.OrganizerIsIdentity, stored.InvitedIdentity = source.Provider, occurrence.OrganizerIsIdentity, occurrence.InvitedIdentity
 	if calendarStoredEditableOnline(stored) {
 		event.OnlineMeeting = nil // Meet and Teams meetings are kept as they are.
 	}

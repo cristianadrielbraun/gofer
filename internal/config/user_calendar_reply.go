@@ -71,7 +71,12 @@ func (s *UserAccountStore) QueueCalendarReply(ctx context.Context, claim *UserCa
 	if err := s.checkServiceSnapshot(snapshot.service); err != nil {
 		return "", err
 	}
-	if !snapshot.service.SendsEmail() || input.Transport != snapshot.service.EmailTransport() || !strings.EqualFold(input.EnvelopeFrom, snapshot.service.Identity().EmailAddress) {
+	if !snapshot.service.SendsEmail() {
+		return "", ErrAccountServicesChanged
+	}
+	if transport, err := s.calendarSenderTransport(ctx, snapshot.service, input.EnvelopeFrom); err != nil {
+		return "", err
+	} else if input.Transport != transport {
 		return "", ErrAccountServicesChanged
 	}
 	// Freeze caller-owned slices before routing/cache/writer waits.

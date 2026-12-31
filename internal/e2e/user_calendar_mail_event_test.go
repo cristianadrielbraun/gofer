@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
@@ -178,6 +179,49 @@ func TestUserMailCalendarHTTPIsolationAndRawOnlyRecovery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An email that invites one of the account's identities can be added to the
+// calendar like one that invites the account.
+func TestUserMailCalendarHTTPOffersInvitationsToAnIdentity(t *testing.T) {
+	f, _ := newOwnedMailCalendarFixture(t, "caldav", true, nil)
+	id := f.accounts["alice"].ID
+	path, err := f.blobs.StoreRaw(t.Context(), id, 1, []byte(ownedMailCalendarMIME("alice", "team@example.com")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		if _, err := db.Write().Exec(`UPDATE messages SET raw_path=?`, path); err != nil {
+			return err
+		}
+		if _, err := db.Write().Exec(`UPDATE calendar_sources SET access_role='owner'`); err != nil {
+			return err
+		}
+		_, err := db.Write().Exec(`DELETE FROM calendar_events`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	offered := func() bool {
+		t.Helper()
+		r := f.request("alice", "GET", "/api/mail/1/calendar", "")
+		if r.Code != 200 || !strings.Contains(r.Body.String(), "alice mail invitation") {
+			t.Fatal("no card", r.Code, r.Body.String())
+		}
+		return strings.Contains(r.Body.String(), "Add to calendar")
+	}
+	if offered() {
+		t.Fatal("offered an invitation to someone else")
+	}
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		_, err := db.SaveAccountIdentityGuarded(t.Context(), "alice", models.Identity{AccountID: id, Email: "team@example.com"}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !offered() {
+		t.Fatal("an invitation to the identity isn't offered")
 	}
 }
 

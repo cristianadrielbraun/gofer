@@ -74,6 +74,20 @@ func (s *userMailDeliveryScope) deliverCalendarReply(ctx context.Context, claime
 			if target.Endpoint != job.ResourceID || target.HTTPETag != job.Version || target.SelfEmail != payload.SelfEmail || target.CalDAV == nil || calendarReplyAddress(target.CalDAV.Selected.Props.Get("ORGANIZER").Value) != payload.Organizer || !strings.EqualFold(send.EnvelopeFrom, payload.SelfEmail) || len(send.EnvelopeRecipients) != 1 || send.EnvelopeRecipients[0] != payload.Organizer {
 				return errors.New("the invitation changed; refresh it before replying")
 			}
+			if err := h.calendarReplySenderUnchanged(context.WithValue(operation, userCalendarProviderKey{}, p), source, p.replyAccount(), payload.SelfEmail, snapshot.outgoingMessage()); err != nil {
+				return err
+			}
+			if snapshot.IdentitySMTP {
+				cfg, password, err := s.identitySMTPRoute(operation, snapshot.IdentityID)
+				if err != nil {
+					return err
+				}
+				if err := h.userAccounts.ValidateCalendarReply(operation, authority); err != nil {
+					return err
+				}
+				result, err, _ = smtpclient.SendRawMessageWithTiming(operation, cfg, password, send.EnvelopeFrom, send.EnvelopeRecipients, send.MIMEData)
+				return err
+			}
 			service := authority.Event().Service()
 			if service.Identity().Provider == providers.ProviderJMAP {
 				result, err = sendCalendarEmailOverJMAP(operation, service, func() error { return h.userAccounts.ValidateCalendarReply(operation, authority) }, send)
@@ -180,9 +194,9 @@ func (p *userCalendarRequest) queueCalDAVReply(ctx context.Context, claim *confi
 	if p == nil || p.event == nil || target.CalDAV == nil || !p.service().SendsEmail() {
 		return calendarResponseResult{}, storage.ErrCalendarEventChanged
 	}
-	identity := p.service().Identity()
-	if !strings.EqualFold(identity.EmailAddress, target.SelfEmail) {
-		return calendarResponseResult{}, storage.ErrCalendarEventChanged
+	sender, err := p.h.calendarReplySender(context.WithValue(ctx, userCalendarProviderKey{}, p), p.event.Source(), p.replyAccount(), target.SelfEmail)
+	if err != nil {
+		return calendarResponseResult{}, err
 	}
 	desired, reply, err := prepareCalDAVResponse(target, response)
 	if err != nil {
@@ -194,8 +208,12 @@ func (p *userCalendarRequest) queueCalDAVReply(ctx context.Context, claim *confi
 	}
 	organizer := calendarReplyAddress(target.CalDAV.Selected.Props.Get("ORGANIZER").Value)
 	textCtx := i18n.ForUser(ctx, p.event.Source().UserID)
-	msg := &message.OutgoingMessage{FromName: identity.FromName(), FromEmail: identity.EmailAddress, To: []*netmail.Address{{Address: organizer}}, Subject: i18n.T(textCtx, "mail.outgoing.calendar."+response, "summary", calendarMailSummary(textCtx, target.Event.Summary)), TextBody: i18n.T(textCtx, "mail.outgoing.calendar.response."+response), CalendarReply: reply, MessageID: message.NewMessageID(), Date: time.Now().UTC()}
-	transport := calendarEmailTransport(identity.Provider)
+	msg := &message.OutgoingMessage{To: []*netmail.Address{{Address: organizer}}, Subject: i18n.T(textCtx, "mail.outgoing.calendar."+response, "summary", calendarMailSummary(textCtx, target.Event.Summary)), TextBody: i18n.T(textCtx, "mail.outgoing.calendar.response."+response), CalendarReply: reply, MessageID: message.NewMessageID(), Date: time.Now().UTC()}
+	sender.apply(msg)
+	transport := p.service().EmailTransport()
+	if sender.OwnSMTP {
+		transport = storage.OutgoingTransportSMTP
+	}
 	raw, err := buildOutgoingMIME(transport, msg)
 	if err != nil {
 		return calendarResponseResult{}, err

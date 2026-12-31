@@ -58,7 +58,13 @@ func (h *Handler) retryUserCalendarReply(ctx context.Context, control *config.Us
 			calendarReplyAddress(target.CalDAV.Selected.Props.Get("ORGANIZER").Value) != payload.Organizer || !strings.EqualFold(send.EnvelopeFrom, payload.SelfEmail) || len(send.EnvelopeRecipients) != 1 || send.EnvelopeRecipients[0] != payload.Organizer {
 			return storage.ErrCalendarEventChanged
 		}
-		if p.service().EmailTransport() == storage.OutgoingTransportJMAP {
+		var snapshot outgoingMessageSnapshot
+		if json.Unmarshal(send.MessageJSON, &snapshot) != nil {
+			return storage.ErrCalendarEventChanged
+		}
+		if snapshot.IdentitySMTP {
+			// The invited identity's own server is checked when it is sent.
+		} else if p.service().EmailTransport() == storage.OutgoingTransportJMAP {
 			if _, err := p.service().JMAPConfig(operation); err != nil {
 				return err
 			}

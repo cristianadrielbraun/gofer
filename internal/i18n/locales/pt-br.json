@@ -9379,6 +9379,7 @@
   "server.text.one_of_the_guests_is_another_address_of": "Um dos convidados é outro endereço desta conta. Adicione outras pessoas como convidados.",
   "server.text.the_organizer_of_an_event_can_t_be": "O organizador de um evento não pode ser alterado.",
   "server.text.this_account_doesn_t_have_that_address_reopen": "Esta conta não tem esse endereço. Abra o evento novamente e escolha outro para enviar.",
+  "server.text.your_calendar_server_sends_the_answers_and_doesn": "Seu servidor de agenda envia as respostas e não reconhece o endereço convidado como um dos seus.",
   "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Seu servidor de agenda envia os convites e não reconhece o endereço do organizador como um dos seus.",
   "settings.folders.keep_window_days": "os últimos {days} dias",
   "settings.folders.keep_window_all": "tudo",

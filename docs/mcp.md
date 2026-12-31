@@ -205,7 +205,8 @@ limited this way:
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
   limited to shared mailboxes must name one. The same addresses are the only ones
-  it can give as the `from` of `create_event`;
+  it can give as the `from` of `create_event`, and it can't change, delete or
+  answer an event whose email would come from another one;
 - cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
   `settings.manage` tools, which reach every mailbox, even if it holds those
   scopes;

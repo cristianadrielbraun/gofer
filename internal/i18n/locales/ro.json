@@ -9379,6 +9379,7 @@
   "server.text.one_of_the_guests_is_another_address_of": "Unul dintre invitați este o altă adresă a acestui cont. Adaugă alte persoane ca invitați.",
   "server.text.the_organizer_of_an_event_can_t_be": "Organizatorul unui eveniment nu poate fi schimbat.",
   "server.text.this_account_doesn_t_have_that_address_reopen": "Acest cont nu are adresa respectivă. Redeschide evenimentul și alege altă adresă de la care să trimiți.",
+  "server.text.your_calendar_server_sends_the_answers_and_doesn": "Serverul tău de calendar trimite răspunsurile și nu recunoaște adresa invitată ca fiind una dintre adresele tale.",
   "server.text.your_calendar_server_sends_the_invitations_and_doesn": "Serverul tău de calendar trimite invitațiile și nu recunoaște adresa organizatorului ca fiind una dintre adresele tale.",
   "settings.folders.keep_window_days": "ultimele {days} de zile",
   "settings.folders.keep_window_all": "tot",

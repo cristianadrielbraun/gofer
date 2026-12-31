@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -399,5 +400,90 @@ func TestUserCalendarReplySMTPPasswordUsesCopiedState(t *testing.T) {
 	password, err = copied.SMTPPassword()
 	if err != nil || password != "separate-smtp-secret" {
 		t.Fatal("copied SMTP credential was replaced after eviction")
+	}
+}
+
+// replyFrom is input for an invitation sent to address.
+func (f *ownedReplyFixture) replyFrom(t *testing.T, owner, address string) (storage.CalendarReplyJob, storage.QueueOutgoingSendInput) {
+	t.Helper()
+	job, input := f.input(t, owner)
+	job.Payload = strings.Replace(job.Payload, `"SelfEmail":"`+owner+`@example.com"`, `"SelfEmail":"`+address+`"`, 1)
+	input.EnvelopeFrom = address
+	return job, input
+}
+
+func (f *ownedReplyFixture) addIdentity(t *testing.T, owner string, identity models.Identity) {
+	t.Helper()
+	identity.AccountID = f.claims[owner].event.service.id
+	if err := f.accounts.WithUser(t.Context(), owner, func(_ *AccountStore, db *storage.DB) error {
+		_, err := db.SaveAccountIdentityGuarded(t.Context(), owner, identity, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUserCalendarReplyQueueSenderAddress(t *testing.T) {
+	own := models.Identity{Email: "shop@example.org", SMTPHost: "smtp.example.org", SMTPPort: 587, SMTPTLSMode: "starttls", SMTPUsername: "shop"}
+	for _, test := range []struct {
+		from, transport string
+		allowed         bool
+	}{
+		{"team@example.com", storage.OutgoingTransportSMTP, true},
+		{"team@example.com", storage.OutgoingTransportJMAP, false},
+		{"shop@example.org", storage.OutgoingTransportSMTP, true},
+		{"foreign@example.com", storage.OutgoingTransportSMTP, false},
+		{"stranger@example.com", storage.OutgoingTransportSMTP, false},
+	} {
+		t.Run(test.from+" "+test.transport, func(t *testing.T) {
+			f := newOwnedReplyFixture(t)
+			f.addIdentity(t, "alice", models.Identity{Email: "team@example.com"})
+			f.addIdentity(t, "alice", own)
+			f.addIdentity(t, "bob", models.Identity{Email: "foreign@example.com"})
+			job, input := f.replyFrom(t, "alice", test.from)
+			input.Transport = test.transport
+			if _, err := f.accounts.QueueCalendarReply(t.Context(), f.claims["alice"], job, input); (err == nil) != test.allowed {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Trying again sends the same email, so the identity it comes from must still
+// be there and send the same way.
+func TestUserCalendarReplyRetryNeedsTheInvitedIdentity(t *testing.T) {
+	for name, test := range map[string]struct {
+		change  string
+		allowed bool
+	}{
+		"unchanged": {`UPDATE account_identities SET name='Sales desk'`, true},
+		"removed":   {`DELETE FROM account_identities`, false},
+		"readdress": {`UPDATE account_identities SET email='desk@example.com'`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newOwnedReplyFixture(t)
+			f.addIdentity(t, "alice", models.Identity{Email: "team@example.com"})
+			job, input := f.replyFrom(t, "alice", "team@example.com")
+			id, err := f.accounts.QueueCalendarReply(t.Context(), f.claims["alice"], job, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.accounts.WithUser(t.Context(), "alice", func(_ *AccountStore, db *storage.DB) error {
+				if _, err := db.Write().Exec(`UPDATE outgoing_sends SET status=?,attempt_count=1 WHERE id=?`, storage.OutgoingSendFailed, id); err != nil {
+					return err
+				}
+				_, err := db.Write().Exec(test.change)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			control, err := f.accounts.SnapshotCalendarReplyControl(t.Context(), "alice", id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.accounts.PrepareCalendarReplyRetry(t.Context(), control, false); (err == nil) != test.allowed {
+				t.Fatal(err)
+			}
+		})
 	}
 }
