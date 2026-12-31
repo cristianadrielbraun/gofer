@@ -16956,7 +16956,7 @@ function updateCalendarRecurrenceForm(form, locked) {
     var n = /^\d+$/.test(value) ? Number(value) : NaN
     return isNaN(n) ? goferT(key + ".other", Object.assign({ count: "…" }, params)) : goferTn(key, n, params)
   }
-  form.querySelector("[data-calendar-repeat-unit]").textContent = goferTn("js.calendar.repeat.unit." + unit, interval === "1" ? 1 : 2)
+  form.querySelector("[data-calendar-repeat-unit]").textContent = goferTn("js.calendar.repeat.unit." + unit, Number(interval))
   var summary = counted("js.calendar.repeat.every." + unit, interval)
   var start = form.querySelector('[name="start_date"]').value
   var date = /^\d{4}-\d{2}-\d{2}$/.test(start) ? new Date(start + "T12:00:00Z") : null
@@ -21162,7 +21162,11 @@ function _composeRecipientSuggestionBox(field) {
   return box
 }
 
+// _hideComposeRecipientSuggestions closes the list and drops a search still on
+// its way: one that opened later would take the next click or Enter.
 function _hideComposeRecipientSuggestions(field) {
+  clearTimeout(_composeRecipientSuggestTimer)
+  _composeRecipientSuggestSeq++
   var box = field && field.querySelector ? field.querySelector("[data-compose-recipient-suggestions]") : null
   if (!box) return
   box.hidden = true
@@ -21262,7 +21266,9 @@ function _scheduleComposeRecipientSuggestions(input) {
         if (seq !== _composeRecipientSuggestSeq) return
         _renderComposeRecipientSuggestions(input, data.results || [])
       })
-      .catch(function () { _hideComposeRecipientSuggestions(field) })
+      .catch(function () {
+        if (seq === _composeRecipientSuggestSeq) _hideComposeRecipientSuggestions(field)
+      })
   }, 140)
 }
 

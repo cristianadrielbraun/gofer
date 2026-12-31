@@ -150,6 +150,37 @@ func TestRelativeDates(t *testing.T) {
 	}
 }
 
+// Some languages change a month's name inside a date: Russian writes
+// "Ноябрь 2026" on its own and "2 ноября" in a date.
+func TestMonthNamesInsideDatesHaveTheirOwnText(t *testing.T) {
+	const locale = Locale("x-test")
+	catalogs[locale] = map[string]string{
+		"date.default_order": "dmy", "date.default_clock": "24h",
+		"date.month.11": "Ноябрь", "date.month_in_date.11": "ноября",
+		"date.month_short.11": "нояб", "date.month_short_in_date.11": "ноя",
+		"date.pattern.long": "{weekday}, {day} {month} {year}", "date.pattern.long_no_year": "{weekday}, {day} {month}",
+		"date.pattern.long_month_date": "{day} {month} {year}", "date.pattern.month_year": "{month} {year}",
+	}
+	t.Cleanup(func() { delete(catalogs, locale) })
+	f := NewDateFormatter(locale, "", "")
+	cases := []struct{ name, got, want string }{
+		{"MonthName", f.MonthName(time.November), "Ноябрь"},
+		{"MonthShortName", f.MonthShortName(time.November), "нояб"},
+		{"MonthYear", f.MonthYear(sample), "Ноябрь 2026"},
+		{"LongDate", f.LongDate(sample), "Monday, 2 ноября 2026"},
+		{"LongDateNoYear", f.LongDateNoYear(sample), "Monday, 2 ноября"},
+		{"LongMonthDate", f.LongMonthDate(sample), "2 ноября 2026"},
+		{"Date", f.Date(sample), "2 ноя 2026"},
+		{"ShortDate", f.ShortDate(sample), "2 ноя"},
+		{"DateRange", f.DateRange(sample, sampleEnd), "2–9 ноя 2026"},
+	}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
+		}
+	}
+}
+
 func TestDatesReadTheContext(t *testing.T) {
 	ctx := WithDatePrefs(WithLocale(context.Background(), "es"), "yyyy-mm-dd", "12h")
 	if got := Dates(ctx).DateTime(sample); got != "2026-11-02, 3:04 p. m." {

@@ -96,4 +96,23 @@ for (const [format, clock, date, short, dateTime] of formats) {
   assert.equal(w.goferDates.dateTime(sample, 'UTC'), dateTime, format)
 }
 
+// Some languages change a month's name inside a date.
+w = load('en', 'auto', 'auto')
+Object.assign(w.GOFER_I18N.messages, {
+  'date.month.11': 'Ноябрь', 'date.month_in_date.11': 'ноября',
+  'date.month_short.11': 'нояб', 'date.month_short_in_date.11': 'ноя',
+})
+assert.equal(w.goferDates.monthName(11), 'Ноябрь')
+assert.equal(w.goferDates.monthShortName(11), 'нояб')
+assert.equal(w.goferDates.monthYear(sample, 'UTC'), 'Ноябрь 2026')
+assert.equal(w.goferDates.longDate(sample, 'UTC'), 'Monday, ноября 2, 2026')
+assert.equal(w.goferDates.longDateNoYear(sample, 'UTC'), 'Monday, ноября 2')
+assert.equal(w.goferDates.longMonthDate(sample, 'UTC'), 'ноября 2, 2026')
+assert.equal(w.goferDates.date(sample, 'UTC'), 'ноя 2, 2026')
+assert.equal(w.goferDates.dateRange(sample, end, 'UTC'), 'ноя 2–9, 2026')
+// In a format of the person's own, a day beside the month puts it in a date.
+assert.equal(w.goferDates.format(sample, '%e %B, %d %b', 'UTC'), '2 ноября, 02 ноя')
+assert.equal(w.goferDates.format(sample, '%B %Y, %b', 'UTC'), 'Ноябрь 2026, нояб')
+assert.equal(w.goferDates.format(sample, '%%d %B', 'UTC'), '%d Ноябрь')
+
 console.log('i18n dates: ok')

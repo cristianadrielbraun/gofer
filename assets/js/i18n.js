@@ -93,6 +93,9 @@
   function t(key, params) { return window.goferT(key, params) }
   function monthName(p) { return t("date.month." + p.month) }
   function monthShort(p) { return t("date.month_short." + p.month) }
+  // Some languages change a month's name inside a date.
+  function monthInDate(p) { return t("date.month_in_date." + p.month) }
+  function monthShortInDate(p) { return t("date.month_short_in_date." + p.month) }
   function weekdayName(p) { return t("date.weekday." + p.weekday) }
   function weekdayShort(p) { return t("date.weekday_short." + p.weekday) }
 
@@ -103,13 +106,13 @@
       if (order === "ymd") return withYear ? p.year + sep + m + sep + d : m + sep + d
       return withYear ? d + sep + m + sep + p.year : d + sep + m
     }
-    if (order === "mdy") return monthShort(p) + " " + p.day + (withYear ? ", " + p.year : "")
+    if (order === "mdy") return monthShortInDate(p) + " " + p.day + (withYear ? ", " + p.year : "")
     if (order === "ymd") {
       return withYear
-        ? t("date.pattern.year_month_day", { year: p.year, month: monthShort(p), day: p.day })
-        : t("date.pattern.month_day", { month: monthShort(p), day: p.day })
+        ? t("date.pattern.year_month_day", { year: p.year, month: monthShortInDate(p), day: p.day })
+        : t("date.pattern.month_day", { month: monthShortInDate(p), day: p.day })
     }
-    return p.day + " " + monthShort(p) + (withYear ? " " + p.year : "")
+    return p.day + " " + monthShortInDate(p) + (withYear ? " " + p.year : "")
   }
 
   function withWeekday(p, text) {
@@ -156,15 +159,15 @@
     weekdayShortDate: function (date, zone) { var p = parts(date, zone); return withWeekday(p, compact(p, false)) },
     longDate: function (date, zone) {
       var p = parts(date, zone)
-      return t("date.pattern.long", { weekday: weekdayName(p), month: monthName(p), day: p.day, year: p.year })
+      return t("date.pattern.long", { weekday: weekdayName(p), month: monthInDate(p), day: p.day, year: p.year })
     },
     longDateNoYear: function (date, zone) {
       var p = parts(date, zone)
-      return t("date.pattern.long_no_year", { weekday: weekdayName(p), month: monthName(p), day: p.day })
+      return t("date.pattern.long_no_year", { weekday: weekdayName(p), month: monthInDate(p), day: p.day })
     },
     longMonthDate: function (date, zone) {
       var p = parts(date, zone)
-      return t("date.pattern.long_month_date", { month: monthName(p), day: p.day, year: p.year })
+      return t("date.pattern.long_month_date", { month: monthInDate(p), day: p.day, year: p.year })
     },
     monthYear: function (date, zone) {
       var p = parts(date, zone)
@@ -188,9 +191,9 @@
         return d.range(d.shortDate(start, zone), d.date(end, zone))
       }
       var days = t("date.pattern.day_range", { start: a.day, end: b.day })
-      if (order === "mdy") return monthShort(a) + " " + days + ", " + a.year
-      if (order === "ymd") return t("date.pattern.year_month_day", { year: a.year, month: monthShort(a), day: days })
-      return days + " " + monthShort(a) + " " + a.year
+      if (order === "mdy") return monthShortInDate(a) + " " + days + ", " + a.year
+      if (order === "ymd") return t("date.pattern.year_month_day", { year: a.year, month: monthShortInDate(a), day: days })
+      return days + " " + monthShortInDate(a) + " " + a.year
     },
     // A run of whole hours on a condensed time axis: "03–07", "3–7 AM", "上午3–7点".
     hourRange: function (start, end) {
@@ -205,13 +208,15 @@
     // %H:%M". Any other code stays as written. Only pages have this one.
     format: function (date, pattern, zone) {
       var p = parts(date, zone)
+      // A day of the month beside the month's name makes it part of a date.
+      var inDate = /%[de]/.test(pattern.replace(/%%/g, ""))
       function code(letter) {
         switch (letter) {
           case "Y": return String(p.year)
           case "y": return two(p.year % 100)
           case "m": return two(p.month)
-          case "B": return monthName(p)
-          case "b": return monthShort(p)
+          case "B": return inDate ? monthInDate(p) : monthName(p)
+          case "b": return inDate ? monthShortInDate(p) : monthShort(p)
           case "d": return two(p.day)
           case "e": return String(p.day)
           case "A": return weekdayName(p)
