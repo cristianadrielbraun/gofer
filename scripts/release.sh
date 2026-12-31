@@ -10,7 +10,10 @@
 #   6. push a signed chart-vA.B.C tag, which publishes the chart
 #   7. publish the release
 #
-# Usage: scripts/release.sh vX.Y.Z NOTES.md
+# Usage: scripts/release.sh [--yes] vX.Y.Z NOTES.md
+#
+# It shows the chart bump and asks before it pushes anything. --yes answers
+# that question, for a run without a terminal.
 #
 # Steps that already happened are skipped, so after a failure fix the cause
 # and run the same command again. CHART_VERSION overrides the chart version,
@@ -20,6 +23,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+answer=""
+if [[ "${1:-}" == "--yes" ]]; then
+  answer=y
+  shift
+fi
 VERSION="${1:-}"
 NOTES="${2:-}"
 CHART="charts/gofer/Chart.yaml"
@@ -27,7 +35,7 @@ CHART="charts/gofer/Chart.yaml"
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "usage: $0 vX.Y.Z NOTES.md"
+[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "usage: $0 [--yes] vX.Y.Z NOTES.md"
 [[ -s "$NOTES" ]] || fail "release notes file '$NOTES' is missing or empty"
 NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")"
 APP_VERSION="${VERSION#v}"
@@ -91,9 +99,10 @@ else
   sed -i.bak -E "s/^version: .*/version: $chart_version/; s/^appVersion: .*/appVersion: \"$APP_VERSION\"/" "$CHART"
   rm -f "$CHART.bak"
   git --no-pager diff -- "$CHART"
-  # Without a terminal to answer, read fails; that counts as no.
-  answer=""
-  read -r -p "Commit this, then push master and the signed $VERSION tag? [y/N] " answer || true
+  if [[ -z "$answer" ]]; then
+    # Without a terminal to answer, read fails; that counts as no.
+    read -r -p "Commit this, then push master and the signed $VERSION tag? [y/N] " answer || true
+  fi
   [[ "$answer" == [yY] ]] || { git checkout -- "$CHART"; fail "stopped before pushing anything"; }
 
   git commit --quiet -m "Release $VERSION" -- "$CHART"
