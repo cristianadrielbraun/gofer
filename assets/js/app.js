@@ -14766,7 +14766,21 @@ function handleMailSidebarSyncResult(event) {
     return
   }
 
-  _mailSyncRunID = xhr ? (xhr.getResponseHeader("X-Gofer-Mail-Sync-Run-ID") || "") : ""
+  var runID = xhr ? (xhr.getResponseHeader("X-Gofer-Mail-Sync-Run-ID") || "") : ""
+  var known = _mailSyncState.runs[_mailSyncRunKey({ run_id: runID, mode: mode }, "manual")]
+  if (known && !known.active) {
+    // The sync ended before this answer to the click came: its end is
+    // already shown, and nothing would close a popup opened now.
+    updateMailSyncAggregateFromRuns()
+    _setMailSyncButtonBusy(_mailSyncState.active)
+    if (!_mailSyncState.active) _mailSyncScopedBusyAccountID = ""
+    return
+  }
+  // A background sync that is still going leaves the list, as when the
+  // sync's first event comes before this answer: its events aren't followed
+  // during a manual sync, so its end would be missed.
+  if (!known && !_mailSyncHasActiveManualRun()) resetMailSyncProgressState(runID, "manual")
+  _mailSyncRunID = runID
   if (_mailSyncRunID) _mailSyncState.runID = _mailSyncRunID
   ensureMailSyncRun({ run_id: _mailSyncRunID, mode: mode }, "manual")
   updateMailSyncAggregateFromRuns()
