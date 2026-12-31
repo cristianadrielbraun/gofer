@@ -320,8 +320,23 @@ templ calendarSourceRow(account models.Account, source models.AccountCalendarSou
 // calendar, or into a new calendar on an account that syncs calendars, named
 // from the file.
 templ CalendarImportDialog(accounts []models.Account) {
-	{{ calendars := calendarTransferCalendars(ctx, accounts, true) }}
-	{{ targets := calendarTransferNewTargets(ctx, accounts) }}
+	@calendarImportDialog(accounts, "", "")
+}
+
+templ CalendarAttachmentImportDialog(accounts []models.Account, attachmentID, filename string) {
+	@calendarImportDialog(accounts, attachmentID, filename)
+}
+
+templ calendarImportDialog(accounts []models.Account, attachmentID, filename string) {
+	{{
+		calendars := calendarTransferCalendars(ctx, accounts, true)
+		var targets []calendarTransferChoice
+		var target string
+		if attachmentID == "" {
+			targets = calendarTransferNewTargets(ctx, accounts)
+			target = calendarImportTarget(calendars, targets)
+		}
+	}}
 	@dialog.Dialog(dialog.Props{ID: "calendar-import-dialog"}) {
 		@dialog.Content(dialog.ContentProps{Class: "sm:max-w-lg normal-case tracking-normal"}) {
 			@dialog.Header() {
@@ -333,20 +348,33 @@ templ CalendarImportDialog(accounts []models.Account) {
 				}
 			}
 			if len(calendars) == 0 && len(targets) == 0 {
-				<p class="text-sm text-muted-foreground">{ i18n.T(ctx, "calendar.import.needs_account") }</p>
+				<p class="text-sm text-muted-foreground">
+					if attachmentID != "" {
+						{ i18n.T(ctx, "calendar.import.attachment_needs_calendar") }
+					} else {
+						{ i18n.T(ctx, "calendar.import.needs_account") }
+					}
+				</p>
 				@dialog.Footer() {
 					<button { dialog.CloseFor("calendar-import-dialog")... } class="inline-flex h-9 items-center justify-center rounded-md border border-border px-3 text-sm font-semibold text-muted-foreground hover:bg-accent hover:text-foreground">{ i18n.T(ctx, "common.close") }</button>
 				}
 			} else {
-				<form class="space-y-4" data-calendar-import-form>
-					<div class="space-y-1.5">
-						<label for="calendar-import-file" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.file") }</label>
-						<input id="calendar-import-file" type="file" name="file" accept=".ics,text/calendar" required data-calendar-import-file class="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary-foreground hover:file:bg-primary/90"/>
-						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.file_help") }</p>
-					</div>
+				<form class="space-y-4" data-calendar-import-form
+					if attachmentID != "" {
+						data-calendar-import-attachment={ attachmentID }
+					}
+				>
+					if attachmentID != "" {
+						<p class="text-sm text-foreground break-words">{ filename }</p>
+					} else {
+						<div class="space-y-1.5">
+							<label for="calendar-import-file" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.file") }</label>
+							<input id="calendar-import-file" type="file" name="file" accept=".ics,text/calendar" required data-calendar-import-file class="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary-foreground hover:file:bg-primary/90"/>
+							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.file_help") }</p>
+						</div>
+					}
 					<div class="space-y-1.5">
 						<label for="calendar-import-target" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.into") }</label>
-						{{ target := calendarImportTarget(calendars, targets) }}
 						@selectcomp.Select(selectcomp.Props{Name: "target", DefaultValue: target, InputAttributes: templ.Attributes{"data-calendar-import-target": ""}}) {
 							@selectcomp.Trigger(selectcomp.TriggerProps{ID: "calendar-import-target", Class: "h-10 bg-background"}) {
 								if label := calendarTransferLabel(append(calendars, targets...), target); label != "" {
@@ -371,11 +399,13 @@ templ CalendarImportDialog(accounts []models.Account) {
 							}
 						}
 					</div>
-					<div class="space-y-1.5" data-calendar-import-name-field hidden?={ len(calendars) > 0 }>
-						<label for="calendar-import-name" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.new_name") }</label>
-						@input.Input(input.Props{ID: "calendar-import-name", Name: "name", Type: input.TypeText, Placeholder: i18n.T(ctx, "calendar.import.name_placeholder"), Attributes: templ.Attributes{"maxlength": "100", "autocomplete": "off", "data-calendar-import-name": ""}})
-						<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.name_help") }</p>
-					</div>
+					if attachmentID == "" {
+						<div class="space-y-1.5" data-calendar-import-name-field hidden?={ len(calendars) > 0 }>
+							<label for="calendar-import-name" class="block text-xs font-semibold uppercase tracking-wider text-muted-foreground">{ i18n.T(ctx, "calendar.import.new_name") }</label>
+							@input.Input(input.Props{ID: "calendar-import-name", Name: "name", Type: input.TypeText, Placeholder: i18n.T(ctx, "calendar.import.name_placeholder"), Attributes: templ.Attributes{"maxlength": "100", "autocomplete": "off", "data-calendar-import-name": ""}})
+							<p class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.import.name_help") }</p>
+						</div>
+					}
 					<div class="space-y-1.5" data-calendar-import-progress hidden>
 						<div class="flex items-center justify-between gap-3 text-xs text-muted-foreground">
 							<span data-calendar-import-progress-label aria-live="polite">{ i18n.T(ctx, "calendar.import.preparing") }</span>

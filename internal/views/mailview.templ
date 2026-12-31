@@ -1150,6 +1150,19 @@ templ MailViewAttachmentList(attachments []models.Attachment) {
 					<p class="text-sm font-medium text-ink truncate">{ att.Filename }</p>
 					<p class="text-[11px] text-muted-foreground">{ i18n.Bytes(ctx, uint64(att.SizeBytes)) }</p>
 				</div>
+				if message.IsCalendarAttachment(att.Filename, att.ContentType) {
+					<button type="button" class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-ink/10 px-2.5 text-xs font-medium hover:text-ink disabled:opacity-50"
+						data-calendar-import-attachment-trigger
+						hx-get={ fmt.Sprintf("/api/calendar/import/attachments/%d", att.ID) }
+						hx-target="#app-pane-dialogs" hx-swap="innerHTML"
+						hx-sync="#app-pane-dialogs:replace" hx-disabled-elt="this"
+						aria-haspopup="dialog" aria-controls="calendar-import-dialog"
+						aria-label={ i18n.T(ctx, "calendar.import.menu") } title={ i18n.T(ctx, "calendar.import.menu") }
+					>
+						@icon.CalendarPlus(icon.Props{Class: "size-3.5"})
+						<span class="hidden sm:inline">{ i18n.T(ctx, "calendar.import.menu") }</span>
+					</button>
+				}
 				<a href={ fmt.Sprintf("/api/attachments/%d/download", att.ID) } download>
 					@button.Button(button.Props{
 						Variant: button.VariantOutline,

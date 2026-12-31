@@ -2659,6 +2659,8 @@
   "calendar.guests.tally.yes": "{count} zugesagt",
   "calendar.home.caldav": "CalDAV-Server des Kontos",
   "calendar.home.jmap": "JMAP-Server des Kontos",
+  "calendar.import.attachment_invitation": "Einladungen und Terminänderungen können hier nicht importiert werden.",
+  "calendar.import.attachment_needs_calendar": "Wählen Sie unter Konten einen Kalender aus, den Sie bearbeiten können.",
   "calendar.import.description": "Füge die Termine einer iCalendar-Datei (.ics) zu einem Kalender hinzu. Bereits vorhandene Termine werden übersprungen. Die Datei wird nicht verändert oder gelöscht.",
   "calendar.import.file": "iCalendar-Datei",
   "calendar.import.file_help": "Bis zu 10 MB. Exporte der meisten Kalender-Apps funktionieren.",

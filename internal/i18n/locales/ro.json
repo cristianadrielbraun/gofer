@@ -2659,6 +2659,8 @@
   "calendar.guests.tally.yes": "Da: {count}",
   "calendar.home.caldav": "serverul CalDAV al contului",
   "calendar.home.jmap": "serverul JMAP al contului",
+  "calendar.import.attachment_invitation": "Invitațiile și actualizările întâlnirilor nu pot fi importate aici.",
+  "calendar.import.attachment_needs_calendar": "Înainte de a importa din e-mail, selectează în Conturi un calendar pe care îl poți edita.",
   "calendar.import.description": "Adaugă evenimentele dintr-un fișier iCalendar (.ics) într-un calendar. Evenimentele care există deja sunt omise, iar cele din calendar se păstrează.",
   "calendar.import.file": "Fișier iCalendar",
   "calendar.import.file_help": "Până la 10 MB. Sunt acceptate fișierele exportate de majoritatea aplicațiilor de calendar.",

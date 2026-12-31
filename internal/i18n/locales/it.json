@@ -2659,6 +2659,8 @@
   "calendar.guests.tally.yes": "{count} sì",
   "calendar.home.caldav": "il server CalDAV dell'account",
   "calendar.home.jmap": "il server JMAP dell'account",
+  "calendar.import.attachment_invitation": "Gli inviti e gli aggiornamenti delle riunioni non possono essere importati qui.",
+  "calendar.import.attachment_needs_calendar": "Prima di importare dall’email, seleziona in Account un calendario che puoi modificare.",
   "calendar.import.description": "Aggiungi a un calendario gli eventi di un file iCalendar (.ics). Gli eventi già presenti vengono saltati e niente di ciò che c'è viene modificato o rimosso.",
   "calendar.import.file": "File iCalendar",
   "calendar.import.file_help": "Fino a 10 MB. Funzionano le esportazioni della maggior parte delle app di calendario.",

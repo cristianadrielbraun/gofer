@@ -1,6 +1,19 @@
 package message
 
-import "strings"
+import (
+	"mime"
+	"strings"
+)
+
+func IsCalendarAttachment(filename, contentType string) bool {
+	kind, _, _ := mime.ParseMediaType(contentType)
+	switch kind {
+	case "text/calendar", "application/ics", "application/icalendar":
+		return true
+	default:
+		return strings.HasSuffix(strings.ToLower(filename), ".ics")
+	}
+}
 
 // ShownAsAttachment reports whether the mail view lists a file. An image used
 // inside the body is part of the body, not an attachment.

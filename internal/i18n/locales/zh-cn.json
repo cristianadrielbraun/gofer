@@ -2659,6 +2659,8 @@
   "calendar.guests.tally.yes": "{count} 人接受",
   "calendar.home.caldav": "该账户的 CalDAV 服务器",
   "calendar.home.jmap": "该账户的 JMAP 服务器",
+  "calendar.import.attachment_invitation": "无法在此导入会议邀请或日程更新。",
+  "calendar.import.attachment_needs_calendar": "从邮件导入前，请在账户设置中选择一个可编辑的日历。",
   "calendar.import.description": "将 iCalendar（.ics）文件中的日程添加到日历中。已存在的日程会被跳过，日历中的内容不会被更改或移除。",
   "calendar.import.file": "iCalendar 文件",
   "calendar.import.file_help": "最大 10 MB。大多数日历应用导出的文件都可以使用。",

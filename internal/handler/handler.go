@@ -560,6 +560,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/calendar/sources/{id}", h.handleCalendarSourceManage)
 	mux.HandleFunc("POST /api/calendar/sources/{id}/import", h.handleCalendarSourceImport)
 	mux.HandleFunc("POST /api/calendar/import", h.handleCalendarImport)
+	mux.HandleFunc("GET /api/calendar/import/attachments/{id}", h.handleCalendarAttachmentImport)
+	mux.HandleFunc("POST /api/calendar/import/attachments/{id}", h.handleCalendarAttachmentImport)
 	mux.HandleFunc("GET /api/calendar/sources/{id}/export", h.handleCalendarSourceExport)
 	mux.HandleFunc("POST /api/calendar/subscriptions", h.handleCalendarSubscriptionAdd)
 	mux.HandleFunc("PATCH /api/calendar/subscriptions/{id}", h.handleCalendarSubscriptionChange)
