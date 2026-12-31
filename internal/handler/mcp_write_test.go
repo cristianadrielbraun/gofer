@@ -912,6 +912,49 @@ func TestMCPReplyFromCatchAllAddress(t *testing.T) {
 	}
 }
 
+// An AI client's reply and forward date the original as the reading pane
+// does, in the time zone set in Settings.
+func TestMCPReplyAndForwardDateTheOriginalInTheUsersZone(t *testing.T) {
+	h, db, _, call := mcpWriteSession(t, MCPScopeMailRead, MCPScopeMailSend)
+	id := mcpSaveMessage(t, db, "<lunch@example.net>", "alex@example.net", []string{"owner@example.com"}, nil)
+	if _, err := db.Write().ExecContext(t.Context(), `UPDATE messages SET date_received = '2026-12-31 20:26:00+00:00' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	draft := func(tool string, args map[string]any) string {
+		t.Helper()
+		args["message_id"], args["body"], args["draft_only"] = id, "Yes.", true
+		out, isErr, text := call(tool, args)
+		if isErr {
+			t.Fatalf("%s: %s", tool, text)
+		}
+		local, err := db.GetMessageLocalIDByInternetIDInternal(t.Context(), "victim-account", out["draft_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, isErr, text := call("read_message", map[string]any{"message_id": strconv.FormatInt(local, 10)})
+		if isErr {
+			t.Fatal(text)
+		}
+		body, _ := read["body"].(string)
+		return body
+	}
+	// Two zones, so that the server running the test can't be in both.
+	for zone, date := range map[string]string{
+		"Asia/Tokyo":       "Fri, Jan 1, 2027, 5:26 AM",
+		"America/New_York": "Thu, Dec 31, 2026, 3:26 PM",
+	} {
+		if err := h.db.SetUISettings(t.Context(), "owner", map[string]string{"timezone": zone}); err != nil {
+			t.Fatal(err)
+		}
+		if body, want := draft("reply_to_message", map[string]any{"recipients": []string{"alex@example.net"}}), "On "+date+", alex@example.net wrote:"; !strings.Contains(body, want) {
+			t.Errorf("reply in %s = %q, want %q in it", zone, body, want)
+		}
+		if body, want := draft("forward_message", map[string]any{"to": []string{"sam@example.org"}}), "\nDate: "+date+"\n"; !strings.Contains(body, want) {
+			t.Errorf("forward in %s = %q, want %q in it", zone, body, want)
+		}
+	}
+}
+
 // A reply written in HTML says the same to someone who reads plain text: the
 // answer first, then the quoted original.
 func TestMCPReplyInHTMLKeepsItsAnswerInTheTextPart(t *testing.T) {
