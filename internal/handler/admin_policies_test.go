@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/auth"
+	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/policy"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
 
@@ -423,6 +425,30 @@ func TestPolicyAndGroupDialogsOpenWhenTheSessionMustVerify(t *testing.T) {
 		if !strings.Contains(body, `id="`+dialog+`" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) ||
 			!strings.Contains(body, `id="admin-security-verification-dialog"`) || strings.Contains(body, `id="admin-security-verification-dialog" role="dialog" tabindex="-1" data-base-ui-focusable data-slot="dialog-content" data-templ-default-open`) {
 			t.Errorf("%s with a session to verify: the dialog isn't open, or verification is: %q", path, body)
+		}
+	}
+}
+
+// Chinese and Japanese put no space after a full stop. A description that
+// ends without one still needs the space, or it runs into the detail.
+func TestAdminPolicyHelpInFullSpacesSentencesByHowTheyEnd(t *testing.T) {
+	for _, test := range []struct {
+		locale  i18n.Locale
+		setting *policy.Setting
+		space   string
+	}{
+		{"en", policy.MailAllowedServers, " "},
+		{"zh-cn", policy.MailAllowedServers, ""},
+		{"ja", policy.MailAllowedServers, " "},
+		{"ja", policy.MFARequired, ""},
+	} {
+		ctx := i18n.WithLocale(t.Context(), test.locale)
+		detail := adminPolicyDetail(ctx, test.setting)
+		if detail == "" {
+			t.Fatalf("%s has no detail to join", test.setting.Key)
+		}
+		if got, want := adminPolicyHelpInFull(ctx, test.setting), i18n.T(ctx, test.setting.Help)+test.space+detail; got != want {
+			t.Errorf("%s %s: %q, want %q", test.locale, test.setting.Key, got, want)
 		}
 	}
 }

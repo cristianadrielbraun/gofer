@@ -706,8 +706,8 @@ func adminPolicyHelpInFull(ctx context.Context, setting *policy.Setting) string 
 	switch {
 	case detail == "":
 		return help
-	case strings.HasPrefix(i18n.Lang(ctx), "zh"):
-		// Chinese sentences follow each other without a space.
+	case strings.HasSuffix(help, "。"):
+		// Chinese and Japanese sentences follow each other without a space.
 		return help + detail
 	}
 	return help + " " + detail
