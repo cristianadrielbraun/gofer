@@ -246,15 +246,23 @@ func applyCalendarIncomingCalDAV(ctx context.Context, source storage.CalendarSou
 	if target == nil {
 		// A date with no event of its own: check with the server that it is a
 		// date of the series, then add its event, as the series has it.
-		if existing.RemoteID != existing.SeriesRemoteID+"#recurrence="+url.QueryEscape(reply.RecurrenceID) || existing.ETag != headers.Get("ETag") || calendarMeetingExcluded(master, reply.RecurrenceID) {
+		if existing.RemoteID != existing.SeriesRemoteID+"#recurrence="+url.QueryEscape(reply.RecurrenceID) || calendarMeetingExcluded(master, reply.RecurrenceID) {
 			return errCalendarIncomingIgnored
+		}
+		if existing.ETag != headers.Get("ETag") {
+			// The series changed on the server since the last sync. The reply is
+			// tried again, and the next sync brings the dates up to date.
+			return fmt.Errorf("the series changed since its dates were last synced")
 		}
 		_, _, rid, err := calendarCalDAVOccurrenceResource(current, headers, existing, true)
 		if err != nil {
 			return errCalendarIncomingIgnored
 		}
 		if err := calendarCalDAVVerifyOccurrence(ctx, source, credentials.username, credentials.password, existing, true); err != nil {
-			return errCalendarIncomingIgnored
+			if errors.Is(err, errCalendarUpdateConflict) || errors.Is(err, errCalendarUpdateUnsupported) {
+				return errCalendarIncomingIgnored
+			}
+			return err // The server didn't answer: the reply is tried again.
 		}
 		if target, err = calendarMeetingDateEvent(master, rid); err != nil {
 			return errCalendarIncomingIgnored

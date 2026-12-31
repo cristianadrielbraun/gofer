@@ -309,12 +309,8 @@ func (db *DB) BeginUserCalendarIncomingDelivery(ctx context.Context, s *UserCale
 	if err := validateUserCalendarEventTx(ctx, tx, event, guard); err != nil {
 		return nil, err
 	}
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_events e JOIN calendar_sources source ON source.id=e.source_id AND source.user_id=e.user_id WHERE e.user_id=? AND source.account_id=? AND source.provider IN ('caldav','jmap') AND source.is_selected=1 AND source.is_deleted=0 AND e.is_deleted=0 AND e.ical_uid=? AND e.series_remote_id=''`, c.UserID, c.AccountID, e.ICalUID).Scan(&count); err != nil {
+	if err := calendarIncomingEventUniqueTx(ctx, tx, event); err != nil {
 		return nil, err
-	}
-	if count != 1 {
-		return nil, ErrCalendarIncomingChanged
 	}
 	next := *s
 	next.receipt.Exists = true
@@ -334,11 +330,8 @@ func (db *DB) BeginUserCalendarIncomingDelivery(ctx context.Context, s *UserCale
 	}
 	// Recheck ambiguity after triggers; source/event fingerprint alone cannot
 	// detect an additional matching UID under another selected source.
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendar_events e JOIN calendar_sources source ON source.id=e.source_id AND source.user_id=e.user_id WHERE e.user_id=? AND source.account_id=? AND source.provider IN ('caldav','jmap') AND source.is_selected=1 AND source.is_deleted=0 AND e.is_deleted=0 AND e.ical_uid=? AND e.series_remote_id=''`, c.UserID, c.AccountID, e.ICalUID).Scan(&count); err != nil {
+	if err := calendarIncomingEventUniqueTx(ctx, tx, event); err != nil {
 		return nil, err
-	}
-	if count != 1 {
-		return nil, ErrCalendarIncomingChanged
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -353,7 +346,7 @@ var calendarIncomingCandidatesSQL = `WITH invited AS (
  JOIN json_each(CASE WHEN json_valid(e.attendees_json) THEN e.attendees_json ELSE '[]' END) guest
  WHERE a.id=? AND a.user_id=? AND a.is_deleting=0 AND a.email_sync_enabled=1 AND a.sync_paused=0
  AND s.provider IN ('caldav','jmap') AND s.is_selected=1 AND s.is_deleted=0 AND e.is_deleted=0
- AND e.series_remote_id='' AND ` + calendarOrganizerIsOwnSQL("e", "s", "a") + `
+ AND ` + calendarOrganizerIsOwnSQL("e", "s", "a") + `
  ) SELECT m.id,invited.user_id,invited.account_id,lower(m.from_email)
  FROM invited JOIN messages m ON m.account_id=invited.account_id AND lower(m.from_email)=invited.email
  LEFT JOIN calendar_incoming_messages seen ON seen.message_id=m.id

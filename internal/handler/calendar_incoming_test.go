@@ -27,6 +27,8 @@ type incomingDAVFixture struct {
 	writes                                                     int
 	reject, dropConfirmation, confirmationMissing, ignoreWrite bool
 	organizer                                                  string
+	series, reportFails                                        bool   // The meeting repeats; see repeat.
+	date                                                       string // The RECURRENCE-ID a reply names.
 }
 
 // organizeFrom makes the fixture's meeting one of an identity of the account.
@@ -47,6 +49,18 @@ func calendarIncomingFixture(t *testing.T) (*Handler, *incomingDAVFixture) {
 	h := calendarCreateFixture(t)
 	f := &incomingDAVFixture{etag: `"v1"`, organizer: "one@example.com"}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.series && r.Method == "PROPFIND" && r.URL.Path == "/cal/" {
+			w.WriteHeader(405) // This server keeps no change mark.
+			return
+		}
+		if f.series && r.Method == "REPORT" && r.URL.Path == "/cal/" {
+			if f.reportFails {
+				w.WriteHeader(503)
+				return
+			}
+			writeIncomingSeriesReport(t, w, f.body, "/cal/event.ics", f.etag)
+			return
+		}
 		if r.URL.Path != "/cal/event.ics" {
 			t.Errorf("wrong resource: %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -142,7 +156,7 @@ func calendarIncomingFixture(t *testing.T) (*Handler, *incomingDAVFixture) {
 
 func incomingReplyMail(t *testing.T, h *Handler, f *incomingDAVFixture, status string, stamp time.Time, signed bool) []byte {
 	t.Helper()
-	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\nDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement title\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
+	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\n%sDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement title\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, incomingReplyDate(f.date), stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
 	raw := []byte("From: guest@example.com\r\nTo: one@example.com\r\nContent-Type: text/calendar; method=REPLY\r\n\r\n" + body)
 	if !signed {
 		return raw

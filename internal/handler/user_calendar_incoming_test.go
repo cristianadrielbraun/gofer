@@ -29,12 +29,28 @@ type ownedIncomingFixture struct {
 	reads, writes                    int
 	missingRead, reject, ignoreWrite bool
 	beforeRead, afterWrite           func()
+	series, reportFails              bool   // The meeting repeats; see repeat.
+	date                             string // The RECURRENCE-ID a reply names.
 }
 
 func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 	t.Helper()
 	f := &ownedIncomingFixture{etag: `"v1"`, organizer: "alice@example.com"}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.series && r.Method == "PROPFIND" && r.URL.Path == "/alice/cal/" {
+			w.WriteHeader(405) // This server keeps no change mark.
+			return
+		}
+		if f.series && r.Method == "REPORT" && r.URL.Path == "/alice/cal/" {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.reportFails {
+				w.WriteHeader(503)
+				return
+			}
+			writeIncomingSeriesReport(t, w, f.body, "/alice/cal/event.ics", f.etag)
+			return
+		}
 		if r.URL.Path != "/alice/cal/event.ics" {
 			t.Error("foreign provider resource", r.URL.Path)
 			w.WriteHeader(404)
@@ -151,7 +167,7 @@ func ownedIncomingCalendarFixture(t *testing.T) *ownedIncomingFixture {
 
 func (f *ownedIncomingFixture) seed(t *testing.T, status string, stamp time.Time, signed bool) storage.CalendarIncomingMessage {
 	t.Helper()
-	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\nDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
+	body := fmt.Sprintf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:%s\r\nSEQUENCE:0\r\n%sDTSTAMP:%s\r\nORGANIZER:mailto:%s\r\nATTENDEE;PARTSTAT=%s:mailto:guest@example.com\r\nSUMMARY:Malicious replacement\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", f.uid, incomingReplyDate(f.date), stamp.UTC().Format("20060102T150405Z"), f.organizer, status)
 	raw := []byte("From: guest@example.com\r\nTo: alice@example.com\r\nContent-Type: text/calendar; method=REPLY\r\n\r\n" + body)
 	if signed {
 		key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{24}, ed25519.SeedSize))

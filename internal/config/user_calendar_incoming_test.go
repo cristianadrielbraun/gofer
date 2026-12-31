@@ -293,7 +293,7 @@ func TestUserCalendarIncomingMessageReceiptTriggerRollback(t *testing.T) {
 }
 
 func TestUserCalendarIncomingDeliveryAssociationIsExactAndDiagnosticOnly(t *testing.T) {
-	for _, mode := range []string{"confirmed", "foreign-event", "not-invited", "ambiguous", "trigger-ambiguity"} {
+	for _, mode := range []string{"confirmed", "foreign-event", "not-invited", "ambiguous", "trigger-ambiguity", "series", "ambiguous-series", "trigger-ambiguous-series"} {
 		t.Run(mode, func(t *testing.T) {
 			_, accounts, candidates := ownedIncomingMessageFixture(t)
 			c, err := accounts.SnapshotCalendarIncomingMessage(t.Context(), candidates["alice"])
@@ -305,7 +305,19 @@ func TestUserCalendarIncomingDeliveryAssociationIsExactAndDiagnosticOnly(t *test
 				eventOwner = "bob"
 			}
 			if err := accounts.WithUser(t.Context(), "alice", func(_ *AccountStore, db *storage.DB) error {
+				// A series is cached as its dates, which share one resource.
+				if strings.HasSuffix(mode, "series") {
+					if _, err := db.Write().Exec(`UPDATE calendar_events SET ical_uid='same-uid',series_remote_id='series.ics' WHERE id IN ('same-event','outside-event')`); err != nil {
+						return err
+					}
+				}
 				switch mode {
+				case "ambiguous-series":
+					_, err := db.Write().Exec(`UPDATE calendar_events SET series_remote_id='other.ics' WHERE id='outside-event'`)
+					return err
+				case "trigger-ambiguous-series":
+					_, err := db.Write().Exec(`CREATE TRIGGER faulty AFTER INSERT ON calendar_incoming_messages BEGIN UPDATE calendar_events SET series_remote_id='' WHERE id='outside-event'; END`)
+					return err
 				case "not-invited":
 					_, err := db.Write().Exec(`UPDATE calendar_events SET attendees_json='[{"email":"other@example.com"}]' WHERE id='same-event'`)
 					return err
@@ -325,7 +337,7 @@ func TestUserCalendarIncomingDeliveryAssociationIsExactAndDiagnosticOnly(t *test
 				t.Fatal(err)
 			}
 			next, err := accounts.BeginCalendarIncomingDelivery(t.Context(), c, event)
-			if mode != "confirmed" {
+			if mode != "confirmed" && mode != "series" {
 				if err == nil {
 					t.Fatal("unrelated or ambiguous event diagnostic accepted", mode)
 				}
