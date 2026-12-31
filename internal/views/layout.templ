@@ -291,6 +291,11 @@ templ AppSidebarResponsiveStyle() {
 			transform: translateX(0);
 			transition: max-width 200ms ease, opacity 160ms ease, transform 200ms ease;
 		}
+		/* Longer tab names only fit a narrow sidebar without their icons. */
+		@container (min-width: 231px) and (max-width: 300px) {
+			:lang(ru) .sidebar-app-nav-item { padding-inline: .25rem; }
+			:lang(ru) .sidebar-app-nav-item svg { display: none; }
+		}
 		@container (max-width: 230px) {
 			.sidebar-app-nav-item { gap: 0; padding-inline: .25rem; }
 			.sidebar-app-nav-label {
