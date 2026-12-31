@@ -337,6 +337,30 @@ func (h *Handler) mcpSeriesResponseVersion(ctx context.Context, userID string, e
 	return target.Event.ETag, nil
 }
 
+// mcpSeriesDeleteVersion is mcpSeriesResponseVersion for deleting a series: a
+// date changed on its own has another version than its series. It reads the
+// series as the web app's confirmation does.
+func (h *Handler) mcpSeriesDeleteVersion(ctx context.Context, userID string, event storage.CalendarEvent) (string, error) {
+	var series storage.CalendarEvent
+	var err error
+	if h.userStorage != nil {
+		series, err = h.userSeriesDeletion(ctx, userID, event.ID)
+	} else {
+		source, reason, accessErr := h.calendarEventDeleteAccess(ctx, event)
+		if accessErr != nil {
+			return "", errors.New("could not verify the calendar: try again")
+		}
+		if reason != "" {
+			return "", errors.New(reason)
+		}
+		series, err = h.readCalendarProviderSeries(ctx, source, event, true)
+	}
+	if err != nil {
+		return "", errors.New("read the series: " + calendarDeleteReason(err.Error()))
+	}
+	return series.ETag, nil
+}
+
 // mcpEventScope is how the web app names the dates a change of event reaches:
 // none for a single event, occurrence for one date of a series, series for
 // all of it. A series' own record has no single date to pick.
@@ -474,6 +498,11 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if scope := mcpEventScope(event, in.Series); scope != "" {
 				query.Set("scope", scope)
 				if scope == "series" {
+					version, err := h.mcpSeriesDeleteVersion(ctx, userID, event)
+					if err != nil {
+						return nil, mcpChangeOut{}, err
+					}
+					query.Set("version", version)
 					query.Set("series_id", calendarSeriesID(event))
 				}
 			}

@@ -50,6 +50,20 @@ func userCalendarMutationError(w http.ResponseWriter, r *http.Request, err error
 	}
 }
 
+// userSeriesDeletion is userID's series eventID as deleting it would find it,
+// read from its calendar as the confirmation reads it.
+func (h *Handler) userSeriesDeletion(ctx context.Context, userID, eventID string) (series storage.CalendarEvent, err error) {
+	err = h.userIMAP.RunUserServiceWork(ctx, userID, func(ctx context.Context) error {
+		snapshot, err := h.userAccounts.SnapshotCalendarEvent(ctx, userID, eventID)
+		if err != nil {
+			return err
+		}
+		series, err = (&userCalendarRequest{h: h, event: snapshot}).readSeries(ctx, true)
+		return err
+	})
+	return series, err
+}
+
 func (h *Handler) handleUserDeleteCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	versions := values["version"]
