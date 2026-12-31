@@ -478,7 +478,7 @@ func (h *Handler) addMCPReadTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "read_message", Title: "Read a message", Annotations: readOnly,
-		Description: "One message: its headers, recipients, attachments and body as text (or HTML). Reading it does not mark it read; use mark_messages for that."},
+		Description: "One message: its headers, recipients, attachments and body as text (or HTML). read_attachment gives an attachment's file. Reading it does not mark it read; use mark_messages for that."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpReadMessageIn) (*mcp.CallToolResult, mcpMessage, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailRead)
 			if err != nil {

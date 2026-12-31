@@ -56,6 +56,7 @@ var mcpToolScopes = map[string]string{
 	"list_messages":                 MCPScopeMailRead,
 	"list_signatures":               MCPScopeMailRead,
 	"list_tags":                     MCPScopeMailRead,
+	"read_attachment":               MCPScopeMailRead,
 	"read_message":                  MCPScopeMailRead,
 	"search_messages":               MCPScopeMailRead,
 	"discard_draft":                 MCPScopeMailSend,
