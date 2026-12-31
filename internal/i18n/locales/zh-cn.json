@@ -9201,7 +9201,7 @@
   "settings.mcp.token_name_placeholder": "例如：我笔记本上的 Claude",
   "settings.mcp.scopes": "允许的操作",
   "settings.mcp.scope.mail.read": "读取邮件",
-  "settings.mcp.scope.mail.read.description": "查看账户、文件夹、未读数，搜索和阅读邮件。",
+  "settings.mcp.scope.mail.read.description": "查看账户、文件夹、未读数，搜索和阅读邮件及其附件。",
   "settings.mcp.scope.mail.organize": "整理邮件",
   "settings.mcp.scope.mail.organize.description": "标为已读、加星、加标签、移动、归档和删除邮件。",
   "settings.mcp.scope.mail.send": "发送邮件",

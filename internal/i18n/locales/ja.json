@@ -9201,7 +9201,7 @@
   "settings.mcp.token_name_placeholder": "ノートPCのClaude",
   "settings.mcp.scopes": "許可する操作",
   "settings.mcp.scope.mail.read": "メールの閲覧",
-  "settings.mcp.scope.mail.read.description": "アカウント・フォルダー・未読件数の確認、メールの検索・閲覧。",
+  "settings.mcp.scope.mail.read.description": "アカウント・フォルダー・未読件数の確認、メールの検索・閲覧、添付ファイルの閲覧。",
   "settings.mcp.scope.mail.organize": "メールの整理",
   "settings.mcp.scope.mail.organize.description": "既読・未読の変更、スターやタグの設定、メールの移動・アーカイブ・削除。",
   "settings.mcp.scope.mail.send": "メールの送信",

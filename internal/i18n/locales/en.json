@@ -9201,7 +9201,7 @@
   "settings.mcp.token_name_placeholder": "Claude on my laptop",
   "settings.mcp.scopes": "What it may do",
   "settings.mcp.scope.mail.read": "Read mail",
-  "settings.mcp.scope.mail.read.description": "Accounts, folders, unread counts, searching and reading messages.",
+  "settings.mcp.scope.mail.read.description": "Accounts, folders, unread counts, searching and reading messages and their attachments.",
   "settings.mcp.scope.mail.organize": "Organize mail",
   "settings.mcp.scope.mail.organize.description": "Mark read, star, tag, move, archive and delete messages.",
   "settings.mcp.scope.mail.send": "Send mail",

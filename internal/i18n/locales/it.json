@@ -9201,7 +9201,7 @@
   "settings.mcp.token_name_placeholder": "Claude sul mio portatile",
   "settings.mcp.scopes": "Cosa può fare",
   "settings.mcp.scope.mail.read": "Leggere la posta",
-  "settings.mcp.scope.mail.read.description": "Account, cartelle, conteggi dei non letti, ricerca e lettura dei messaggi.",
+  "settings.mcp.scope.mail.read.description": "Account, cartelle, conteggi dei non letti, ricerca e lettura dei messaggi e degli allegati.",
   "settings.mcp.scope.mail.organize": "Organizzare la posta",
   "settings.mcp.scope.mail.organize.description": "Segnare come letti, aggiungere a Speciali, assegnare tag, spostare, archiviare ed eliminare messaggi.",
   "settings.mcp.scope.mail.send": "Inviare posta",

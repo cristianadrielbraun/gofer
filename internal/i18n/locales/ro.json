@@ -9203,7 +9203,7 @@
   "settings.mcp.token_name_placeholder": "Claude pe laptopul meu",
   "settings.mcp.scopes": "Ce poate face",
   "settings.mcp.scope.mail.read": "Citește e-mailuri",
-  "settings.mcp.scope.mail.read.description": "Conturi, dosare, numărul de necitite, căutarea și citirea mesajelor.",
+  "settings.mcp.scope.mail.read.description": "Conturi, dosare, numărul de necitite, căutarea și citirea mesajelor și a atașamentelor.",
   "settings.mcp.scope.mail.organize": "Organizează e-mailuri",
   "settings.mcp.scope.mail.organize.description": "Marchează ca citit, adaugă stele și marcaje, mută, arhivează și șterge mesaje.",
   "settings.mcp.scope.mail.send": "Trimite e-mailuri",

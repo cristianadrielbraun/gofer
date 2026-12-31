@@ -9203,7 +9203,7 @@
   "settings.mcp.token_name_placeholder": "Claude auf meinem Laptop",
   "settings.mcp.scopes": "Was er darf",
   "settings.mcp.scope.mail.read": "E-Mails lesen",
-  "settings.mcp.scope.mail.read.description": "Konten, Ordner, Anzahl ungelesener Nachrichten, Suchen und Lesen von Nachrichten.",
+  "settings.mcp.scope.mail.read.description": "Konten, Ordner, Anzahl ungelesener Nachrichten, Suchen und Lesen von Nachrichten und ihren Anhängen.",
   "settings.mcp.scope.mail.organize": "E-Mails organisieren",
   "settings.mcp.scope.mail.organize.description": "Nachrichten als gelesen markieren, markieren, taggen, verschieben, archivieren und löschen.",
   "settings.mcp.scope.mail.send": "E-Mails senden",
