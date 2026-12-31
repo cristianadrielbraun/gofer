@@ -13,6 +13,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
 	"github.com/cristianadrielbraun/gofer/internal/mailauth"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -182,9 +183,12 @@ func (h *Handler) userEventEditData(ctx context.Context, userID, eventID string,
 			repeat = draft.Recurrence
 		}
 		var location *time.Location
+		var identities []models.Identity
 		if err := h.userAccounts.WithAccountForUser(ctx, source.UserID, source.AccountID, func(_ *config.AccountStore, db *storage.DB) error {
 			location = viewsCalendarLocation(db.GetUISettings(ctx, source.UserID))
-			return nil
+			var err error
+			identities, err = db.ListAccountIdentities(ctx, source.UserID, source.AccountID)
+			return err
 		}); err != nil {
 			return err
 		}
@@ -197,6 +201,7 @@ func (h *Handler) userEventEditData(ctx context.Context, userID, eventID string,
 		if err != nil {
 			return userCalendarFormFailure{http.StatusConflict, err.Error()}
 		}
+		data.Senders = calendarFormSenders(data.Sources, []models.Account{{ID: source.AccountID, Email: identity.EmailAddress, Name: identity.DisplayName, SenderName: identity.SenderName, Identities: identities}})
 		return p.mutationAccess(ctx, false)
 	})
 	return data, err

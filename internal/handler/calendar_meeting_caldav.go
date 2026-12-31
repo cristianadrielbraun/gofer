@@ -41,10 +41,10 @@ func calendarOrganizerAddress(event storage.CalendarEvent) string {
 func (o calendarOrganizer) checkGuests(guests []calendar.GuestDraft) error {
 	for _, guest := range guests {
 		if strings.EqualFold(guest.Email, o.Email) {
-			return fmt.Errorf("you are already the organizer")
+			return calendarReplyConfigurationError("You are already the organizer; add other people as guests.")
 		}
 		if o.IdentityID != "" && slices.Contains(o.own, strings.ToLower(guest.Email)) {
-			return calendarUpdateUnsupported("One of the guests is another address of this account. Add other people as guests.")
+			return calendarReplyConfigurationError("One of the guests is another address of this account. Add other people as guests.")
 		}
 	}
 	return nil
@@ -85,7 +85,22 @@ func (h *Handler) calendarAccountOrganizer(ctx context.Context, source storage.C
 	if off {
 		return calendarOrganizer{}, calendarReplyConfigurationError(errComposeSharedMailboxOff.Error())
 	}
-	return calendarOrganizer{}, calendarUpdateUnsupported("Only the organizer can change this meeting.")
+	return calendarOrganizer{}, errCalendarNotOrganizer
+}
+
+var errCalendarNotOrganizer = calendarUpdateUnsupported("Only the organizer can change this meeting.")
+
+// calendarChosenOrganizerError is err for the address chosen for an event's
+// first guests. Nobody organizes the event yet, so the reason is given alone,
+// without saying that the event can't be edited.
+func calendarChosenOrganizerError(err error) error {
+	if errors.Is(err, errCalendarNotOrganizer) {
+		return calendarReplyConfigurationError(errCalendarFromUnknown.Error())
+	}
+	if reason, ok := strings.CutPrefix(err.Error(), errCalendarUpdateUnsupported.Error()+" "); ok && errors.Is(err, errCalendarUpdateUnsupported) {
+		return calendarReplyConfigurationError(reason)
+	}
+	return err
 }
 
 func (h *Handler) calendarIdentities(ctx context.Context, source storage.CalendarSource) (identities []models.Identity, err error) {
@@ -275,8 +290,11 @@ func calendarMeetingNormalized(cal *ical.Calendar, headers http.Header, endpoint
 }
 
 func (h *Handler) createCalDAVMeeting(ctx context.Context, source storage.CalendarSource, credentials calendarCredentials, draft calendar.EventDraft) (calendar.RemoteEvent, error) {
-	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, "")
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, draft.From)
 	if err != nil {
+		return calendar.RemoteEvent{}, calendarDeletePreflightError{calendarChosenOrganizerError(err)}
+	}
+	if err := organizer.checkGuests(draft.Guests); err != nil {
 		return calendar.RemoteEvent{}, calendarDeletePreflightError{err}
 	}
 	draft.ScheduleAgent, draft.OrganizerEmail, draft.OrganizerName = agent, organizer.Email, organizer.Name
@@ -360,11 +378,16 @@ func (h *Handler) updateCalDAVMeeting(ctx context.Context, source storage.Calend
 		return fail(errCalendarUpdateUnsupported)
 	}
 	dated := master.Props.Get("RRULE") != nil && (len(current.Events()) > 1 || master.Props.Get("EXDATE") != nil)
-	oldAgent := ""
+	// The first guests can be invited from another address of the account.
+	// From then on the event keeps its organizer.
+	oldAgent, address := "", draft.From
 	if organizer := master.Props.Get("ORGANIZER"); organizer != nil {
-		oldAgent = organizer.Params.Get("SCHEDULE-AGENT")
+		oldAgent, address = organizer.Params.Get("SCHEDULE-AGENT"), calendarOrganizerAddress(existing)
 	}
-	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, calendarOrganizerAddress(existing), oldAgent)
+	agent, organizer, err := h.calendarMeetingAgent(ctx, source, credentials, address, oldAgent)
+	if err != nil && master.Props.Get("ORGANIZER") == nil {
+		err = calendarChosenOrganizerError(err)
+	}
 	if err != nil {
 		return fail(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -86,6 +87,7 @@ type mcpCreateEventIn struct {
 	Location        string       `json:"location,omitempty"`
 	Description     string       `json:"description,omitempty"`
 	Guests          []string     `json:"guests,omitempty" jsonschema:"addresses to invite, each 'Name <a@b.c>' or 'a@b.c'; Gofer sends them the invitation"`
+	From            string       `json:"from,omitempty" jsonschema:"which of the account's addresses invites the guests (list_accounts); its main address when empty, and always on Google and Outlook calendars"`
 	ReminderMinutes *int         `json:"reminder_minutes,omitempty" jsonschema:"minutes before the start; the calendar's own reminder when empty"`
 	ShowAs          string       `json:"show_as,omitempty" jsonschema:"busy or free; tentative, oof and working_elsewhere on Outlook"`
 	Private         *bool        `json:"private,omitempty"`
@@ -286,6 +288,9 @@ func mcpEventForm(in mcpCreateEventIn, defaultZone *time.Location) (url.Values, 
 	if len(in.Guests) > 0 {
 		form.Set("guests", strings.Join(in.Guests, ", "))
 	}
+	if in.From != "" {
+		form.Set("from", in.From)
+	}
 	if in.ReminderMinutes != nil {
 		form.Set("reminder", strconv.Itoa(*in.ReminderMinutes))
 	}
@@ -438,8 +443,22 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			if err != nil {
 				return nil, mcpCreateEventOut{}, err
 			}
-			if _, ok := sources[in.CalendarID]; !ok {
+			source, ok := sources[in.CalendarID]
+			if !ok {
 				return nil, mcpCreateEventOut{}, errors.New("no such calendar: find its ID with list_calendars")
+			}
+			if in.From = mcpBareAddress(in.From); in.From != "" {
+				identities, err := h.mcpAccountIdentities(ctx, userID, source.AccountID)
+				if err != nil {
+					return nil, mcpCreateEventOut{}, err
+				}
+				allows, err := h.mcpSenders(ctx, &models.Account{ID: source.AccountID, Identities: identities})
+				if err != nil {
+					return nil, mcpCreateEventOut{}, err
+				}
+				if !allows(in.From) {
+					return nil, mcpCreateEventOut{}, fmt.Errorf("this token may not send as %s (see list_accounts)", in.From)
+				}
 			}
 			location, err := h.mcpUserLocation(ctx, userID)
 			if err != nil {

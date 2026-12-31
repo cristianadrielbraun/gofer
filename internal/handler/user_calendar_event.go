@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cristianadrielbraun/gofer/internal/config"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
 )
@@ -150,12 +151,13 @@ func (h *Handler) handleUserNewCalendarEvent(w http.ResponseWriter, r *http.Requ
 		var sources []storage.CalendarSource
 		var location *time.Location
 		names := make(map[string]string)
+		var accounts []models.Account
 		if err := h.userAccounts.WithUser(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
 			selected, err := db.ListSelectedCalendarSources(ctx, owner)
 			if err != nil {
 				return err
 			}
-			accounts, err := db.GetAccounts(ctx, owner)
+			accounts, err = db.GetAccounts(ctx, owner)
 			if err != nil {
 				return err
 			}
@@ -195,6 +197,7 @@ func (h *Handler) handleUserNewCalendarEvent(w http.ResponseWriter, r *http.Requ
 		})
 		if formErr == nil {
 			formErr = calendarNewEventRange(&data, r.URL.Query().Get("start"), r.URL.Query().Get("end"), location)
+			data.Senders = calendarFormSenders(data.Sources, accounts)
 		}
 		return ctx.Err()
 	})

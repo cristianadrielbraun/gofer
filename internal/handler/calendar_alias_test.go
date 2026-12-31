@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/models"
+	"github.com/cristianadrielbraun/gofer/internal/netguard"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -52,14 +54,14 @@ func newAliasMeeting(t *testing.T, addresses ...string) *aliasMeeting {
 			w.WriteHeader(207)
 			fmt.Fprintf(w, `<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>%s</d:href><d:propstat><d:prop>%s</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, r.URL.Path, props)
 		case "GET":
-			if m.deleted {
+			if m.deleted || m.body == "" {
 				w.WriteHeader(404)
 				return
 			}
 			w.Header().Set("ETag", m.etag)
 			io.WriteString(w, m.body)
 		case "PUT", "DELETE":
-			if r.Header.Get("If-Match") != m.etag {
+			if r.Header.Get("If-Match") != m.etag && (m.body != "" || r.Header.Get("If-None-Match") != "*") {
 				t.Error("unsafe meeting write")
 			}
 			m.writes++
@@ -176,6 +178,169 @@ func (m *aliasMeeting) beforeSend(t *testing.T, send storage.OutgoingSend) error
 	unlock, err := m.h.beforeCalendarNotificationSend(davTestContext(t), send, snapshot.outgoingMessage())
 	unlock()
 	return err
+}
+
+// create sends the New event form with guests and the From address.
+func (m *aliasMeeting) create(t *testing.T, guests, from string) *httptest.ResponseRecorder {
+	t.Helper()
+	m.body = ""
+	values := calendarCreateForm()
+	values.Set("guests", guests)
+	if from != "" {
+		values.Set("from", from)
+	}
+	r, w := calendarCreateHTTPRequest(values, "one"), httptest.NewRecorder()
+	m.h.handleCreateCalendarEvent(w, r.WithContext(netguard.WithProxy(r.Context(), nil)))
+	return w
+}
+
+// edit sends the event's form with guests and the From address.
+func (m *aliasMeeting) edit(t *testing.T, guests, from string) *httptest.ResponseRecorder {
+	t.Helper()
+	event := m.event(t)
+	values := calendarCreateForm()
+	values.Set("guests", guests)
+	values.Set("version", event.ETag)
+	if from != "" {
+		values.Set("from", from)
+	}
+	r, w := calendarCreateHTTPRequest(values, "one"), httptest.NewRecorder()
+	r.SetPathValue("id", event.ID)
+	m.h.handleUpdateCalendarEvent(w, r.WithContext(netguard.WithProxy(r.Context(), nil)))
+	return w
+}
+
+func TestCalendarInvitesGuestsFromTheChosenAddress(t *testing.T) {
+	for name, test := range map[string]struct {
+		addresses         []string
+		guests, from      string
+		organizer, reason string
+		emails            int
+	}{
+		"alias":                {nil, "guest@example.com", " Team@example.com ", "team@example.com", "", 1},
+		"account":              {nil, "guest@example.com", "One@example.com", "one@example.com", "", 1},
+		"default":              {nil, "guest@example.com", "", "one@example.com", "", 1},
+		"no guests":            {nil, "", "team@example.com", "", "", 0},
+		"another account's":    {nil, "guest@example.com", "two@example.com", "", "This account doesn't have that address", 0},
+		"invites the account":  {nil, "one@example.com", "team@example.com", "", "another address of this account", 0},
+		"invites the alias":    {nil, "team@example.com", "team@example.com", "", "You are already the organizer", 0},
+		"server knows it":      {[]string{"one@example.com", "team@example.com"}, "guest@example.com", "team@example.com", "team@example.com", "", 0},
+		"server doesn't":       {[]string{"one@example.com"}, "guest@example.com", "team@example.com", "", "doesn't know the organizer's address", 0},
+		"server, own address":  {[]string{"one@example.com"}, "guest@example.com", "one@example.com", "one@example.com", "", 0},
+		"identity from two":    {nil, "guest@example.com", "sales@example.com", "", "This account doesn't have that address", 0},
+		"not an address":       {nil, "guest@example.com", "team", "", "This account doesn't have that address", 0},
+		"injected header line": {nil, "guest@example.com", "team@example.com\r\nX: y", "", "This account doesn't have that address", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newAliasMeeting(t, test.addresses...)
+			m.exec(t, `INSERT INTO account_identities(id,account_id,name,email) VALUES('sales','two-account','Sales','sales@example.com')`)
+			w := m.create(t, test.guests, test.from)
+			if test.reason != "" {
+				if w.Code < 400 || !strings.Contains(w.Body.String(), test.reason) || !strings.Contains(w.Body.String(), `"uncertain":false`) || strings.Contains(w.Body.String(), "cannot be edited") || m.writes != 0 || len(m.sends(t)) != 0 {
+					t.Fatalf("%d %s, %d writes", w.Code, w.Body.String(), m.writes)
+				}
+				return
+			}
+			if w.Code != 201 || m.writes != 1 {
+				t.Fatalf("%d %s, %d writes", w.Code, w.Body.String(), m.writes)
+			}
+			if test.organizer == "" {
+				if strings.Contains(m.body, "ORGANIZER") {
+					t.Fatalf("an event without guests has an organizer: %s", m.body)
+				}
+			} else if !strings.Contains(m.body, "mailto:"+test.organizer) {
+				t.Fatalf("not organized from %s: %s", test.organizer, m.body)
+			}
+			sends := m.sends(t)
+			if len(sends) != test.emails {
+				t.Fatalf("%d emails, want %d", len(sends), test.emails)
+			}
+			for _, send := range sends {
+				if send.EnvelopeFrom != test.organizer {
+					t.Fatalf("sent from %s", send.EnvelopeFrom)
+				}
+				if err := m.beforeSend(t, send); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestCalendarFirstGuestsChooseTheAddressAndLaterOnesKeepIt(t *testing.T) {
+	m := newAliasMeeting(t)
+	if w := m.create(t, "", ""); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := m.edit(t, "guest@example.com", "team@example.com"); w.Code != 200 || !strings.Contains(m.body, "mailto:team@example.com") {
+		t.Fatalf("first guests: %d %s %s", w.Code, w.Body.String(), m.body)
+	}
+	writes := m.writes
+	if w := m.edit(t, "guest@example.com, new@example.com", "one@example.com"); w.Code != 400 || !strings.Contains(w.Body.String(), "organizer of an event") || m.writes != writes {
+		t.Fatalf("the organizer changed: %d %s", w.Code, w.Body.String())
+	}
+	for guest, from := range map[string]string{"new@example.com": "", "other@example.com": "team@example.com"} {
+		if w := m.edit(t, "guest@example.com, "+guest, from); w.Code != 200 {
+			t.Fatalf("later guests: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if !strings.Contains(m.body, "mailto:team@example.com") || strings.Contains(m.body, "one@example.com") {
+		t.Fatalf("later guests moved the event: %s", m.body)
+	}
+}
+
+func TestCalendarFromIsOnlyForMailServerCalendars(t *testing.T) {
+	for _, provider := range []string{"gmail", "outlook"} {
+		draft := calendar.EventDraft{From: "team@example.com", Guests: []calendar.GuestDraft{{Email: "guest@example.com"}}}
+		if err := calendarSettleFrom(&draft, storage.CalendarSource{Provider: provider}, ""); err == nil {
+			t.Fatalf("%s would invite from another address than the one chosen", provider)
+		}
+	}
+}
+
+// A request that was sent before the update has to be recognised after it.
+func TestCalendarDraftHashIsTheSameWithoutFrom(t *testing.T) {
+	draft := calendarProviderDraft(t, false)
+	raw, err := json.Marshal(draft)
+	if err != nil || strings.Contains(string(raw), "From") {
+		t.Fatalf("%s %v", raw, err)
+	}
+	other := draft
+	other.From = "team@example.com"
+	if calendarDraftHash(draft) == calendarDraftHash(other) {
+		t.Fatal("a retry from another address counts as the same request")
+	}
+}
+
+func TestCalendarFormOffersTheAccountsAddresses(t *testing.T) {
+	m := newAliasMeeting(t)
+	show := func(handle http.HandlerFunc, id string) string {
+		r := httptest.NewRequest("GET", "/calendar/events/form", nil)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		handle(w, r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: "one"})))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	form := show(m.h.handleNewCalendarEvent, "")
+	for _, want := range []string{`data-calendar-source-from="one-account"`, `data-calendar-from-row="one-account" data-calendar-from-fixed="false" hidden`, `data-templ-value="one@example.com" data-selected`, `Sales team · team@example.com`} {
+		if !strings.Contains(form, want) {
+			t.Errorf("new event form lacks %s", want)
+		}
+	}
+	form = show(m.h.handleEditCalendarEvent, m.event(t).ID)
+	if !strings.Contains(form, `data-calendar-from-row="one-account" data-calendar-from-fixed="true"`) || strings.Contains(form, `data-calendar-from-fixed="true" hidden`) || !strings.Contains(form, `data-templ-value="team@example.com" data-selected`) {
+		t.Error("the event's organizer isn't shown")
+	}
+	for _, change := range []string{`DELETE FROM account_identities`, `UPDATE calendar_sources SET provider='gmail'`} {
+		m.exec(t, change)
+		if form := show(m.h.handleNewCalendarEvent, ""); strings.Contains(form, "data-calendar-from-row") {
+			t.Errorf("a choice of one after %s", change)
+		}
+		m.exec(t, `INSERT OR IGNORE INTO account_identities(id,account_id,name,email) VALUES('team','one-account','Sales team','team@example.com')`)
+	}
 }
 
 func TestCalendarAliasMeetingIsChangedAndCancelledFromTheAlias(t *testing.T) {

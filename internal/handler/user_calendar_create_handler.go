@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -100,6 +101,9 @@ func (h *Handler) handleUserCreateCalendarEvent(w http.ResponseWriter, r *http.R
 		if !h.userCalendarWriteAuthorized(ctx, source) {
 			return userCalendarFormFailure{403, "This account has read-only Calendar access. Reconnect it from Accounts to grant event creation permission."}
 		}
+		if err := calendarSettleFrom(&draft, source, ""); err != nil {
+			return userCalendarFormFailure{400, err.Error()}
+		}
 		p := &userCalendarRequest{h: h, source: selected, writeAttempt: attempt}
 		if len(draft.Guests) > 0 {
 			identity := selected.Service().Identity()
@@ -107,8 +111,11 @@ func (h *Handler) handleUserCreateCalendarEvent(w http.ResponseWriter, r *http.R
 				return userCalendarFormFailure{400, "A valid account sending address is required to invite guests."}
 			}
 			draft.OrganizerEmail, draft.OrganizerName = strings.ToLower(identity.EmailAddress), identity.FromName()
+			if strings.EqualFold(draft.From, identity.EmailAddress) {
+				draft.From = ""
+			}
 			for _, guest := range draft.Guests {
-				if strings.EqualFold(guest.Email, identity.EmailAddress) {
+				if strings.EqualFold(guest.Email, cmp.Or(draft.From, identity.EmailAddress)) {
 					return userCalendarFormFailure{400, "You are already the organizer; add other people as guests."}
 				}
 			}

@@ -54,6 +54,9 @@ func (h *Handler) handleUserUpdateCalendarEvent(w http.ResponseWriter, r *http.R
 		if !series && original.ETag != version {
 			return userCalendarMutationFailure{status: 409, message: "This event changed. Refresh the calendar and reopen it before saving.", conflict: true}
 		}
+		if err := calendarSettleFrom(&draft, source, original.OrganizerEmail); err != nil {
+			return userCalendarMutationFailure{status: 400, message: err.Error()}
+		}
 		if err := p.mutationAccess(ctx, false); err != nil {
 			return err
 		}

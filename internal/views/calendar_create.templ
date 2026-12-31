@@ -17,6 +17,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/components/timefield"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 templ CalendarCreateDialog(data CalendarCreateData) {
@@ -92,7 +93,7 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 									}
 									@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
 										for _, source := range data.Sources {
-											@selectcomp.Item(selectcomp.ItemProps{Value: source.ID, Disabled: !source.Writable, Class: "pr-7", Attributes: templ.Attributes{"data-calendar-source-writable": strconv.FormatBool(source.Writable), "data-calendar-source-authorized": strconv.FormatBool(source.Authorized), "data-calendar-source-provider": source.Provider}}) {
+											@selectcomp.Item(selectcomp.ItemProps{Value: source.ID, Disabled: !source.Writable, Class: "pr-7", Attributes: templ.Attributes{"data-calendar-source-writable": strconv.FormatBool(source.Writable), "data-calendar-source-authorized": strconv.FormatBool(source.Authorized), "data-calendar-source-provider": source.Provider, "data-calendar-source-from": data.sendersOf(source)}}) {
 												{ calendarCreateSourceLabel(ctx, []CalendarCreateSource{source}, source.ID) }
 											}
 										}
@@ -203,6 +204,9 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 								<p class="text-xs text-muted-foreground" data-calendar-guests-help>{ i18n.T(ctx, "calendar.create.guests_help") }</p>
 							</div>
 						}
+						for _, senders := range data.Senders {
+							@calendarFromRow(data, senders)
+						}
 						<template data-calendar-teams-checking>
 							@CalendarTeamsOption(CalendarTeamsData{State:"checking"})
 						</template>
@@ -237,6 +241,55 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 			</form>
 		}
 	}
+}
+
+// calendarFromRow chooses the address an account's events invite guests from.
+// There is one for each account with several addresses, and app.js shows the
+// chosen calendar's once the event has guests. The others are disabled, so
+// that only the one shown is sent. Who organizes an event already is only
+// shown.
+templ calendarFromRow(data CalendarCreateData, senders CalendarCreateSenders) {
+	{{
+		choices := calendarSenderChoices(senders)
+		chosen := choices[0].Value
+		if data.Organizer != "" {
+			chosen = strings.ToLower(data.Organizer)
+		}
+		shownAs := selectChoiceLabel(choices, chosen)
+		if shownAs == "" {
+			// The account can't send from the organizer's address anymore.
+			shownAs = chosen
+		}
+		shown := false
+		for _, source := range data.Sources {
+			shown = shown || (source.ID == data.SourceID && data.sendersOf(source) == senders.AccountID && data.Guests != "")
+		}
+		id := "calendar-create-from-" + senders.AccountID
+	}}
+	<div data-calendar-from-row={ senders.AccountID } data-calendar-from-fixed={ strconv.FormatBool(data.Organizer != "") } hidden?={ !shown }>
+		@calendarDialogRow(icon.Send(icon.Props{Class: "size-4"}), "pt-2.5") {
+			<div class="space-y-1.5">
+				@label.Label(label.Props{For: id, Class: "sr-only"}) {
+					{ i18n.T(ctx, "calendar.create.from") }
+				}
+				@selectcomp.Select(selectcomp.Props{Name: "from", DefaultValue: chosen, InputAttributes: templ.Attributes{"disabled": !shown || data.Organizer != ""}}) {
+					@selectcomp.Trigger(selectcomp.TriggerProps{ID: id, Attributes: templ.Attributes{"disabled": data.Organizer != "", "aria-describedby": id + "-help"}}) {
+						@selectcomp.Value() {
+							{ shownAs }
+						}
+					}
+					@selectcomp.Content(selectcomp.ContentProps{Class: "mobile-sheet"}) {
+						for _, choice := range choices {
+							@selectcomp.Item(selectcomp.ItemProps{Value: choice.Value}) {
+								{ choice.Label }
+							}
+						}
+					}
+				}
+				<p id={ id + "-help" } class="text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.create.from_help") }</p>
+			</div>
+		}
+	</div>
 }
 
 // calendarMeetingRow chooses the event's online meeting: none, or one of the

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 )
 
@@ -64,6 +66,10 @@ func (a *ownedCalendarCreateAPI) serve(base http.Handler) http.Handler {
 		if owner != "alice" && owner != "bob" {
 			a.t.Error("unknown create owner", owner)
 			w.WriteHeader(401)
+			return
+		}
+		if r.Method == "OPTIONS" && a.provider == "caldav" && r.URL.Path == collection+"/" {
+			w.Header().Set("DAV", "calendar-access") // It doesn't send invitations itself.
 			return
 		}
 		if r.URL.Path != collection && r.URL.Path != collection+"/"+id {
@@ -399,5 +405,68 @@ func TestUserCalendarCreateHTTPRejectsFormsAndChangedAuthority(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Alice invites from her identity; Bob's account doesn't have that address,
+// even though its server is the same.
+func TestUserCalendarInvitesGuestsFromTheChosenAddress(t *testing.T) {
+	f, api, _ := newOwnedCalendarCreateFixture(t, "caldav", "")
+	if err := f.accountStore.WithAccountForUser(t.Context(), "alice", f.accounts["alice"].ID, func(_ *config.AccountStore, db *storage.DB) error {
+		_, err := db.SaveAccountIdentityGuarded(t.Context(), "alice", models.Identity{AccountID: f.accounts["alice"].ID, Name: "Sales team", Email: "team@example.com"}, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if form := f.request("alice", "GET", "/api/calendar/events/new", ""); !strings.Contains(form.Body.String(), "Sales team · team@example.com") {
+		t.Fatal("the new event form doesn't offer the identity", form.Code)
+	}
+	if form := f.request("bob", "GET", "/api/calendar/events/new", ""); strings.Contains(form.Body.String(), "team@example.com") {
+		t.Fatal("Bob is offered Alice's identity")
+	}
+	form := ownedCalendarCreateForm()
+	form.Set("guests", "guest@example.com")
+	form.Set("from", "team@example.com")
+	if r := f.request("bob", "POST", "/api/calendar/events", form.Encode()); r.Code < 400 || !strings.Contains(r.Body.String(), "This account doesn't have that address") || api.creates["bob"] != 0 {
+		t.Fatal("Bob invited from Alice's identity", r.Code, r.Body.String())
+	}
+	created := f.request("alice", "POST", "/api/calendar/events", form.Encode())
+	var result struct {
+		EventID string `json:"event_id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &result); err != nil || created.Code != 201 {
+		t.Fatal("create", created.Code, created.Body.String(), err)
+	}
+	if !strings.Contains(api.dav["alice"], "mailto:team@example.com") {
+		t.Fatal("not organized from the identity", api.dav["alice"])
+	}
+	var version string
+	if err := f.routing.WithUser(t.Context(), "alice", func(db *storage.DB) error {
+		event, err := db.GetCalendarEvent(t.Context(), "alice", result.EventID)
+		if err != nil {
+			return err
+		}
+		version = event.ETag
+		if event.OrganizerEmail != "team@example.com" || !event.OrganizerIsIdentity {
+			return fmt.Errorf("stored organizer %q", event.OrganizerEmail)
+		}
+		var from string
+		if err := db.Read().QueryRow(`SELECT envelope_from FROM outgoing_sends`).Scan(&from); err != nil {
+			return err
+		}
+		if from != "team@example.com" {
+			return fmt.Errorf("invitation from %s", from)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if edit := f.request("alice", "GET", "/api/calendar/events/"+result.EventID+"/edit", ""); !strings.Contains(edit.Body.String(), `data-calendar-from-fixed="true"`) {
+		t.Fatal("the edit form doesn't show the organizer", edit.Code)
+	}
+	form.Set("version", version)
+	form.Set("from", "alice@example.com")
+	if r := f.request("alice", "PATCH", "/api/calendar/events/"+result.EventID, form.Encode()); r.Code != 400 || !strings.Contains(r.Body.String(), "organizer of an event") {
+		t.Fatal("the organizer changed", r.Code, r.Body.String())
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -165,8 +166,10 @@ func (h *Handler) handleEditCalendarEvent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	accountName := ""
+	var own []models.Account
 	for _, account := range accounts {
 		if account.ID == source.AccountID {
+			own = append(own, account)
 			accountName = account.Name
 			if accountName == "" {
 				accountName = account.Email
@@ -179,6 +182,7 @@ func (h *Handler) handleEditCalendarEvent(w http.ResponseWriter, r *http.Request
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusConflict)
 		return
 	}
+	data.Senders = calendarFormSenders(data.Sources, own)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := views.CalendarCreateDialog(data).Render(r.Context(), w); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.could_not_open_the_event_editor"), http.StatusInternalServerError)
@@ -202,11 +206,11 @@ func calendarEditData(event storage.CalendarEvent, source storage.CalendarSource
 	data := views.CalendarCreateData{
 		EditSeries: series, EditOccurrence: occurrence, Recurrence: repeat,
 		EventID: event.ID, Version: event.ETag, RequestID: uuid.NewString(), SourceID: source.ID,
-		Sources: []views.CalendarCreateSource{{ID: source.ID, Name: source.Name, AccountName: accountName, Writable: true, Authorized: true, Provider: source.Provider}},
+		Sources: []views.CalendarCreateSource{{ID: source.ID, AccountID: source.AccountID, Name: source.Name, AccountName: accountName, Writable: true, Authorized: true, Provider: source.Provider}},
 		Summary: event.Summary, Description: calendarDescriptionText(event.Description), DescriptionHTML: calendar.DescriptionHTML(event.Description), Location: event.Location,
 		AllDay: event.AllDay, TimeZone: location.String(), StartTime: "09:00", EndTime: "10:00",
 	}
-	data.Guests = calendarMeetingGuestText(event)
+	data.Guests, data.Organizer = calendarMeetingGuestText(event), event.OrganizerEmail
 	data.Reminder = "none"
 	data.ShowAs = event.ShowAs
 	data.Private = event.Private
@@ -416,6 +420,10 @@ func (h *Handler) handleUpdateCalendarEvent(w http.ResponseWriter, r *http.Reque
 			reason = "The calendar configuration changed. Reopen the event."
 		}
 		calendarUpdateFailure(w, r, http.StatusForbidden, reason, false, false)
+		return
+	}
+	if err := calendarSettleFrom(&draft, source, event.OrganizerEmail); err != nil {
+		calendarUpdateFailure(w, r, http.StatusBadRequest, err.Error(), false, false)
 		return
 	}
 	occurrence := event

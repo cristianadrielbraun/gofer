@@ -157,6 +157,7 @@ type EventDraft struct {
 	EndAt                *time.Time
 	Recurrence           *RecurrenceDraft `json:",omitempty"` // Preserve existing single-event idempotency hashes.
 	Guests               []GuestDraft     `json:",omitempty"`
+	From                 string           `json:",omitempty"` // The address of the account that invites the guests. Empty is the account's own.
 	GuestsSet            bool             `json:"-"`
 	OrganizerEmail       string           `json:"-"` // Trusted account identity, never a form field.
 	OrganizerName        string           `json:"-"`

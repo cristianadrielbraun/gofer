@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
 	"net/http"
 	stdmail "net/mail"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"github.com/cristianadrielbraun/gofer/internal/views"
@@ -68,6 +71,7 @@ func (h *Handler) handleNewCalendarEvent(w http.ResponseWriter, r *http.Request)
 		http.Error(w, serverText(r.Context(), err.Error()), http.StatusBadRequest)
 		return
 	}
+	data.Senders = calendarFormSenders(data.Sources, accounts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := views.CalendarCreateDialog(data).Render(ctx, w); err != nil {
@@ -96,7 +100,7 @@ func calendarNewEventData(selectedDate string, currentTime time.Time, location *
 	}
 	data := views.CalendarCreateData{RequestID: uuid.NewString(), Date: start.Format("2006-01-02"), StartTime: start.Format("15:04"), EndDate: end.Format("2006-01-02"), EndTime: end.Format("15:04"), TimeZone: zone}
 	for _, source := range sources {
-		choice := views.CalendarCreateSource{ID: source.ID, Name: source.Name, AccountName: accountNames[source.AccountID], Writable: calendarSourceWritable(source), Authorized: authorized(source), Provider: source.Provider}
+		choice := views.CalendarCreateSource{ID: source.ID, AccountID: source.AccountID, Name: source.Name, AccountName: accountNames[source.AccountID], Writable: calendarSourceWritable(source), Authorized: authorized(source), Provider: source.Provider}
 		if choice.Name == "" {
 			choice.Name = "Calendar"
 		}
@@ -109,6 +113,53 @@ func calendarNewEventData(selectedDate string, currentTime time.Time, location *
 		data.SourceID = data.Sources[0].ID
 	}
 	return data, nil
+}
+
+// calendarFormSenders are the addresses guests can be invited from, for the
+// accounts of sources where there is a choice. Google and Outlook always
+// invite from the account's own address.
+func calendarFormSenders(sources []views.CalendarCreateSource, accounts []models.Account) []views.CalendarCreateSenders {
+	var senders []views.CalendarCreateSenders
+	for _, account := range accounts {
+		if !slices.ContainsFunc(sources, func(source views.CalendarCreateSource) bool {
+			return source.AccountID == account.ID && storage.CalendarSourceMailServer(source.Provider)
+		}) {
+			continue
+		}
+		choice := views.CalendarCreateSenders{AccountID: account.ID, Addresses: []models.Identity{{Name: account.FromName(), Email: account.Email}}}
+		for _, identity := range account.Identities {
+			if identity.Usable() && !slices.ContainsFunc(choice.Addresses, func(listed models.Identity) bool { return strings.EqualFold(listed.Email, identity.Email) }) {
+				choice.Addresses = append(choice.Addresses, identity)
+			}
+		}
+		if len(choice.Addresses) > 1 {
+			senders = append(senders, choice)
+		}
+	}
+	return senders
+}
+
+var errCalendarFromUnknown = errors.New("This account doesn't have that address. Reopen the event and choose another one to send from.")
+
+// calendarSettleFrom checks the address a draft's guests are invited from
+// against what the calendar allows, and clears it where it chooses nothing.
+// organizer is who organizes the event already, and stays the organizer.
+// Whether the account has the address is checked where the meeting is written.
+func calendarSettleFrom(draft *calendar.EventDraft, source storage.CalendarSource, organizer string) error {
+	switch {
+	case draft.From == "":
+		return nil
+	case organizer != "":
+		if !strings.EqualFold(draft.From, organizer) {
+			return errors.New("The organizer of an event can't be changed.")
+		}
+		draft.From = ""
+	case len(draft.Guests) == 0:
+		draft.From = ""
+	case !storage.CalendarSourceMailServer(source.Provider):
+		return errors.New("Google and Outlook calendars send invitations from the account's own address.")
+	}
+	return nil
 }
 
 // calendarNewEventRange fills a new event's times from a range picked in the
@@ -135,7 +186,7 @@ func parseCalendarEventDraft(r *http.Request) (calendar.EventDraft, error) {
 		return calendar.EventDraft{}, fmt.Errorf("invalid event form")
 	}
 	allowed := map[string]bool{"request_id": true, "source_id": true, "summary": true, "description": true, "location": true, "timezone": true, "all_day": true, "start_date": true, "end_date": true, "start_time": true, "end_time": true,
-		"repeat_frequency": true, "repeat_interval": true, "repeat_end": true, "repeat_until": true, "repeat_count": true, "guests": true, "description_html": true, "teams_meeting": true, "teams_draft_id": true, "google_meet_meeting": true, "google_meet_draft_id": true, "reset_series_dates": true, "remove_teams_details": true, "reminder": true, "show_as": true, "private": true}
+		"repeat_frequency": true, "repeat_interval": true, "repeat_end": true, "repeat_until": true, "repeat_count": true, "guests": true, "description_html": true, "teams_meeting": true, "teams_draft_id": true, "google_meet_meeting": true, "google_meet_draft_id": true, "reset_series_dates": true, "remove_teams_details": true, "from": true, "reminder": true, "show_as": true, "private": true}
 	for name, values := range r.PostForm {
 		if !allowed[name] || len(values) != 1 {
 			return calendar.EventDraft{}, fmt.Errorf("this form contains unsupported or duplicate event fields")
@@ -143,6 +194,9 @@ func parseCalendarEventDraft(r *http.Request) (calendar.EventDraft, error) {
 	}
 	draft := calendar.EventDraft{RequestID: strings.TrimSpace(r.FormValue("request_id")), Summary: strings.TrimSpace(r.FormValue("summary")),
 		Description: strings.TrimSpace(r.FormValue("description")), Location: strings.TrimSpace(r.FormValue("location")), TimeZone: strings.TrimSpace(r.FormValue("timezone"))}
+	if draft.From = strings.ToLower(strings.TrimSpace(r.PostForm.Get("from"))); len(draft.From) > 254 {
+		return draft, errCalendarFromUnknown
+	}
 	draft.TeamsMeetingSet = r.PostForm.Has("teams_meeting")
 	if value := r.PostForm.Get("teams_meeting"); value != "" && value != "true" && value != "false" {
 		return draft, fmt.Errorf("invalid Teams meeting setting")
@@ -453,6 +507,10 @@ func (h *Handler) handleCreateCalendarEvent(w http.ResponseWriter, r *http.Reque
 		calendarCreateFailure(w, r, 403, "This account has read-only Calendar access. Reconnect it from Accounts to grant event creation permission.", false)
 		return
 	}
+	if err := calendarSettleFrom(&draft, source, ""); err != nil {
+		calendarCreateFailure(w, r, 400, err.Error(), false)
+		return
+	}
 	if len(draft.Guests) > 0 {
 		account, err := h.calendarReplyAccount(r.Context(), source)
 		if err != nil || calendarReplyAddress("mailto:"+account.Email) == "" {
@@ -460,8 +518,11 @@ func (h *Handler) handleCreateCalendarEvent(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		draft.OrganizerEmail, draft.OrganizerName = strings.ToLower(account.Email), account.FromName()
+		if strings.EqualFold(draft.From, account.Email) {
+			draft.From = ""
+		}
 		for _, guest := range draft.Guests {
-			if strings.EqualFold(guest.Email, account.Email) {
+			if strings.EqualFold(guest.Email, cmp.Or(draft.From, account.Email)) {
 				calendarCreateFailure(w, r, 400, "You are already the organizer; add other people as guests.", false)
 				return
 			}

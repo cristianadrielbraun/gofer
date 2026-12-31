@@ -17454,6 +17454,21 @@ function chooseCalendarMeeting(form, choice) {
   if (form.querySelector("[data-calendar-meet-existing]")) toggleCalendarMeetRemoval(toggle)
 }
 
+// updateCalendarFromChoice shows the addresses the chosen calendar's account
+// can invite from, once the event has guests. Only the row that is shown is
+// sent, and an event that has an organizer keeps it.
+function updateCalendarFromChoice(form, selected, locked) {
+  var guests = form.querySelector('[name="guests"]')
+  var account = guests && guests.value.trim() && selected ? selected.dataset.calendarSourceFrom : ""
+  form.querySelectorAll("[data-calendar-from-row]").forEach(function (row) {
+    var shown = !!account && row.dataset.calendarFromRow === account
+    var fixed = row.dataset.calendarFromFixed === "true"
+    row.hidden = !shown
+    row.querySelector('[name="from"]').disabled = locked || !shown || fixed
+    row.querySelector(".select-trigger").disabled = locked || fixed
+  })
+}
+
 // calendarSelectedSource is the entry of the calendar the event goes to.
 function calendarSelectedSource(form) {
   var source = form.querySelector('[name="source_id"]')
@@ -17791,6 +17806,7 @@ function updateCalendarCreateForm(form) {
   form.querySelectorAll('.select-trigger, [data-slot="combobox-trigger"], [data-slot="date-picker-trigger"]').forEach(function (trigger) {
     trigger.disabled = locked
   })
+  updateCalendarFromChoice(form, selected, locked)
   // Only the source's trigger is disabled: its input still sends source_id.
   if (sourceTrigger) sourceTrigger.disabled = editing || locked || choices.length === 0
   form.querySelectorAll("[data-calendar-create-time]").forEach(function (node) {
@@ -18234,6 +18250,13 @@ document.addEventListener("input", function (event) {
   if (form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
   if (event.target.name === "summary") renameCalendarRoom(form)
   updateCalendarMeetingChoice(form, calendarSelectedSource(form))
+})
+
+document.addEventListener("input", function (event) {
+  if (!event.target || !event.target.matches('[data-calendar-create-form] [name="guests"]')) return
+  var form = event.target.closest("[data-calendar-create-form]")
+  if (form._calendarCreateBusy || form._calendarCreateUncertain || form._calendarCreateConflict) return
+  updateCalendarFromChoice(form, calendarSelectedSource(form), false)
 })
 
 document.addEventListener("input", function (event) {

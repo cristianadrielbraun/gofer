@@ -163,6 +163,11 @@ arguments that hold those people's addresses: `send_message` (`to`, `cc`,
 `respond_to_event` (`recipients`, and `guests` for `update_event`). A client
 that limits who may be written to can check a call before making it.
 
+`create_event` takes a `from`, one of the account's addresses in
+`list_accounts`, to invite the guests from it instead of the account's main
+address. Google and Outlook calendars always invite from the main address, so
+it is refused there. The organizer of an event can't be changed afterwards.
+
 `save_draft` sends nothing, and is marked as staying in your mailbox. So it
 won't save over a draft that is waiting to be sent, such as one sent with
 `send_at`: cancel the send with `get_send_status` first, or send the message
@@ -199,7 +204,8 @@ limited this way:
   can't mark it as spam;
 - sends, replies and saves drafts only as those mailboxes' addresses: without
   a `from`, it sends as the first allowed account's own address, and a token
-  limited to shared mailboxes must name one;
+  limited to shared mailboxes must name one. The same addresses are the only ones
+  it can give as the `from` of `create_event`;
 - cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
   `settings.manage` tools, which reach every mailbox, even if it holds those
   scopes;

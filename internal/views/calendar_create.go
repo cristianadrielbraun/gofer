@@ -7,8 +7,11 @@ import (
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
+	"github.com/cristianadrielbraun/gofer/internal/storage"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -30,11 +33,48 @@ func calendarCreatePickerValue(layout, value string) time.Time {
 
 type CalendarCreateSource struct {
 	ID          string
+	AccountID   string
 	Name        string
 	AccountName string
 	Writable    bool
 	Authorized  bool
 	Provider    string
+}
+
+// CalendarCreateSenders are the addresses an account's events can invite
+// guests from, its own first.
+type CalendarCreateSenders struct {
+	AccountID string
+	Addresses []models.Identity
+}
+
+// calendarSenderChoices are the choices of an account's From dropdown, by
+// address.
+func calendarSenderChoices(senders CalendarCreateSenders) []selectChoice {
+	choices := make([]selectChoice, len(senders.Addresses))
+	for i, address := range senders.Addresses {
+		label := address.Email
+		if name := strings.TrimSpace(address.Name); name != "" && !strings.EqualFold(name, address.Email) {
+			label = name + " · " + address.Email
+		}
+		choices[i] = selectChoice{Value: strings.ToLower(address.Email), Label: label}
+	}
+	return choices
+}
+
+// sendersOf is the account whose From dropdown source shows, or empty when
+// there is nothing to choose.
+func (data CalendarCreateData) sendersOf(source CalendarCreateSource) string {
+	// Guests can't be added to just one date of a series without any.
+	if !storage.CalendarSourceMailServer(source.Provider) || (data.EditOccurrence && data.Organizer == "") {
+		return ""
+	}
+	for _, senders := range data.Senders {
+		if senders.AccountID == source.AccountID {
+			return senders.AccountID
+		}
+	}
+	return ""
 }
 
 type CalendarCreateData struct {
@@ -69,6 +109,9 @@ type CalendarCreateData struct {
 	EndTime  string
 	TimeZone string
 	Guests   string
+	// Organizer is who organizes the event already, which can't be changed.
+	Organizer string
+	Senders   []CalendarCreateSenders
 }
 
 type CalendarTeamsData struct {
