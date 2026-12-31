@@ -2283,6 +2283,11 @@ func (db *DB) UpsertProviderSyncMessages(ctx context.Context, msgs []ProviderSyn
 		if err != nil {
 			return nil, err
 		}
+		if msgID == 0 && boxes[[2]string{m.AccountID, m.FolderID}].provider == providers.ProviderOutlook {
+			if msgID, err = findUnnamedOutlookSentCopyTx(ctx, tx, m, box); err != nil {
+				return nil, err
+			}
+		}
 		// A provider message not stored before, whose Message-ID a different
 		// message already has, is kept as a message of its own: see
 		// messageIDTakenTx.
