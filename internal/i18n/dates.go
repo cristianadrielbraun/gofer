@@ -167,14 +167,24 @@ func (f DateFormatter) message(key string, args ...any) string {
 	return Translate(f.locale, key, args...)
 }
 
-// MonthName is a month's full name, such as "November".
+// MonthName is a month's full name on its own, such as "November".
 func (f DateFormatter) MonthName(month time.Month) string {
 	return f.message("date.month." + strconv.Itoa(int(month)))
 }
 
-// MonthShortName is a month's short name, such as "Nov".
+// MonthShortName is a month's short name on its own, such as "Nov".
 func (f DateFormatter) MonthShortName(month time.Month) string {
 	return f.message("date.month_short." + strconv.Itoa(int(month)))
+}
+
+// Some languages change a month's name inside a date: Russian writes
+// "Ноябрь 2026" on its own and "2 ноября" in a date.
+func (f DateFormatter) monthInDate(month time.Month) string {
+	return f.message("date.month_in_date." + strconv.Itoa(int(month)))
+}
+
+func (f DateFormatter) monthShortInDate(month time.Month) string {
+	return f.message("date.month_short_in_date." + strconv.Itoa(int(month)))
 }
 
 // WeekdayName is a weekday's full name, such as "Monday".
@@ -218,7 +228,7 @@ func (f DateFormatter) compact(t time.Time, year bool) string {
 			return d + sep + m
 		}
 	}
-	name := f.MonthShortName(month)
+	name := f.monthShortInDate(month)
 	switch f.order {
 	case "mdy":
 		if year {
@@ -267,12 +277,12 @@ func (f DateFormatter) WeekdayShortDate(t time.Time) string {
 
 // LongDate writes a date in full words: "Monday, November 2, 2026".
 func (f DateFormatter) LongDate(t time.Time) string {
-	return f.message("date.pattern.long", "weekday", f.WeekdayName(t.Weekday()), "month", f.MonthName(t.Month()), "day", t.Day(), "year", t.Year())
+	return f.message("date.pattern.long", "weekday", f.WeekdayName(t.Weekday()), "month", f.monthInDate(t.Month()), "day", t.Day(), "year", t.Year())
 }
 
 // LongDateNoYear writes a date in full words without its year: "Monday, November 2".
 func (f DateFormatter) LongDateNoYear(t time.Time) string {
-	return f.message("date.pattern.long_no_year", "weekday", f.WeekdayName(t.Weekday()), "month", f.MonthName(t.Month()), "day", t.Day())
+	return f.message("date.pattern.long_no_year", "weekday", f.WeekdayName(t.Weekday()), "month", f.monthInDate(t.Month()), "day", t.Day())
 }
 
 // MonthYear writes a month and its year: "November 2026".
@@ -283,7 +293,7 @@ func (f DateFormatter) MonthYear(t time.Time) string {
 // LongMonthDate writes a date with the month's full name and year, without
 // the weekday: "November 2, 2026".
 func (f DateFormatter) LongMonthDate(t time.Time) string {
-	return f.message("date.pattern.long_month_date", "month", f.MonthName(t.Month()), "day", t.Day(), "year", t.Year())
+	return f.message("date.pattern.long_month_date", "month", f.monthInDate(t.Month()), "day", t.Day(), "year", t.Year())
 }
 
 // Uses12HourClock reports whether times show AM and PM.
@@ -372,7 +382,7 @@ func (f DateFormatter) DateRange(start, end time.Time) string {
 		}
 		return f.Range(f.ShortDate(start), f.Date(end))
 	}
-	month, year := f.MonthShortName(start.Month()), strconv.Itoa(start.Year())
+	month, year := f.monthShortInDate(start.Month()), strconv.Itoa(start.Year())
 	days := f.message("date.pattern.day_range", "start", start.Day(), "end", end.Day())
 	switch f.order {
 	case "mdy":
