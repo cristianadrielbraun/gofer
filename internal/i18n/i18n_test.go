@@ -165,7 +165,7 @@ func catalogProblems(locale Locale) []string {
 		problems = append(problems, fmt.Sprintf(string(locale)+": "+format, args...))
 	}
 	for key, message := range messages {
-		if strings.TrimSpace(message) == "" {
+		if strings.TrimSpace(message) == "" && !(key == "number.group" && message != "") {
 			report("%s is empty", key)
 		}
 		base, form, counted := pluralBase(key)

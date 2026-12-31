@@ -1278,6 +1278,7 @@ func translationLanguageOptions(ctx context.Context) []translationLanguageOption
 		{Value: "pl", Label: "Polish"},
 		{Value: "pt", Label: "Portuguese"},
 		{Value: "ro", Label: "Romanian"},
+		{Value: "ru", Label: "Russian"},
 		{Value: "uk", Label: "Ukrainian"},
 		{Value: "zh-CN", Label: "Chinese"},
 		{Value: "ja", Label: "Japanese"},

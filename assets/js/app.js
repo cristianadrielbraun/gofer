@@ -1894,6 +1894,7 @@ document.addEventListener("DOMContentLoaded", function () {
       { code: "pl", label: "Polish" },
       { code: "pt", label: "Portuguese" },
       { code: "ro", label: "Romanian" },
+      { code: "ru", label: "Russian" },
       { code: "uk", label: "Ukrainian" },
       { code: "zh-cn", label: "Chinese" },
       { code: "ja", label: "Japanese" },
