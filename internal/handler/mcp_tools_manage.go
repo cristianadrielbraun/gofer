@@ -62,14 +62,17 @@ type mcpMoveFolderIn struct {
 }
 
 type mcpDeleteFolderIn struct {
-	FolderID  string `json:"folder_id"`
-	Permanent bool   `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
-	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true"`
+	FolderID string `json:"folder_id"`
+	mcpFolderNameIn
+	Subfolders []string `json:"subfolders,omitempty" jsonschema:"the path of every folder inside it, at any depth, as list_folders shows them; needed when there are any, as they go with it"`
+	Permanent  bool     `json:"permanent,omitempty" jsonschema:"delete it and its mail for good instead of moving it to Trash"`
+	Confirm    bool     `json:"confirm,omitempty" jsonschema:"must be true"`
 }
 
 type mcpEmptyFolderIn struct {
 	FolderID string `json:"folder_id" jsonschema:"a Trash or Spam folder"`
-	Confirm  bool   `json:"confirm,omitempty" jsonschema:"must be true, once the user agreed"`
+	mcpFolderNameIn
+	Confirm bool `json:"confirm,omitempty" jsonschema:"must be true, once the user agreed"`
 }
 
 type mcpAppearanceIn struct {
@@ -94,6 +97,14 @@ type mcpTagIn2 struct {
 	TagID   string `json:"tag_id"`
 	Name    string `json:"name,omitempty"`
 	Confirm bool   `json:"confirm,omitempty"`
+}
+
+type mcpDeleteTagIn struct {
+	TagID      string   `json:"tag_id"`
+	Name       string   `json:"name" jsonschema:"the tag's name, as list_tags shows it; nothing changes if it isn't this tag's"`
+	Account    string   `json:"account" jsonschema:"the address of the tag's account, as list_accounts shows it"`
+	NestedTags []string `json:"nested_tags,omitempty" jsonschema:"the name of every tag nested in it, at any depth, as list_tags shows them (Clients/North is nested in Clients); needed when there are any, as they go with it"`
+	Confirm    bool     `json:"confirm,omitempty" jsonschema:"must be true"`
 }
 
 type mcpTagsOut struct {
@@ -135,9 +146,11 @@ type mcpSaveIdentityIn struct {
 	SignatureID string `json:"signature_id,omitempty"`
 }
 
-type mcpIdentityIn struct {
+type mcpDeleteIdentityIn struct {
 	AccountID  string `json:"account_id"`
 	IdentityID string `json:"identity_id"`
+	Email      string `json:"email" jsonschema:"the From address, as list_identities shows it; nothing changes if it isn't this one's"`
+	Account    string `json:"account" jsonschema:"the account's address, or its name when it has no address, as list_accounts shows them"`
 }
 
 type mcpDefaultIdentityIn struct {
@@ -169,8 +182,9 @@ type mcpSaveSignatureIn struct {
 	HTMLBody    string `json:"html_body,omitempty"`
 }
 
-type mcpSignatureIn struct {
+type mcpDeleteSignatureIn struct {
 	SignatureID string `json:"signature_id"`
+	Name        string `json:"name" jsonschema:"the signature's name, as list_signatures shows it; nothing changes if it isn't this signature's"`
 }
 
 type mcpSignatureSettingsIn struct {
@@ -350,13 +364,14 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_folder", Title: "Delete a folder", Annotations: destructive,
-		Description: "Delete a folder: to Trash with its mail, or for good with permanent. It also calls off sends still waiting on that mail, counted in the result as delete_messages does. Needs confirm: true."},
+		Description: "Delete a folder and the folders inside it: to Trash with their mail, or for good with permanent. Give its path and its account's address with its ID, and the paths of the folders inside it: when one is wrong or missing, nothing is deleted. It also calls off sends still waiting on that mail, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+			paths, err := h.mcpCheckFolderNames(ctx, userID, in.FolderID, in.mcpFolderNameIn)
+			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -366,12 +381,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if in.Permanent {
 				form.Set("permanent", "1")
 			}
+			ctx = withMCPInside(ctx, func(inside []storage.ManagedFolder) error { return mcpCheckSubfolders(in.Subfolders, inside, paths) })
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/folders/{id}/delete", PathValues: map[string]string{"id": in.FolderID}, Form: form})
 			return nil, result(out), err
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "empty_folder", Title: "Empty Trash or Spam", Annotations: destructive,
-		Description: "Delete every message in a Trash folder for good, or move every message in a Spam folder to Trash. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
+		Description: "Delete every message in a Trash folder for good, or move every message in a Spam folder to Trash. Give the folder's path and its account's address with its ID: a wrong one changes nothing. It also calls off sends still waiting on them, counted in the result as delete_messages does. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpEmptyFolderIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailOrganize)
 			if err != nil {
@@ -380,7 +396,7 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 			if err := h.mcpCheckFolder(ctx, userID, in.FolderID); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpFolderAccount(ctx, userID, in.FolderID); err != nil {
+			if _, err := h.mcpCheckFolderNames(ctx, userID, in.FolderID, in.mcpFolderNameIn); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
@@ -529,15 +545,19 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_tag", Title: "Delete a tag", Annotations: destructive,
-		Description: "Delete a tag; its messages stay, without it. Needs confirm: true."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpTagIn2) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
+		Description: "Delete a tag (a Gmail label) and the tags nested in it; their messages stay, without them. Give its name and its account's address with its ID, and the names of the nested tags: when one is wrong or missing, nothing is deleted. Needs confirm: true."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteTagIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := h.mcpCheckTagNames(ctx, userID, in); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {
 				return nil, mcpChangeOut{}, errors.New("ask the user, then call again with confirm: true")
 			}
+			ctx = withMCPInside(ctx, func(nested []models.Label) error { return mcpCheckNestedTags(in.NestedTags, nested) })
 			out, err := h.mcpSimple(ctx, mcpRequest{Path: "/api/labels/{id}/delete", PathValues: map[string]string{"id": in.TagID}})
 			return nil, result(out), err
 		})
@@ -601,10 +621,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_identity", Title: "Delete a From address", Annotations: destructive,
-		Description: "Delete a From address. One Gofer made for a shared mailbox is not made again."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
+		Description: "Delete a From address. Give the address and its account's with their IDs: a wrong one deletes nothing. One Gofer made for a shared mailbox is not made again."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIdentityIn) (*mcp.CallToolResult, mcpIdentitiesOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpIdentitiesOut{}, err
+			}
+			if err := h.mcpCheckIdentityNames(ctx, userID, in); err != nil {
 				return nil, mcpIdentitiesOut{}, err
 			}
 			out, err := identityPanel(ctx, userID, in.AccountID, mcpRequest{Method: http.MethodDelete, Path: "/api/accounts/{id}/identities/{identity}", PathValues: map[string]string{"id": in.AccountID, "identity": in.IdentityID}})
@@ -673,10 +696,13 @@ func (h *Handler) addMCPManageTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_signature", Title: "Delete a signature", Annotations: destructive,
-		Description: "Delete a signature; accounts and identities using it go without."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in mcpSignatureIn) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeSettings)
+		Description: "Delete a signature; accounts and identities using it go without. Give its name with its ID: a wrong one deletes nothing."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteSignatureIn) (*mcp.CallToolResult, mcpChangeOut, error) {
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeSettings)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := h.mcpCheckSignatureName(ctx, userID, in); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			out, err := h.mcpSimple(ctx, mcpRequest{Method: http.MethodDelete, Path: "/api/signatures/{id}", PathValues: map[string]string{"id": in.SignatureID}})

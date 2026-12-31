@@ -68,10 +68,10 @@ func TestMCPManageAccounts(t *testing.T) {
 		t.Fatalf("test against nothing: %+v %s", test, text)
 	}
 
-	if _, isErr, text := call("remove_account", map[string]any{"account_id": id}); !isErr || !strings.Contains(text, "confirm") {
+	if _, isErr, text := call("remove_account", map[string]any{"account_id": id, "account": "new@example.com"}); !isErr || !strings.Contains(text, "confirm") {
 		t.Fatalf("remove without confirm: %s", text)
 	}
-	if _, isErr, text := call("remove_account", map[string]any{"account_id": id, "confirm": true}); isErr {
+	if _, isErr, text := call("remove_account", map[string]any{"account_id": id, "account": "new@example.com", "confirm": true}); isErr {
 		t.Fatalf("remove: %s", text)
 	}
 }

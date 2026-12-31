@@ -123,13 +123,16 @@ func TestMCPEmptyFolderSaysWhereTheMailGoes(t *testing.T) {
 		}
 		return folder
 	}
-	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-spam"}); !isErr || !strings.Contains(text, "emptying Spam moves its mail to Trash") || where() != "own-spam" {
+	empty := func(folderID, folder string) map[string]any {
+		return map[string]any{"folder_id": folderID, "folder": folder, "account": "owner@example.com", "confirm": true}
+	}
+	if _, isErr, text := call("empty_folder", mcpWith(empty("own-spam", "Spam"), "confirm", false)); !isErr || !strings.Contains(text, "emptying Spam moves its mail to Trash") || where() != "own-spam" {
 		t.Fatalf("empty Spam without confirm: %v %s, message in %q", isErr, text, where())
 	}
-	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-spam", "confirm": true}); isErr || where() != "own-trash" {
+	if _, isErr, text := call("empty_folder", empty("own-spam", "Spam")); isErr || where() != "own-trash" {
 		t.Fatalf("empty Spam: %v %s, message in %q", isErr, text, where())
 	}
-	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-trash", "confirm": true}); isErr || where() != "" {
+	if _, isErr, text := call("empty_folder", empty("own-trash", "Trash")); isErr || where() != "" {
 		t.Fatalf("empty Trash: %v %s, message in %q", isErr, text, where())
 	}
 }
@@ -289,7 +292,7 @@ func TestMCPToolsDoNotFallBackToTheFirstAccount(t *testing.T) {
 	for tool, args := range map[string]map[string]any{
 		"set_account_services": {"account_id": "", "mail": false},
 		"update_account":       {"account_id": "", "sender_name": "Alex"},
-		"remove_account":       {"account_id": ""},
+		"remove_account":       {"account_id": "", "account": "owner@example.com"},
 		"create_folder":        {"account_id": "", "name": "Receipts"},
 	} {
 		if _, isErr, text := call(tool, args); !isErr || !strings.Contains(text, "account_id is required") {

@@ -61,6 +61,7 @@ type mcpSaveContactIn struct {
 
 type mcpDeleteContactIn struct {
 	ContactID string `json:"contact_id"`
+	Name      string `json:"name" jsonschema:"the contact's name, as search_contacts shows it; for one without a name its main address, else its main number, else its company, else (no name). Nothing changes if it isn't this contact's"`
 	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true: it goes to the contacts' Trash and is deleted from the accounts that hold it"`
 }
 
@@ -233,7 +234,7 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_contact", Title: "Delete a contact", Annotations: &mcp.ToolAnnotations{OpenWorldHint: boolPtr(false), DestructiveHint: boolPtr(true)},
-		Description: "Move a contact to the contacts' Trash, which deletes it from the accounts that hold it. Needs confirm: true."},
+		Description: "Move a contact to the contacts' Trash, which deletes it from the accounts that hold it. Give its name with its ID: a wrong one deletes nothing. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteContactIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeContactsManage)
 			if err != nil {
@@ -241,6 +242,9 @@ func (h *Handler) addMCPContactTools(server *mcp.Server) {
 			}
 			contact, _, err := h.mcpContact(ctx, userID, in.ContactID)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := mcpCheckContactName(in.Name, *contact); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {

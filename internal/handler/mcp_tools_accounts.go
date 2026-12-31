@@ -178,6 +178,7 @@ type mcpSyncIn struct {
 
 type mcpDeleteAccountIn struct {
 	AccountID string `json:"account_id"`
+	Account   string `json:"account" jsonschema:"the account's address, or its name when it has no address, as list_accounts shows them; nothing changes if it isn't this account's"`
 	Confirm   bool   `json:"confirm,omitempty" jsonschema:"must be true: the account and all its mail in Gofer go away (the mail on the server stays)"`
 }
 
@@ -772,13 +773,17 @@ func (h *Handler) addMCPAccountTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "remove_account", Title: "Remove an account", Annotations: destructive,
-		Description: "Remove an account from Gofer with all it keeps here (its mail on the server stays). Needs confirm: true."},
+		Description: "Remove an account from Gofer with all it keeps here (its mail on the server stays). Give its address with its ID: a wrong one removes nothing. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteAccountIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeAccounts)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if _, err := h.mcpOneAccount(ctx, userID, in.AccountID); err != nil {
+			account, err := h.mcpOneAccount(ctx, userID, in.AccountID)
+			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := mcpCheckNames(mcpAccountName(in.Account, account)); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if !in.Confirm {

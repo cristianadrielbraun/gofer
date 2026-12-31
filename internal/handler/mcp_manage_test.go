@@ -51,10 +51,10 @@ func TestMCPManageFoldersIdentitiesSettings(t *testing.T) {
 	if _, isErr, _ := call("rename_folder", map[string]any{"folder_id": "attacker-inbox", "name": "x"}); !isErr {
 		t.Fatal("renamed another user's folder")
 	}
-	if _, isErr, text := call("delete_folder", map[string]any{"folder_id": "own-inbox"}); !isErr || !strings.Contains(text, "confirm") {
+	if _, isErr, text := call("delete_folder", map[string]any{"folder_id": "own-inbox", "folder": "Inbox", "account": "owner@example.com"}); !isErr || !strings.Contains(text, "confirm") {
 		t.Fatalf("delete without confirm: %s", text)
 	}
-	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-inbox"}); !isErr || !strings.Contains(text, "confirm") {
+	if _, isErr, text := call("empty_folder", map[string]any{"folder_id": "own-inbox", "folder": "Inbox", "account": "owner@example.com"}); !isErr || !strings.Contains(text, "confirm") {
 		t.Fatalf("empty without confirm: %s", text)
 	}
 

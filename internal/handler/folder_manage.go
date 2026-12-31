@@ -576,6 +576,10 @@ func (h *Handler) handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		writeFolderError(w, r, "delete the folder", err)
 		return
 	}
+	if err := checkMCPInside(ctx, folder.Descendants); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	var sends storage.DeletedSendOutcome
 	if r.PostFormValue("permanent") == "1" {
 		sends, err = h.deleteFolder(ctx, owner, folder, provider)
@@ -1335,6 +1339,10 @@ func (h *Handler) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 	label, nested, err := h.ownedGmailLabel(ctx, owner, r.PathValue("id"))
 	if err != nil {
 		writeFolderError(w, r, "delete the label", err)
+		return
+	}
+	if err := checkMCPInside(ctx, nested); err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
 	api := h.folderAPI(owner, label.AccountID)

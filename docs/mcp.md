@@ -84,6 +84,37 @@ folder, tag, event or contact and removing an account need `confirm: true`, so
 a client asks you first. Each call is logged with the token's name. A client is
 shown only the tools its token's scopes allow.
 
+The tools that delete also take the name of what they delete beside its ID, so
+a client that shows you the call shows what goes:
+
+| Tool | Names it needs |
+| --- | --- |
+| `delete_folder` | `folder` (its path) and `account`; `subfolders`, the path of every folder inside it, when there are any |
+| `empty_folder` | `folder` (its path) and `account` |
+| `delete_tag` | `name` and `account`; `nested_tags`, the name of every tag nested in it, when there are any |
+| `delete_identity` | `email` and `account` |
+| `delete_signature` | `name` |
+| `discard_draft` | `subject` and `account` |
+| `remove_account` | `account` |
+| `delete_contact` | `name` |
+| `delete_event` | `summary` |
+
+A wrong or missing name changes nothing. The answer says which argument is wrong
+and which tool shows the right value, but not the value itself: a client may be
+allowed to delete something and not to read it. It then needs the name from you.
+
+- `account` is the account's address, or its name when it has no address, as
+  with Local folders.
+- Case counts in a name but not in an address. Spacing doesn't count.
+- A folder goes with the folders inside it, to Trash or for good, and a Gmail
+  label with the labels nested in it. Give each one at every depth, in any
+  order. A folder that can't hold mail isn't in `list_folders` and isn't needed.
+- A draft without a subject is `(no subject)` or empty, and an event without a
+  title `(no title)` or empty. One date of a repeating event goes by that date's
+  own title, also when `series` deletes them all.
+- A contact without a name goes by its main address, else its main number, else
+  its company, and one with none of them is `(no name)` or empty.
+
 `read_attachment` gives the file of an attachment that `read_message` lists, up
 to 25 MB, the most one attachment can be when sending. A file that isn't on
 Gofer's server yet is downloaded from the mail server first, as when you
