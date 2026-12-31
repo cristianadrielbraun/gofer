@@ -32,6 +32,16 @@ func (s *UserAccountStore) ListCalendarIncomingMessages(ctx context.Context, own
 }
 
 func (s *UserAccountStore) SnapshotCalendarIncomingMessage(ctx context.Context, c storage.CalendarIncomingMessage) (*UserCalendarIncomingMessageSnapshot, error) {
+	return s.snapshotCalendarIncomingMessage(ctx, c, false)
+}
+
+// SnapshotUnverifiedCalendarIncomingMessage claims a guest's reply that was
+// left out because its sender could not be verified, for the user to apply.
+func (s *UserAccountStore) SnapshotUnverifiedCalendarIncomingMessage(ctx context.Context, c storage.CalendarIncomingMessage) (*UserCalendarIncomingMessageSnapshot, error) {
+	return s.snapshotCalendarIncomingMessage(ctx, c, true)
+}
+
+func (s *UserAccountStore) snapshotCalendarIncomingMessage(ctx context.Context, c storage.CalendarIncomingMessage, unverified bool) (*UserCalendarIncomingMessageSnapshot, error) {
 	snapshot := &UserCalendarIncomingMessageSnapshot{repository: s}
 	err := s.WithAccountForUser(ctx, c.UserID, c.AccountID, func(_ *AccountStore, db *storage.DB) error {
 		guard := func(tx *sql.Tx, account string) error {
@@ -49,7 +59,7 @@ func (s *UserAccountStore) SnapshotCalendarIncomingMessage(ctx context.Context, 
 			return s.serviceGuard(ctx, snapshot.service, false)(tx)
 		}
 		var err error
-		snapshot.message, err = db.SnapshotUserCalendarIncomingMessage(ctx, c, guard)
+		snapshot.message, err = db.SnapshotUserCalendarIncomingMessage(ctx, c, unverified, guard)
 		return err
 	})
 	if err != nil {

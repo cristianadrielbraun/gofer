@@ -103,6 +103,28 @@ func (db *DB) ListCalendarIncomingMessages(ctx context.Context, limit int) ([]Ca
 	return messages, rows.Err()
 }
 
+// CalendarIncomingUnverified is the reason code of a reply whose sender could
+// not be verified. More exact ones start with it.
+const CalendarIncomingUnverified = "unverified"
+
+// UnverifiedCalendarIncomingMessage returns a guest's reply that was left out
+// because its sender could not be verified, and the reason code, so the user
+// can apply it. Any other email, one in Trash or Junk, or one for a meeting
+// that is gone is sql.ErrNoRows.
+func (db *DB) UnverifiedCalendarIncomingMessage(ctx context.Context, userID string, messageID int64) (CalendarIncomingMessage, string, error) {
+	var m CalendarIncomingMessage
+	var reason string
+	err := db.Read().QueryRowContext(ctx, `SELECT m.id,a.user_id,a.id,lower(m.from_email),seen.reason_code
+ FROM calendar_incoming_messages seen JOIN messages m ON m.id=seen.message_id JOIN accounts a ON a.id=m.account_id
+ WHERE m.id=? AND a.user_id=? AND a.is_deleting=0 AND seen.state='ignored' AND substr(seen.reason_code,1,?)=?
+ AND EXISTS (SELECT 1 FROM calendar_events e JOIN calendar_sources s ON s.id=e.source_id AND s.user_id=e.user_id
+   WHERE e.user_id=a.user_id AND s.account_id=a.id AND e.ical_uid=seen.ical_uid AND e.is_deleted=0 AND s.is_selected=1 AND s.is_deleted=0)
+ AND EXISTS (SELECT 1 FROM message_folder_state ms JOIN folders f ON f.id=ms.folder_id AND f.account_id=a.id
+   WHERE ms.message_id=m.id AND ms.is_deleted=0 AND ms.is_draft=0 AND f.role NOT IN ('sent','trash','junk','spam','drafts'))`,
+		messageID, userID, len(CalendarIncomingUnverified), CalendarIncomingUnverified).Scan(&m.ID, &m.UserID, &m.AccountID, &m.From, &reason)
+	return m, reason, err
+}
+
 func (db *DB) FinishCalendarIncomingMessage(ctx context.Context, m CalendarIncomingMessage, state, note string) error {
 	return db.FinishCalendarIncomingDelivery(ctx, m, state, note, "")
 }

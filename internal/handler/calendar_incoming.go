@@ -39,7 +39,7 @@ func (h *Handler) runCalendarIncomingTick(ctx context.Context) {
 			return
 		}
 		jobCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := h.processCalendarIncomingMessage(jobCtx, candidate)
+		err := h.processCalendarIncomingMessage(jobCtx, candidate, false)
 		cancel()
 		state, note, reason := calendarIncomingOutcome(err)
 		finishCtx, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -50,7 +50,10 @@ func (h *Handler) runCalendarIncomingTick(ctx context.Context) {
 	}
 }
 
-func (h *Handler) processCalendarIncomingMessage(ctx context.Context, candidate storage.CalendarIncomingMessage) error {
+// processCalendarIncomingMessage applies a guest's emailed reply to the
+// meeting it is for. Its sender must be authenticated, unless the user asked
+// for this email to be applied.
+func (h *Handler) processCalendarIncomingMessage(ctx context.Context, candidate storage.CalendarIncomingMessage, asked bool) error {
 	info, err := h.db.GetMessageStorageInfoForUser(ctx, candidate.ID, candidate.UserID)
 	if err != nil {
 		return err
@@ -108,10 +111,29 @@ func (h *Handler) processCalendarIncomingMessage(ctx context.Context, candidate 
 	if err := h.db.BeginCalendarIncomingDelivery(ctx, candidate, event, reply.Attendee); err != nil {
 		return err
 	}
-	if err := message.VerifyCalendarIncomingSender(ctx, raw, reply.From, h.calendarIncomingLookupTXT); err != nil {
-		return err
+	if !asked {
+		if err := message.VerifyCalendarIncomingSender(ctx, raw, reply.From, h.calendarIncomingLookupTXT); err != nil {
+			return err
+		}
 	}
 	return h.applyCalendarIncomingReply(ctx, candidate, *reply)
+}
+
+// applyUnverifiedCalendarReply applies a guest's reply that the user asked
+// for, although its sender could not be verified.
+func (h *Handler) applyUnverifiedCalendarReply(ctx context.Context, messageID int64) error {
+	candidate, reason, err := h.db.UnverifiedCalendarIncomingMessage(ctx, h.userID(ctx), messageID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errCalendarIncomingIgnored
+	}
+	if err != nil {
+		return err
+	}
+	err = h.processCalendarIncomingMessage(ctx, candidate, true)
+	state, note, reason := calendarIncomingAskedOutcome(err, reason)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(err, h.db.FinishCalendarIncomingDelivery(finishCtx, candidate, state, note, reason))
 }
 
 func (h *Handler) applyCalendarIncomingReply(ctx context.Context, candidate storage.CalendarIncomingMessage, reply message.CalendarIncomingReply) error {

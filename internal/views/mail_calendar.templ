@@ -61,7 +61,7 @@ templ MailCalendarFooter(emailID string, events []MailCalendarEventData) {
 							if event.Invitation.Note != "" {
 								<p class="text-muted-foreground">{ event.Invitation.Note }</p>
 							}
-							<button type="button" class="font-medium underline underline-offset-2" hx-post={ "/api/mail/" + emailID + "/calendar/invitation" } hx-vals={ mailCalendarInvitationValues(*event.Invitation) } hx-target="closest [data-mail-calendar-footer]" hx-swap="innerHTML" hx-sync="closest [data-mail-calendar-footer]:replace" hx-disabled-elt="this">{ event.Invitation.Label }</button>
+							<button type="button" class="font-medium underline underline-offset-2" hx-post={ mailCalendarInvitationURL(emailID, *event.Invitation) } hx-vals={ mailCalendarInvitationValues(*event.Invitation) } hx-target="closest [data-mail-calendar-footer]" hx-swap="innerHTML" hx-sync="closest [data-mail-calendar-footer]:replace" hx-disabled-elt="this">{ event.Invitation.Label }</button>
 						</div>
 					}
 					if event.Response != nil {

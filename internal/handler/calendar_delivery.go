@@ -95,6 +95,12 @@ func (h *Handler) calendarDeliveryData(ctx context.Context, e storage.CalendarEv
 	}
 	for _, d := range replies {
 		row := views.CalendarDeliveryRow{Recipient: d.Attendee, State: d.State}
+		if strings.HasPrefix(d.Reason, storage.CalendarIncomingUnverified) {
+			row.Label = i18n.T(ctx, "server.msg.guest_reply_could_not_be_verified")
+			row.Note = calendarIncomingUnverifiedText(ctx, d.Reason) + " " + i18n.T(ctx, "server.msg.response_unchanged")
+			data.Rows = append(data.Rows, row)
+			continue
+		}
 		switch d.Reason {
 		case "processing":
 			row.State = "processing"
@@ -103,9 +109,6 @@ func (h *Handler) calendarDeliveryData(ctx context.Context, e storage.CalendarEv
 		case "verification_pending":
 			row.Label = i18n.T(ctx, "server.msg.reply_verification_waiting_to_retry")
 			row.Note = i18n.T(ctx, "server.msg.sender_verification_is_temporarily_unavailable_the_guest")
-		case "unverified":
-			row.Label = i18n.T(ctx, "server.msg.guest_reply_could_not_be_verified")
-			row.Note = i18n.T(ctx, "server.msg.the_email_s_sender_could_not_be")
 		case "retry":
 			row.Label = i18n.T(ctx, "server.msg.guest_reply_waiting_to_retry")
 			row.Note = i18n.T(ctx, "server.msg.the_calendar_update_could_not_be_confirmed")

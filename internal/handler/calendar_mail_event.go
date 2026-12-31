@@ -412,8 +412,13 @@ func (h *Handler) renderMailCalendarFooter(ctx context.Context, w http.ResponseW
 		})
 		candidates, _ := h.db.ListMailCalendarEvents(ctx, h.userID(ctx), accountID, item.UID)
 		mailCalendarInvitationCard(ctx, &card, item, candidates, sources, accountID, own.all[0], location)
+		if item.Method == "REPLY" {
+			if _, reason, err := h.db.UnverifiedCalendarIncomingMessage(ctx, h.userID(ctx), mustMailID(emailID)); err == nil {
+				card.Invitation = mailCalendarResponseOffer(ctx, item.UID, reason)
+			}
+		}
 		if note != "" && item.UID == uid {
-			card.Note, card.Invitation = note, nil
+			card.Note, card.Invitation = serverText(ctx, note), nil
 		}
 		cards = append(cards, card)
 	}
@@ -432,6 +437,30 @@ func mailCalendarInvitationCard(ctx context.Context, card *views.MailCalendarEve
 		latest := mailCalendarCard(ctx, item, location)
 		card.Summary, card.Date, card.Time, card.Location = latest.Summary, latest.Date, latest.Time, latest.Location
 	}
+}
+
+// mailCalendarResponseOffer lets the user apply a guest's response that Gofer
+// left out for reason, because it couldn't verify who sent it.
+func mailCalendarResponseOffer(ctx context.Context, uid, reason string) *views.MailCalendarInvitation {
+	return &views.MailCalendarInvitation{Label: i18n.T(ctx, "server.msg.response_apply"), UID: uid, Response: true,
+		Note: calendarIncomingUnverifiedText(ctx, reason) + " " + i18n.T(ctx, "server.msg.response_apply_note")}
+}
+
+// handleMailCalendarResponse applies the guest's response in an email whose
+// sender Gofer couldn't verify, then shows the card.
+func (h *Handler) handleMailCalendarResponse(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.the_request_could_not_be_read"), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), calendarSourceTimeout)
+	defer cancel()
+	emailID, uid := r.PathValue("id"), r.PostForm.Get("uid")
+	if err := h.applyUnverifiedCalendarReply(ctx, mustMailID(emailID)); err != nil {
+		h.renderMailCalendarFooter(ctx, w, emailID, false, uid, calendarIncomingFailure(ctx, err))
+		return
+	}
+	h.renderMailCalendarFooter(ctx, w, emailID, false, uid, i18n.T(ctx, "server.msg.response_applied"))
 }
 
 // handleMailCalendarInvitation adds an email's invitation to a CalDAV

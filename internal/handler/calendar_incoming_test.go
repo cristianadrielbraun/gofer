@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -302,11 +303,110 @@ func TestCalendarIncomingWorkerIgnoresUnsafeReplies(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := h.processCalendarIncomingMessage(t.Context(), candidate); err == nil {
+			if err := h.processCalendarIncomingMessage(t.Context(), candidate, false); err == nil {
 				t.Fatal("unsafe reply accepted")
 			}
 			if f.writes != 0 {
 				t.Fatal("unsafe reply changed provider event")
+			}
+		})
+	}
+}
+
+func incomingResponseCard(h *Handler, method, user string, id int64) *httptest.ResponseRecorder {
+	path := fmt.Sprintf("/api/mail/%d/calendar", id)
+	handle := h.handleMailCalendarFooter
+	if method == "POST" {
+		path, handle = path+"/response", h.handleMailCalendarResponse
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(""))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetPathValue("id", fmt.Sprint(id))
+	w := httptest.NewRecorder()
+	handle(w, r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: user})))
+	return w
+}
+
+// A response nobody signed is never applied by itself, but the user can apply
+// it from its email.
+func TestCalendarIncomingUnverifiedResponseIsAppliedWhenAsked(t *testing.T) {
+	h, f := calendarIncomingFixture(t)
+	id := storeIncomingTestMail(t, h, incomingReplyMail(t, h, f, "ACCEPTED", time.Now().Add(-time.Hour), false))
+	h.runCalendarIncomingTick(t.Context())
+	if f.writes != 0 || incomingOutcome(t, h, id) != "ignored" {
+		t.Fatal("unsigned response applied by itself")
+	}
+	if w := calendarDeliveryRequest(h, "GET", "/api/calendar/events/incoming-meeting/delivery", "one"); !strings.Contains(w.Body.String(), "sign this email") || !strings.Contains(w.Body.String(), "Apply response") {
+		t.Fatalf("event doesn't say why: %s", w.Body.String())
+	}
+	offered := func() bool {
+		t.Helper()
+		w := incomingResponseCard(h, "GET", "one", id)
+		if w.Code != 200 {
+			t.Fatal("no card", w.Code)
+		}
+		return strings.Contains(w.Body.String(), fmt.Sprintf(`hx-post="/api/mail/%d/calendar/response"`, id)) && strings.Contains(w.Body.String(), "sign this email")
+	}
+	if !offered() {
+		t.Fatal("the email doesn't offer to apply the response")
+	}
+	if incomingResponseCard(h, "POST", "two", id); f.writes != 0 {
+		t.Fatal("applied by someone else")
+	}
+	// A failure leaves it to the user: retrying by itself would check the
+	// sender again.
+	f.reject = true
+	if incomingResponseCard(h, "POST", "one", id); incomingOutcome(t, h, id) != "ignored" || !offered() {
+		t.Fatal("a failed attempt can't be repeated")
+	}
+	f.reject = false
+	if incomingResponseCard(h, "POST", "one", id); f.writes != 1 || incomingOutcome(t, h, id) != "complete" || offered() {
+		t.Fatalf("not applied: %d writes, %s", f.writes, incomingOutcome(t, h, id))
+	}
+	event, err := h.db.GetCalendarEvent(t.Context(), "one", "incoming-meeting")
+	if err != nil || !strings.Contains(event.AttendeesJSON, `"status":"ACCEPTED"`) || strings.Contains(event.Summary, "Malicious") {
+		t.Fatalf("event after applying: %+v %v", event, err)
+	}
+	if incomingResponseCard(h, "POST", "one", id); f.writes != 1 {
+		t.Fatal("applied twice")
+	}
+}
+
+func TestCalendarIncomingAskedResponseStillHasToFitTheMeeting(t *testing.T) {
+	for name, test := range map[string]struct {
+		change  func(*testing.T, *Handler, *incomingDAVFixture)
+		offered bool
+	}{
+		"receipt without a reason": {func(t *testing.T, h *Handler, _ *incomingDAVFixture) {
+			if _, err := h.db.Write().Exec(`UPDATE calendar_incoming_messages SET reason_code='unverified'`); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"left out for another reason": {func(t *testing.T, h *Handler, _ *incomingDAVFixture) {
+			if _, err := h.db.Write().Exec(`UPDATE calendar_incoming_messages SET reason_code='not_applied'`); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"in Trash": {func(t *testing.T, h *Handler, _ *incomingDAVFixture) {
+			if _, err := h.db.Write().Exec(`UPDATE folders SET role='trash' WHERE id='incoming'`); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"no longer a guest": {func(_ *testing.T, _ *Handler, f *incomingDAVFixture) {
+			f.body = strings.ReplaceAll(f.body, "guest@example.com", "removed@example.com")
+		}, false},
+		"the server handles responses": {func(_ *testing.T, _ *Handler, f *incomingDAVFixture) {
+			f.body = strings.ReplaceAll(f.body, "SCHEDULE-AGENT=CLIENT", "SCHEDULE-AGENT=SERVER")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, f := calendarIncomingFixture(t)
+			id := storeIncomingTestMail(t, h, incomingReplyMail(t, h, f, "DECLINED", time.Now().Add(-time.Hour), false))
+			h.runCalendarIncomingTick(t.Context())
+			test.change(t, h, f)
+			incomingResponseCard(h, "POST", "one", id)
+			if applied := f.writes == 1; applied != test.offered {
+				t.Fatalf("applied %t, want %t", applied, test.offered)
 			}
 		})
 	}

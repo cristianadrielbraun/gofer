@@ -116,6 +116,42 @@ func TestCalendarIncomingDKIMAuthentication(t *testing.T) {
 	}
 }
 
+func TestCalendarIncomingDKIMRefusals(t *testing.T) {
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{42}, ed25519.SeedSize))
+	lookup := func(context.Context, string) ([]string, error) {
+		return []string{"v=DKIM1; k=ed25519; p=" + base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))}, nil
+	}
+	sign := func(raw []byte, domain string, headers []string, expires time.Time) []byte {
+		var out bytes.Buffer
+		if err := dkim.Sign(&out, bytes.NewReader(raw), &dkim.SignOptions{Domain: domain, Selector: "test", Signer: key, HeaderKeys: headers, Expiration: expires}); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	plain, never := incomingTestMail(incomingTestCalendar()), time.Time{}
+	changed := bytes.Replace(sign(plain, "example.com", nil, never), []byte("PARTSTAT=ACCEPTED"), []byte("PARTSTAT=DECLINED"), 1)
+	partial := sign(plain, "example.com", []string{"From"}, never)
+	for name, test := range map[string]struct {
+		raw  []byte
+		want error
+	}{
+		"unsigned":             {plain, ErrCalendarReplyUnsigned},
+		"another domain":       {sign(plain, "mail.example.net", nil, never), ErrCalendarReplySignedByOther},
+		"changed":              {changed, ErrCalendarReplySignatureInvalid},
+		"changed and another":  {sign(changed, "mail.example.net", nil, never), ErrCalendarReplySignatureInvalid},
+		"expired":              {sign(plain, "example.com", nil, time.Now().Add(-time.Hour)), ErrCalendarReplySignatureExpired},
+		"leaves out a header":  {partial, ErrCalendarReplySignaturePartial},
+		"one of two is enough": {sign(partial, "example.com", nil, never), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := VerifyCalendarIncomingSender(t.Context(), test.raw, "guest@example.com", lookup)
+			if !errors.Is(err, test.want) || (test.want != nil && !errors.Is(err, ErrCalendarReplyAuthentication)) {
+				t.Fatalf("got %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
 // A reply to a whole series may repeat its rule; one to a single date names it.
 func TestCalendarIncomingSeriesAndDateReplies(t *testing.T) {
 	for name, tc := range map[string]struct{ add, date string }{

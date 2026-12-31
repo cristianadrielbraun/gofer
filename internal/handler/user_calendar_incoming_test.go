@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristianadrielbraun/gofer/internal/auth"
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/config"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -442,5 +443,58 @@ func TestUserCalendarIncomingJoinsShutdownDuringAuthentication(t *testing.T) {
 	}
 	if f.reads != 0 || f.writes != 0 {
 		t.Fatal("shutdown authentication dispatched provider")
+	}
+}
+
+func (f *ownedIncomingFixture) responseCard(method, owner string, id int64) *httptest.ResponseRecorder {
+	path := fmt.Sprintf("/api/mail/%d/calendar", id)
+	handle := f.h.handleUserMailCalendarFooter
+	if method == "POST" {
+		path, handle = path+"/response", f.h.handleUserMailCalendarResponse
+	}
+	r := httptest.NewRequest(method, path, strings.NewReader(""))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetPathValue("id", fmt.Sprint(id))
+	w := httptest.NewRecorder()
+	handle(w, r.WithContext(auth.ContextWithUser(r.Context(), &auth.User{ID: owner})))
+	return w
+}
+
+func TestUserCalendarIncomingUnverifiedResponseIsAppliedWhenAsked(t *testing.T) {
+	f := ownedIncomingCalendarFixture(t)
+	c := f.seed(t, "ACCEPTED", time.Now().Add(-time.Hour), false)
+	if f.responseCard("POST", "alice", c.ID); f.writes != 0 {
+		t.Fatal("applied before Gofer looked at who sent it")
+	}
+	if err := f.h.processUserCalendarIncoming(t.Context(), c); err == nil || f.writes != 0 {
+		t.Fatal("unsigned response applied by itself", err)
+	}
+	offered := func() bool {
+		t.Helper()
+		w := f.responseCard("GET", "alice", c.ID)
+		if w.Code != 200 {
+			t.Fatal("no card", w.Code)
+		}
+		return strings.Contains(w.Body.String(), fmt.Sprintf(`hx-post="/api/mail/%d/calendar/response"`, c.ID)) && strings.Contains(w.Body.String(), "sign this email")
+	}
+	if !offered() {
+		t.Fatal("the email doesn't offer to apply the response")
+	}
+	if f.responseCard("POST", "bob", c.ID); f.writes != 0 {
+		t.Fatal("applied by someone else")
+	}
+	f.reject = true
+	if f.responseCard("POST", "alice", c.ID); f.outcome(t, c.ID) != "ignored" || !offered() {
+		t.Fatal("a failed attempt can't be repeated")
+	}
+	f.reject = false
+	if f.responseCard("POST", "alice", c.ID); f.writes != 1 || f.outcome(t, c.ID) != "complete" || offered() {
+		t.Fatalf("not applied: %d writes, %s", f.writes, f.outcome(t, c.ID))
+	}
+	if event := f.event(t, "alice"); !strings.Contains(event.AttendeesJSON, `"status":"ACCEPTED"`) || strings.Contains(event.Summary, "Malicious") {
+		t.Fatalf("event after applying: %+v", event)
+	}
+	if f.responseCard("POST", "alice", c.ID); f.writes != 1 {
+		t.Fatal("applied twice")
 	}
 }

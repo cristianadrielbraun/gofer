@@ -133,7 +133,11 @@ func (h *Handler) renderUserMailCalendarFooter(ctx context.Context, w http.Respo
 			card := mailCalendarEventCard(ctx, item, event, snapshot != nil, location, emailID, func(storage.CalendarEvent) bool { return allowed })
 			var candidates []storage.CalendarEvent
 			var sources []storage.CalendarSource
+			unverified := ""
 			if err := h.userAccounts.WithAccountForUser(ctx, h.userID(ctx), raw.AccountID(), func(_ *config.AccountStore, db *storage.DB) error {
+				if item.Method == "REPLY" {
+					_, unverified, _ = db.UnverifiedCalendarIncomingMessage(ctx, h.userID(ctx), mustMailID(emailID))
+				}
 				candidates, _ = db.ListMailCalendarEvents(ctx, h.userID(ctx), raw.AccountID(), item.UID)
 				sources, _ = db.ListSelectedCalendarSources(ctx, h.userID(ctx))
 				return nil
@@ -141,8 +145,11 @@ func (h *Handler) renderUserMailCalendarFooter(ctx context.Context, w http.Respo
 				return err
 			}
 			mailCalendarInvitationCard(ctx, &card, item, candidates, sources, raw.AccountID(), raw.EmailAddress(), location)
+			if unverified != "" {
+				card.Invitation = mailCalendarResponseOffer(ctx, item.UID, unverified)
+			}
 			if note != "" && item.UID == uid {
-				card.Note, card.Invitation = note, nil
+				card.Note, card.Invitation = serverText(ctx, note), nil
 			}
 			cards = append(cards, card)
 		}
@@ -158,6 +165,30 @@ func (h *Handler) renderUserMailCalendarFooter(ctx context.Context, w http.Respo
 		return
 	}
 	_ = views.MailCalendarFooter(emailID, cards).Render(ctx, w)
+}
+
+// handleUserMailCalendarResponse applies the guest's response in an email of
+// the owner whose sender Gofer couldn't verify, then shows the card.
+func (h *Handler) handleUserMailCalendarResponse(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
+		http.Error(w, i18n.T(r.Context(), "server.error.the_request_could_not_be_read"), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), calendarSourceTimeout)
+	defer cancel()
+	emailID, uid, owner := r.PathValue("id"), r.PostForm.Get("uid"), h.userID(r.Context())
+	err := h.userIMAP.RunUserServiceWork(ctx, owner, func(ctx context.Context) error {
+		raw, err := h.userIMAP.ReadRawMessage(ctx, owner, mustMailID(emailID))
+		if err != nil {
+			return err
+		}
+		return h.applyUnverifiedUserCalendarReply(ctx, owner, raw.AccountID(), mustMailID(emailID))
+	})
+	if err != nil {
+		h.renderUserMailCalendarFooter(ctx, w, emailID, false, uid, calendarIncomingFailure(ctx, err))
+		return
+	}
+	h.renderUserMailCalendarFooter(ctx, w, emailID, false, uid, i18n.T(ctx, "server.msg.response_applied"))
 }
 
 // handleUserMailCalendarInvitation adds an email's invitation to a CalDAV

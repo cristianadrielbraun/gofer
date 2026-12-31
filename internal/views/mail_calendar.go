@@ -15,9 +15,18 @@ type MailCalendarEventData struct {
 
 // MailCalendarInvitation offers to add an invitation to a CalDAV calendar of
 // the invited account, which doesn't add invitations by itself, or to update
-// or remove the event a later email is for.
+// or remove the event a later email is for. With Response it offers to apply a
+// guest's response whose sender couldn't be verified.
 type MailCalendarInvitation struct {
 	Label, Note, UID, SourceID string
+	Response                   bool
+}
+
+func mailCalendarInvitationURL(emailID string, invitation MailCalendarInvitation) string {
+	if invitation.Response {
+		return "/api/mail/" + emailID + "/calendar/response"
+	}
+	return "/api/mail/" + emailID + "/calendar/invitation"
 }
 
 func mailCalendarResponseMessage(ctx context.Context, status string) string {

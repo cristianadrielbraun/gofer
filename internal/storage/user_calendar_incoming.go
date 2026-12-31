@@ -119,7 +119,10 @@ func (s *UserCalendarIncomingMessageSnapshot) Candidate() CalendarIncomingMessag
 func (s *UserCalendarIncomingMessageSnapshot) Raw() *RawMessageSnapshot           { return s.raw }
 func (s *UserCalendarIncomingMessageSnapshot) Complete() bool                     { return s.receipt.State == "complete" }
 
-func (db *DB) SnapshotUserCalendarIncomingMessage(ctx context.Context, c CalendarIncomingMessage, guard func(*sql.Tx, string) error) (*UserCalendarIncomingMessageSnapshot, error) {
+// SnapshotUserCalendarIncomingMessage claims a message that hasn't been looked
+// at or is due again. With unverified it claims one that was left out because
+// its sender could not be verified, which only the user asks for.
+func (db *DB) SnapshotUserCalendarIncomingMessage(ctx context.Context, c CalendarIncomingMessage, unverified bool, guard func(*sql.Tx, string) error) (*UserCalendarIncomingMessageSnapshot, error) {
 	if guard == nil || c.ID <= 0 || c.From == "" || c.From != strings.ToLower(c.From) {
 		return nil, ErrCalendarIncomingChanged
 	}
@@ -147,7 +150,11 @@ func (db *DB) SnapshotUserCalendarIncomingMessage(ctx context.Context, c Calenda
 	if err != nil {
 		return nil, err
 	}
-	if s.receipt.Exists {
+	if unverified {
+		if s.receipt.State != "ignored" || !strings.HasPrefix(s.receipt.Reason, CalendarIncomingUnverified) {
+			return nil, ErrCalendarIncomingChanged
+		}
+	} else if s.receipt.Exists {
 		var due bool
 		if err := tx.QueryRowContext(ctx, `SELECT state='retry' AND next_attempt_at<=CURRENT_TIMESTAMP FROM calendar_incoming_messages WHERE message_id=?`, c.ID).Scan(&due); err != nil {
 			return nil, err

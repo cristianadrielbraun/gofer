@@ -1065,7 +1065,6 @@ var serverTextKeys = map[string]string{
 	"The copies are saved, but the originals could not be deleted. Continue to try again.":                                        "server.text.the_copies_are_saved_but_the_originals_could",
 	"The deletion could not be confirmed. Refresh the calendar and reopen the event before trying again.":                         "server.text.the_deletion_could_not_be_confirmed_refresh_the",
 	"The emails could not be sent to the other account.":                                                                          "server.error.the_emails_could_not_be_sent_to",
-	"The email’s sender could not be authenticated. It remains in Mail; the guest’s RSVP is unchanged.":                           "server.msg.the_email_s_sender_could_not_be",
 	"The event changed in your calendar. Refresh and try again.":                                                                  "server.text.the_event_changed_in_your_calendar_refresh_and",
 	"The export could not be started.":                                                                                            "server.text.the_export_could_not_be_started",
 	"The file could not be read as an iCalendar (.ics) file.":                                                                     "server.text.the_file_could_not_be_read_as_an",

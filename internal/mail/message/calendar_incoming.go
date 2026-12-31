@@ -33,6 +33,17 @@ type CalendarIncomingReply struct {
 }
 
 var ErrCalendarReplyAuthentication = errors.New("calendar reply sender could not be authenticated")
+
+// Why the sender of a calendar reply could not be authenticated. Each of them
+// is an ErrCalendarReplyAuthentication too.
+var (
+	ErrCalendarReplyUnsigned         = fmt.Errorf("%w: the email has no signature", ErrCalendarReplyAuthentication)
+	ErrCalendarReplySignedByOther    = fmt.Errorf("%w: another domain signed the email", ErrCalendarReplyAuthentication)
+	ErrCalendarReplySignatureInvalid = fmt.Errorf("%w: the signature doesn't match the email", ErrCalendarReplyAuthentication)
+	ErrCalendarReplySignatureExpired = fmt.Errorf("%w: the signature has expired", ErrCalendarReplyAuthentication)
+	ErrCalendarReplySignaturePartial = fmt.Errorf("%w: the signature leaves out how to read the email", ErrCalendarReplyAuthentication)
+)
+
 var ErrCalendarReplyAuthenticationTemporary = errors.New("calendar reply sender authentication is temporarily unavailable")
 
 func calendarIncomingAddress(value string) string {
@@ -203,6 +214,7 @@ func ExtractCalendarIncomingReply(raw []byte) (reply *CalendarIncomingReply, err
 // Verify the signature ourselves; arbitrary Authentication-Results headers
 // aren't a trust boundary. Reject unsigned/partial bodies and require signed
 // MIME headers so unsigned decoding changes cannot alter the calendar content.
+// With several signatures, the refusal is for the one that came closest.
 func VerifyCalendarIncomingSender(ctx context.Context, raw []byte, from string, lookup func(context.Context, string) ([]string, error)) error {
 	if lookup == nil {
 		lookup = net.DefaultResolver.LookupTXT
@@ -242,12 +254,24 @@ func VerifyCalendarIncomingSender(ctx context.Context, raw []byte, from string, 
 		return ErrCalendarReplyAuthentication
 	}
 	temporary := false
+	refusal := ErrCalendarReplyUnsigned
+	if len(verifications) > 0 {
+		refusal = ErrCalendarReplySignedByOther
+	}
 	for _, verification := range verifications {
 		if !aligned(verification.Domain) {
 			continue
 		}
 		if verification.Err != nil {
 			temporary = temporary || dkim.IsTempFail(verification.Err)
+			if refusal == ErrCalendarReplySignaturePartial {
+				continue
+			}
+			if !verification.Expiration.IsZero() && time.Now().After(verification.Expiration) {
+				refusal = ErrCalendarReplySignatureExpired
+			} else if refusal != ErrCalendarReplySignatureExpired {
+				refusal = ErrCalendarReplySignatureInvalid
+			}
 			continue
 		}
 		signed := map[string]bool{}
@@ -257,9 +281,10 @@ func VerifyCalendarIncomingSender(ctx context.Context, raw []byte, from string, 
 		if signed["from"] && signed["content-type"] && (header.Header.Get("Content-Transfer-Encoding") == "" || signed["content-transfer-encoding"]) {
 			return nil
 		}
+		refusal = ErrCalendarReplySignaturePartial
 	}
 	if temporary || lookupFailed.Load() || ctx.Err() != nil {
 		return ErrCalendarReplyAuthenticationTemporary
 	}
-	return ErrCalendarReplyAuthentication
+	return refusal
 }
