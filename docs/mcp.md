@@ -136,9 +136,23 @@ administrator can limit how much is kept: `get_keep_mail_locally` gives the
 most allowed (`max_level`) and whether `download_keep_mail_over_limit` is
 allowed, and the tools refuse more than that.
 
-Replies go out as the shared mailbox the message is in, and mail sent or saved
-from a shared mailbox's address goes to that mailbox's Sent or Drafts, as in
-Gofer.
+Mail sent or saved from a shared mailbox's address goes to that mailbox's Sent
+or Drafts, as in Gofer.
+
+`send_message`, `reply_to_message` and `forward_message` need `from`, the
+address to send from, when there is more than one: the accounts' own addresses
+and their identities, shared mailboxes' included, but not those turned off.
+Without it Gofer sends nothing, and the refusal says which address it would have
+used. For a reply or a forward, that is the shared mailbox the message is in, or
+else the address it came to, one at a catch-all domain included, or the
+account's own when it came to none of yours. For a new message, it is the
+address of the account in `account_id`, or of the first account. Any other
+address your mail server lets you send from works too; one of no account or
+identity needs `account_id` in `send_message`.
+
+With a single address to send from, `from` can be left out. A draft
+(`save_draft`, or `draft_only`) never needs it, as nothing is sent: it is saved
+from the address Gofer would use.
 
 `reply_to_message` needs `recipients`: the addresses the reply goes to, as
 `read_message` shows them, besides those the call adds in `cc`. Gofer works
@@ -197,9 +211,11 @@ limited this way:
 - sees and changes only its own mailboxes' copy of a message that is in others
   too. A tag goes on every copy, so it can't tag such a message, and on JMAP it
   can't mark it as spam;
-- sends, replies and saves drafts only as those mailboxes' addresses: without
-  a `from`, it sends as the first allowed account's own address, and a token
-  limited to shared mailboxes must name one;
+- sends, replies and saves drafts only as those mailboxes' addresses. Only they
+  count for whether sending needs a `from`, and a refusal names no other. A new
+  message or draft without one is from the first allowed account's own address;
+  a token limited to shared mailboxes must name one for those, though not for a
+  reply when it has a single address;
 - cannot use the `contacts.read`, `contacts.manage`, `accounts.manage` and
   `settings.manage` tools, which reach every mailbox, even if it holds those
   scopes;
