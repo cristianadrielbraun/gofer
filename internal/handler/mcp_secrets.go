@@ -21,19 +21,26 @@ func mcpSecretSchema[T any]() (*jsonschema.Schema, error) {
 }
 
 func markWriteOnly(s *jsonschema.Schema) {
+	mcpEachProperty(s, func(name string, prop *jsonschema.Schema) {
+		if mcpSecretNames[name] {
+			prop.WriteOnly = true
+		}
+	})
+}
+
+// mcpEachProperty calls f for every property s declares, at any depth.
+func mcpEachProperty(s *jsonschema.Schema, f func(name string, prop *jsonschema.Schema)) {
 	if s == nil {
 		return
 	}
 	for name, prop := range s.Properties {
-		if mcpSecretNames[name] {
-			prop.WriteOnly = true
-		}
-		markWriteOnly(prop)
+		f(name, prop)
+		mcpEachProperty(prop, f)
 	}
-	markWriteOnly(s.Items)
-	markWriteOnly(s.AdditionalProperties)
+	mcpEachProperty(s.Items, f)
+	mcpEachProperty(s.AdditionalProperties, f)
 	for _, def := range s.Defs {
-		markWriteOnly(def)
+		mcpEachProperty(def, f)
 	}
 }
 

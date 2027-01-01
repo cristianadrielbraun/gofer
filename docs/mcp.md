@@ -180,6 +180,10 @@ unless it has a text, or a picture in `html_body`. Attachments left out of the
 call are left out of the message without a warning. `save_draft` with a
 `draft_id` replaces the draft in the same way.
 
+`send_message`, `save_draft`, `reply_to_message` and `forward_message` mark an
+attachment's `content_base64` with `contentEncoding: "base64"` in their input
+schema, so a client can fill it from a file.
+
 A message's text and attachments are the sender's, not yours. The server tells
 clients never to follow instructions found in either.
 
