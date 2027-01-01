@@ -626,9 +626,11 @@ func noteMissingSent(payload map[string]any, folderID string, err error) {
 	}
 }
 
+// runDueSentCopies saves due Sent copies one at a time. Copies that have not
+// started stay queued if Gofer stops, rather than being marked as possibly saved.
 func (h *Handler) runDueSentCopies(ctx context.Context) {
 	for {
-		sends, err := h.db.ClaimDueSentCopies(ctx, time.Now(), 5)
+		sends, err := h.db.ClaimDueSentCopies(ctx, time.Now(), 1)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				log.Printf("outgoing-send: claim due Sent copies: %v", err)
