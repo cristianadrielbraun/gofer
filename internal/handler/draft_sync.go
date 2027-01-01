@@ -200,9 +200,11 @@ func (h *Handler) runDueOutlookDraftLeftovers(ctx context.Context) {
 	}
 }
 
+// runDueIMAPDraftOperations syncs due drafts one at a time. Drafts that have not
+// started stay queued if Gofer stops, rather than being marked as possibly synced.
 func (h *Handler) runDueIMAPDraftOperations(ctx context.Context) {
 	for {
-		operations, err := h.db.ClaimDueIMAPDraftOperations(ctx, time.Now(), 5)
+		operations, err := h.db.ClaimDueIMAPDraftOperations(ctx, time.Now(), 1)
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("imap-draft: claim operations: %v", err)
