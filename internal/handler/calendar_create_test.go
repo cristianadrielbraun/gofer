@@ -341,3 +341,87 @@ func TestCalendarCreateRemovesTeamsDetailsWhenAsked(t *testing.T) {
 		t.Fatalf("Teams details kept: %v %q %q", err, *draft.DescriptionHTML, draft.Description)
 	}
 }
+
+func TestCalendarDraftFromEmail(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "shared", true: "managed"}[managed], func(t *testing.T) {
+			var serve http.HandlerFunc
+			var owner, other string
+			var dbOp func(func(*storage.DB) error) error
+			var accountID string
+			if managed {
+				f := newUserContactPushFixture(t, "carddav", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					t.Error("opening the editor contacted a provider")
+				}))
+				owner, other = "alice", "bob"
+				accountID = f.accounts[owner].ID
+				dbOp = func(fn func(*storage.DB) error) error { return f.h.withUserDB(t.Context(), owner, fn) }
+				serve = f.h.handleUserNewCalendarEvent
+			} else {
+				h, db := newAccountOwnershipTestHandler(t)
+				owner, other, accountID = "owner", "attacker", "victim-account"
+				dbOp = func(fn func(*storage.DB) error) error { return fn(db) }
+				serve = h.handleNewCalendarEvent
+			}
+
+			if err := dbOp(func(db *storage.DB) error {
+				_, err := db.Write().ExecContext(t.Context(),
+					`INSERT INTO messages (id, account_id, internet_message_id, subject, snippet, from_email, body_text_path)
+					 VALUES (101, ?, '<event-source@example.invalid>', ?, ?, 'sender@example.invalid', '/unavailable-body')`,
+					accountID, strings.Repeat("é", 253)+" <b>Title</b>", `Budget <b>sign-off</b><img src="https://sender.example.invalid/image">`)
+				if err != nil {
+					return err
+				}
+				_, err = db.Write().ExecContext(t.Context(),
+					`INSERT INTO calendar_sources (id, user_id, account_id, provider, remote_id, name, access_role)
+					 VALUES ('writable', ?, ?, 'caldav', '/calendar/', 'Writable Calendar', 'owner')`, owner, accountID)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			open := func(user, id string) *httptest.ResponseRecorder {
+				request := httptest.NewRequest(http.MethodGet, "/api/calendar/events/new?mail_id="+id, nil)
+				request = request.WithContext(auth.ContextWithUser(request.Context(), &auth.User{ID: user}))
+				response := httptest.NewRecorder()
+				serve(response, request)
+				return response
+			}
+			for _, tc := range []struct{ user, id string }{{other, "101"}, {owner, "-1"}, {owner, "999"}} {
+				if response := open(tc.user, tc.id); response.Code != http.StatusNotFound {
+					t.Fatalf("GET for %s/%s = %d, want 404", tc.user, tc.id, response.Code)
+				}
+			}
+
+			response := open(owner, "101")
+			if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("draft response = %d, cache %q", response.Code, response.Header().Get("Cache-Control"))
+			}
+			page := response.Body.String()
+			for _, want := range []string{`data-calendar-from-mail`, `name="source_id" value=""`, `Writable Calendar`, strings.Repeat("é", 253) + " &lt;", "Budget sign-off", "Saving copies the title and description"} {
+				if !strings.Contains(page, want) {
+					t.Errorf("draft omits %q", want)
+				}
+			}
+			guestInput := strings.SplitN(page, `name="guests"`, 2)
+			if len(guestInput) != 2 || strings.Contains(strings.SplitN(guestInput[1], ">", 2)[0], "value=") {
+				t.Error("expected an empty guest field")
+			}
+			for _, unwanted := range []string{"sender@example.invalid", "sender.example.invalid/image", "unavailable-body", "<b>Title</b>"} {
+				if strings.Contains(page, unwanted) {
+					t.Errorf("draft contains %q", unwanted)
+				}
+			}
+			if err := dbOp(func(db *storage.DB) error {
+				var writes int
+				err := db.Read().QueryRowContext(t.Context(), "SELECT (SELECT COUNT(*) FROM calendar_events) + (SELECT COUNT(*) FROM calendar_create_requests)").Scan(&writes)
+				if err == nil && writes != 0 {
+					t.Errorf("opening the editor created %d records", writes)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

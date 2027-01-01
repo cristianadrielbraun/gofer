@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "Termina",
   "calendar.create.from": "Enviar convites de",
   "calendar.create.from_help": "Os convidados recebem os convites e as atualizações deste endereço.",
+  "calendar.create.from_mail_note": "Ao salvar, o título e a descrição são copiados para o calendário selecionado.",
   "calendar.create.guests": "Convidados",
   "calendar.create.guests_help": "Separe os convidados com vírgulas. Ao salvar, os convites e as atualizações são enviados.",
   "calendar.create.matching_contacts": "Contatos correspondentes",

@@ -1010,6 +1010,10 @@ templ mailViewRecipientRow(field, label, key string, contacts []models.Contact) 
 // never the whole thread; the mail list's menu does those for a thread.
 templ mailViewMessageMenu(emailID string, folderID string) {
 	<div class="contents" data-lazy-scope data-mail-message-scope={ emailID }>
+		<button type="button" hidden data-mail-create-event={ emailID } data-calendar-create-trigger data-calendar-create-from-mail
+			hx-get={ "/api/calendar/events/new?mail_id=" + emailID } hx-target="#app-pane-dialogs"
+			hx-swap="innerHTML" hx-sync="#app-pane-dialogs:replace"
+		></button>
 		@dropdownmenu.DropdownMenu() {
 			<button { dropdownmenu.Trigger(ctx)... } class="shrink-0 size-7 rounded flex items-center justify-center text-icon hover:text-ink hover:bg-ink/5 transition-colors mt-0.5" aria-label={ i18n.T(ctx, "mail.actions.more_label") } data-mail-message-menu>
 				@icon.EllipsisVertical(icon.Props{Class: "size-3.5"})
@@ -1026,6 +1030,16 @@ templ mailViewMessageMenu(emailID string, folderID string) {
 						<span class="flex items-center gap-2">
 							@icon.FolderInput(icon.Props{Class: "size-4"})
 							{ i18n.T(ctx, "mail.actions.move") }
+						</span>
+					}
+					@dropdownmenu.Item(dropdownmenu.ItemProps{Attributes: templ.Attributes{
+						"data-on-click": onAction("goferClickElement", "#mail-view [data-mail-create-event='"+emailID+"']"),
+						"aria-haspopup": "dialog",
+						"aria-controls": "calendar-create-dialog",
+					}}) {
+						<span class="flex items-center gap-2">
+							@icon.CalendarPlus(icon.Props{Class: "size-4"})
+							{ i18n.T(ctx, "calendar.create.submit_new") }
 						</span>
 					}
 					@dropdownmenu.Separator()

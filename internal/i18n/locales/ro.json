@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "Se încheie",
   "calendar.create.from": "Trimite invitațiile de la",
   "calendar.create.from_help": "Invitații primesc invitațiile și actualizările de la această adresă.",
+  "calendar.create.from_mail_note": "La salvare, titlul și descrierea sunt copiate în calendarul selectat.",
   "calendar.create.guests": "Invitați",
   "calendar.create.guests_help": "Separă invitații prin virgule. La salvare se trimit invitațiile și actualizările.",
   "calendar.create.matching_contacts": "Contacte găsite",

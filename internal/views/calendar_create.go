@@ -83,6 +83,7 @@ type CalendarCreateData struct {
 	Version         string
 	EditSeries      bool
 	EditOccurrence  bool
+	FromMail        bool
 	Recurrence      *calendar.RecurrenceDraft
 	Summary         string
 	Description     string

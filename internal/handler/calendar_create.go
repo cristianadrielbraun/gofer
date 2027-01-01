@@ -3,10 +3,12 @@ package handler
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/cristianadrielbraun/gofer/internal/i18n"
+	"html"
 	"net/http"
 	stdmail "net/mail"
 	"slices"
@@ -14,10 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/cristianadrielbraun/gofer/internal/calendar"
 	"github.com/cristianadrielbraun/gofer/internal/mail"
+	"github.com/cristianadrielbraun/gofer/internal/mail/message"
 	"github.com/cristianadrielbraun/gofer/internal/models"
 	"github.com/cristianadrielbraun/gofer/internal/providers"
 	"github.com/cristianadrielbraun/gofer/internal/storage"
@@ -45,6 +49,11 @@ func (h *Handler) calendarWriteAuthorized(ctx context.Context, source storage.Ca
 
 func (h *Handler) handleNewCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	ctx, userID := r.Context(), h.userID(r.Context())
+	mailDraft, err := readCalendarMailDraft(ctx, h.db, userID, r.URL.Query().Get("mail_id"))
+	if err != nil {
+		userCalendarEventError(w, r, err)
+		return
+	}
 	sources, err := h.db.ListSelectedCalendarSources(ctx, userID)
 	if err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.could_not_load_configured_calendars"), 500)
@@ -72,11 +81,52 @@ func (h *Handler) handleNewCalendarEvent(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	data.Senders = calendarFormSenders(data.Sources, accounts)
+	mailDraft.prefill(&data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := views.CalendarCreateDialog(data).Render(ctx, w); err != nil {
 		http.Error(w, i18n.T(r.Context(), "server.error.could_not_open_new_event"), 500)
 	}
+}
+
+type calendarMailDraft struct {
+	subject string
+	preview string
+}
+
+// The stored preview is already a short excerpt. Opening the editor does
+// not load the message body or copy addresses into the guest list.
+func readCalendarMailDraft(ctx context.Context, db *storage.DB, userID, id string) (*calendarMailDraft, error) {
+	if id == "" {
+		return nil, nil
+	}
+	messageID, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || messageID <= 0 || userID == "" {
+		return nil, sql.ErrNoRows
+	}
+	var draft calendarMailDraft
+	err = db.Read().QueryRowContext(ctx,
+		`SELECT substr(m.subject, 1, 255), substr(m.snippet, 1, 2048)
+		   FROM messages m JOIN accounts a ON a.id = m.account_id
+		  WHERE m.id = ? AND a.user_id = ? AND a.is_deleting = 0`,
+		messageID, userID).Scan(&draft.subject, &draft.preview)
+	if err != nil {
+		return nil, err
+	}
+	return &draft, nil
+}
+
+func (draft *calendarMailDraft) prefill(data *views.CalendarCreateData) {
+	if draft == nil {
+		return
+	}
+	data.FromMail = true
+	data.SourceID = ""
+	data.Summary = strings.Join(strings.FieldsFunc(strings.ToValidUTF8(draft.subject, ""), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	data.Description = message.PreviewFromText(strings.ReplaceAll(strings.ToValidUTF8(draft.preview, ""), "\x00", ""))
+	data.DescriptionHTML = html.EscapeString(data.Description)
 }
 
 func calendarNewEventData(selectedDate string, currentTime time.Time, location *time.Location, sources []storage.CalendarSource, accountNames map[string]string, authorized func(storage.CalendarSource) bool) (views.CalendarCreateData, error) {

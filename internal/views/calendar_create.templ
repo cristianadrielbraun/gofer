@@ -45,7 +45,7 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 					@icon.X(icon.Props{Class: "size-4"})
 				}
 			</header>
-			<form id="calendar-create-form" data-calendar-create-form data-calendar-event-id={ data.EventID } data-calendar-teams-replace-delete={ data.TeamsReplaceDelete } data-calendar-edit-series={ strconv.FormatBool(data.EditSeries) } data-calendar-edit-occurrence={ strconv.FormatBool(data.EditOccurrence) } data-request-id={ data.RequestID } class="flex min-h-0 flex-1 flex-col" action={ templ.SafeURL(action) } method="post">
+			<form id="calendar-create-form" data-calendar-create-form data-calendar-event-id={ data.EventID } data-calendar-teams-replace-delete={ data.TeamsReplaceDelete } data-calendar-edit-series={ strconv.FormatBool(data.EditSeries) } data-calendar-edit-occurrence={ strconv.FormatBool(data.EditOccurrence) } data-request-id={ data.RequestID } data-calendar-from-mail?={ data.FromMail } class="flex min-h-0 flex-1 flex-col" action={ templ.SafeURL(action) } method="post">
 				<input type="hidden" name="request_id" value={ data.RequestID }/>
 				if editing {
 					<input type="hidden" name="version" value={ data.Version }/>
@@ -216,6 +216,9 @@ templ CalendarCreateDialog(data CalendarCreateData) {
 						@calendarMeetingRow(data)
 						@calendarDialogRow(icon.TextAlignStart(icon.Props{Class: "size-4"}), "pt-2.5") {
 							@CalendarDescriptionEditor(data)
+							if data.FromMail {
+								<p class="mt-2 text-xs text-muted-foreground">{ i18n.T(ctx, "calendar.create.from_mail_note") }</p>
+							}
 						}
 					</div>
 				</div>

@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "Endet",
   "calendar.create.from": "Einladungen senden von",
   "calendar.create.from_help": "Gäste erhalten Einladungen und Aktualisierungen von dieser Adresse.",
+  "calendar.create.from_mail_note": "Beim Speichern werden Titel und Beschreibung in den ausgewählten Kalender kopiert.",
   "calendar.create.guests": "Gäste",
   "calendar.create.guests_help": "Trenne Gäste durch Kommas. Beim Speichern werden Einladungen und Aktualisierungen versendet.",
   "calendar.create.matching_contacts": "Passende Kontakte",

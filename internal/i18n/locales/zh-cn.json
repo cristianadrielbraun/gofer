@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "结束",
   "calendar.create.from": "邀请发件地址",
   "calendar.create.from_help": "参与者会收到从此地址发送的邀请和更新。",
+  "calendar.create.from_mail_note": "保存时，标题和描述会复制到选定的日历。",
   "calendar.create.guests": "参与者",
   "calendar.create.guests_help": "用逗号分隔参与者。保存时会发送邀请和更新。",
   "calendar.create.matching_contacts": "匹配的联系人",

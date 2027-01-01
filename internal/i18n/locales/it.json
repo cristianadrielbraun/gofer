@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "Fine",
   "calendar.create.from": "Invia gli inviti da",
   "calendar.create.from_help": "Gli invitati ricevono inviti e aggiornamenti da questo indirizzo.",
+  "calendar.create.from_mail_note": "Il salvataggio copia il titolo e la descrizione nel calendario selezionato.",
   "calendar.create.guests": "Invitati",
   "calendar.create.guests_help": "Separa gli invitati con virgole. Salvando vengono inviati inviti e aggiornamenti.",
   "calendar.create.matching_contacts": "Contatti corrispondenti",

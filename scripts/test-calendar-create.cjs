@@ -34,6 +34,7 @@ times.forEach((node, i) => { node.querySelector = selector => selector === '[dat
 const form = {
   closest(){return null}, dataset: {}, action: '/api/calendar/events',
   isConnected: true, reportValidity() { return true }, setAttribute(name, value) { this[name] = value },
+  hasAttribute(name) { return name === 'data-calendar-from-mail' && this.fromMail === true },
   querySelector(selector) {
     const name = selector.match(/^\[name="([^"]+)"\]$/)?.[1]
     if (name) return inputs.find(input => input.name === name)
@@ -298,9 +299,15 @@ async function main() {
   sourceInput.value = ''
   context.updateCalendarCreateForm(form)
   assert.equal(submit.disabled, true, 'An empty selection must not enable creation')
+  form.fromMail = true
+  context.updateCalendarCreateForm(form)
+  assert.equal(access.hidden, true, 'Opening an email draft should invite a calendar choice without an access warning')
+  assert.equal(submit.disabled, true, 'An email draft still requires an explicit writable calendar choice')
   choices.length = 0
   context.updateCalendarCreateForm(form)
   assert.equal(sourceTrigger.disabled, true, 'A selector without configured calendars must remain disabled')
+  assert.equal(access.hidden, false, 'An email draft with no writable calendar still displays an access warning')
+  form.fromMail = false
   choices.push(sourceChoice)
   sourceInput.value = sourceChoice.getAttribute('data-templ-value')
   inputs.find(input => input.name === 'all_day').checked = true
