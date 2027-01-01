@@ -445,6 +445,8 @@ func (h *Handler) RegisterUserStorageRoutes(ctx context.Context, mux *http.Serve
 		private("DELETE /api/calendar/sources/{id}", routed.handleCalendarSourceManage)
 		private("POST /api/calendar/sources/{id}/import", routed.handleCalendarSourceImport)
 		private("POST /api/calendar/import", routed.handleCalendarImport)
+		private("GET /api/calendar/import/attachments/{id}", routed.handleCalendarAttachmentImport)
+		private("POST /api/calendar/import/attachments/{id}", routed.handleCalendarAttachmentImport)
 		private("GET /api/calendar/sources/{id}/export", routed.handleCalendarSourceExport)
 		private("POST /api/calendar/subscriptions", routed.handleCalendarSubscriptionAdd)
 		private("PATCH /api/calendar/subscriptions/{id}", routed.handleCalendarSubscriptionChange)

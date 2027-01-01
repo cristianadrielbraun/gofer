@@ -19442,6 +19442,17 @@ document.addEventListener("click", function (event) {
   if (window.templ && window.templ.dialog) window.templ.dialog.open("calendar-import-dialog")
 })
 
+document.body.addEventListener("htmx:afterRequest", function (event) {
+  var detail = event.detail
+  if (!detail || !detail.elt || !detail.elt.hasAttribute("data-calendar-import-attachment-trigger")) return
+  if (detail.successful && document.querySelector("#app-pane-dialogs #calendar-import-dialog") && window.templ && window.templ.dialog) {
+    window.templ.dialog.open("calendar-import-dialog")
+  } else if (detail.xhr && detail.xhr.status) {
+    var description = (detail.xhr.getResponseHeader("Content-Type") || "").indexOf("text/plain") === 0 ? detail.xhr.responseText.trim() : ""
+    showGoferToast({ title: goferT("js.calendar.import.failed"), description: description || goferT("js.common.please_try_again"), variant: "error", icon: "error", duration: 5000, dismissible: true })
+  }
+})
+
 document.addEventListener("click", function (event) {
   var button = event.target.closest && event.target.closest("[data-calendar-export-open]")
   if (!button) return
@@ -19598,12 +19609,16 @@ document.addEventListener("submit", function (event) {
   var form = event.target.closest && event.target.closest("[data-calendar-import-form]")
   if (!form) return
   event.preventDefault()
+  var attachment = form.dataset.calendarImportAttachment
   var fileInput = form.querySelector("[data-calendar-import-file]")
   var file = fileInput && fileInput.files && fileInput.files[0]
   var target = (form.querySelector("input[name='target']") || {}).value || ""
   var nameInput = form.querySelector("[data-calendar-import-name]")
   var name = nameInput ? nameInput.value.trim() : ""
-  var problem = !file ? goferT("js.calendar.import.no_file") : !target ? goferT("js.calendar.import.no_target") : target.indexOf("account:") === 0 && !name ? goferT("js.calendar.import.no_name") : ""
+  var problem = ""
+  if (!attachment && !file) problem = goferT("js.calendar.import.no_file")
+  else if (!target || (attachment && target.indexOf("source:") !== 0)) problem = goferT("js.calendar.import.no_target")
+  else if (target.indexOf("account:") === 0 && !name) problem = goferT("js.calendar.import.no_name")
   if (problem) {
     showGoferToast({ title: goferT("js.calendar.import.failed"), description: problem, variant: "error", icon: "error", position: "bottom-right", duration: 5000, dismissible: true })
     return
@@ -19672,10 +19687,11 @@ document.addEventListener("submit", function (event) {
     }
     return pump()
   }
-  fetch("/api/calendar/import" + query, {
+  var endpoint = attachment ? "/api/calendar/import/attachments/" + encodeURIComponent(attachment) : "/api/calendar/import"
+  fetch(endpoint + query, {
     method: "POST",
     headers: { "Content-Type": "text/calendar", "Accept": "application/x-ndjson, application/json" },
-    body: file,
+    body: attachment ? null : file,
   }).then(readImport).then(function (result) {
     done()
     if (window.templ && window.templ.dialog) window.templ.dialog.close("calendar-import-dialog")

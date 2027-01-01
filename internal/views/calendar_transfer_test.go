@@ -79,3 +79,35 @@ func TestCalendarImportDialogNeedsReconnectForNewCalendar(t *testing.T) {
 		t.Errorf("the new calendar on an account that can make calendars isn't picked: %s", got)
 	}
 }
+
+func TestCalendarAttachmentImportRequiresDestination(t *testing.T) {
+	accounts := []models.Account{{
+		ID: "standalone", Name: "DAV", Provider: "dav", CalendarSyncEnabled: true,
+		CalendarSources: []models.AccountCalendarSource{
+			{ID: "editable", Name: "Work", Provider: "caldav", AccessRole: "writer"},
+			{ID: "locked", Name: "Holidays", Provider: "caldav", AccessRole: "reader"},
+		},
+	}}
+	var out bytes.Buffer
+	if err := CalendarAttachmentImportDialog(accounts, "52", "events.ics").Render(t.Context(), &out); err != nil {
+		t.Fatal(err)
+	}
+	page := out.String()
+	for _, want := range []string{"events.ics", "Choose a calendar", "source:editable", "data-calendar-import-submit", "data-calendar-import-attachment=\"52\""} {
+		if !strings.Contains(page, want) {
+			t.Errorf("attachment dialog lacks %q", want)
+		}
+	}
+	for _, unwanted := range []string{"account:standalone", "source:locked", "data-calendar-import-file", "data-calendar-import-name-field", `aria-selected="true"`} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("attachment dialog contains %q", unwanted)
+		}
+	}
+	out.Reset()
+	if err := CalendarAttachmentImportDialog(nil, "52", "events.ics").Render(t.Context(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "data-calendar-import-submit") || !strings.Contains(out.String(), "Select a calendar you can edit in Accounts") {
+		t.Error("the dialog must explain how to add a destination and offer no submit")
+	}
+}

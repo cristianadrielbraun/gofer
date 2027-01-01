@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -306,5 +308,65 @@ END:VCALENDAR&#13;
 	result, err := importCalendarEvents(davTestContext(t), source, calendarCredentials{username: "u", password: "p", baseURL: source.RemoteID}, resources, nil)
 	if err != nil || result != (calendarImportResult{Added: 2, Existing: 1}) || puts != 2 || reports != 1 {
 		t.Fatalf("import = %+v, %v; %d uploads, %d reports", result, err, puts, reports)
+	}
+}
+
+func TestCalendarAttachmentImportFiltersSchedulingMessages(t *testing.T) {
+	for _, method := range []string{"", "PUBLISH", "REQUEST", "REPLY", "CANCEL", "REFRESH", "PUBLISH\r\nMETHOD:REQUEST"} {
+		t.Run(method, func(t *testing.T) {
+			first := strings.Replace(calendarImportTestFile, "METHOD:PUBLISH\r\n", "", 1)
+			if method != "" {
+				second := strings.LastIndex(first, "BEGIN:VCALENDAR\r\n")
+				first = first[:second] + strings.Replace(first[second:], "VERSION:2.0\r\n", "VERSION:2.0\r\nMETHOD:"+method+"\r\n", 1)
+			}
+			resources, err := parseCalendarImportResources([]byte(first), true)
+			if method != "" && method != "PUBLISH" {
+				if err != errCalendarAttachmentInvitation || len(resources) != 0 {
+					t.Fatalf("scheduling attachment yielded %d resources and error %v", len(resources), err)
+				}
+				return
+			}
+			if len(resources) != 3 || err != nil {
+				t.Fatalf("calendar attachment yielded %d resources and error %v", len(resources), err)
+			}
+			pruning, err := encodeCalendarReply(resources[0])
+			if err != nil || !strings.Contains(pruning, "SCHEDULE-AGENT=CLIENT") {
+				t.Fatalf("expected the regular import's no-scheduling behavior, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCalendarAttachmentImportRequestChecks(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	id := insertVictimAttachment(t, db)
+	path := filepath.Join(t.TempDir(), "request.ics")
+	invite := strings.Replace(calendarImportTestFile, "METHOD:PUBLISH", "METHOD:REQUEST", 1)
+	if err := os.WriteFile(path, []byte(invite), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().ExecContext(t.Context(), "UPDATE attachments SET filename='request.ics', content_type='text/calendar', storage_path=?, size_bytes=? WHERE id=?", path, len(invite), id); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, method, query string
+		as                  func(*http.Request) *http.Request
+		status              int
+	}{
+		{"preview invitation", http.MethodGet, "", ownerRequest, http.StatusUnprocessableEntity},
+		{"confirm invitation", http.MethodPost, "?source=calendar", ownerRequest, http.StatusUnprocessableEntity},
+		{"owned attachment without destination", http.MethodPost, "", ownerRequest, http.StatusBadRequest},
+		{"preview foreign attachment", http.MethodGet, "", attackerRequest, http.StatusNotFound},
+		{"confirm foreign attachment", http.MethodPost, "?source=calendar", attackerRequest, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(tc.method, "/api/calendar/import/attachments/"+fmt.Sprint(id)+tc.query, nil)
+			request.SetPathValue("id", fmt.Sprint(id))
+			response := httptest.NewRecorder()
+			h.handleCalendarAttachmentImport(response, tc.as(request))
+			if response.Code != tc.status {
+				t.Fatalf("status %d, want %d", response.Code, tc.status)
+			}
+		})
 	}
 }

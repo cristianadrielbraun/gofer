@@ -2659,6 +2659,8 @@
   "calendar.guests.tally.yes": "参加{count}人",
   "calendar.home.caldav": "アカウントのCalDAVサーバー",
   "calendar.home.jmap": "アカウントのJMAPサーバー",
+  "calendar.import.attachment_invitation": "招待や予定の更新はここからインポートできません。",
+  "calendar.import.attachment_needs_calendar": "メールからインポートする前に、アカウントで編集可能なカレンダーを選択してください。",
   "calendar.import.description": "iCalendar（.ics）ファイルの予定をカレンダーに追加します。登録済みの予定はスキップされ、変更や削除も行われません。",
   "calendar.import.file": "iCalendarファイル",
   "calendar.import.file_help": "最大10 MB。ほとんどのカレンダーアプリからエクスポートしたファイルに対応しています。",

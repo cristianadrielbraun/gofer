@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -43,20 +44,7 @@ func (h *Handler) userAttachment(w http.ResponseWriter, r *http.Request, inline,
 		http.NotFound(w, r)
 		return
 	}
-	// Open a copied path under account activity protection, with no database
-	// lease. The open file stays readable if cleanup unlinks it during delivery.
-	var file *os.File
-	open := func() error {
-		return h.userStorage.WithAccountActivityForUser(ctx, owner, info.AccountID, func() error {
-			if info.StoragePath == "" {
-				return sql.ErrNoRows
-			}
-			var err error
-			file, err = os.Open(info.StoragePath)
-			return err
-		})
-	}
-	err = open()
+	file, err := h.openStoredUserAttachment(ctx, owner, info)
 	if h.userIMAP != nil && (errors.Is(err, sql.ErrNoRows) || errors.Is(err, os.ErrNotExist)) {
 		info, err = h.userIMAP.EnsureAttachment(ctx, owner, info.ID)
 		if err == nil {
@@ -64,7 +52,7 @@ func (h *Handler) userAttachment(w http.ResponseWriter, r *http.Request, inline,
 				http.NotFound(w, r)
 				return
 			}
-			err = open()
+			file, err = h.openStoredUserAttachment(ctx, owner, info)
 		}
 	}
 	if err != nil {
@@ -75,6 +63,26 @@ func (h *Handler) userAttachment(w http.ResponseWriter, r *http.Request, inline,
 	w.Header().Set("Cache-Control", "private, no-store")
 	serveMailFile(w, r, file, info.Filename, info.ContentType, inline || preview)
 }
+
+// Open under account activity protection; the open file remains readable
+// if file cleanup unlinks it after this callback.
+func (h *Handler) openStoredUserAttachment(ctx context.Context, owner string, info *storage.AttachmentFetchInfo) (*os.File, error) {
+	var file *os.File
+	err := h.userStorage.WithAccountActivityForUser(ctx, owner, info.AccountID, func() error {
+		if info.StoragePath == "" {
+			return sql.ErrNoRows
+		}
+		var err error
+		file, err = os.Open(info.StoragePath)
+		return err
+	})
+	if err != nil && file != nil {
+		file.Close()
+		file = nil
+	}
+	return file, err
+}
+
 func (h *Handler) handleUserInlineContent(w http.ResponseWriter, r *http.Request) {
 	h.userAttachment(w, r, true, false)
 }

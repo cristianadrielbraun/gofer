@@ -120,7 +120,11 @@ func calendarImportMadeUID(event *ical.Component) string {
 // calendarImportResources reads an .ics file into one calendar resource per
 // event UID, each with the time zones it uses. A recurring event's changed
 // dates share its UID, so they stay in its resource.
-func calendarImportResources(data []byte) (resources []*ical.Calendar, err error) {
+func calendarImportResources(data []byte) ([]*ical.Calendar, error) {
+	return parseCalendarImportResources(data, false)
+}
+
+func parseCalendarImportResources(data []byte, fromAttachment bool) (resources []*ical.Calendar, err error) {
 	defer func() {
 		if recover() != nil {
 			resources, err = nil, calendarTransferProblem("The file could not be read as an iCalendar (.ics) file.")
@@ -138,6 +142,9 @@ func calendarImportResources(data []byte) (resources []*ical.Calendar, err error
 		}
 		if err != nil {
 			return nil, calendarTransferProblem("The file could not be read as an iCalendar (.ics) file.")
+		}
+		if fromAttachment && calendarAttachmentSchedules(cal) {
+			return nil, errCalendarAttachmentInvitation
 		}
 		read++
 		for _, child := range cal.Children {
