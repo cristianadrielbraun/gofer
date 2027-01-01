@@ -823,6 +823,7 @@ func (h *Handler) mcpOriginal(ctx context.Context, userID, messageID, chosen str
 	var domains []string
 	folderMailbox := ""
 	err = h.withMCPStore(ctx, func(db *storage.DB) error {
+		ctx := storage.WithTimezone(ctx, db.GetUISettings(ctx, userID)["timezone"])
 		var err error
 		if email, err = mcpEmail(ctx, db, id, folderID, userID); err != nil || email == nil {
 			return err

@@ -714,6 +714,45 @@ func TestComposeSourceQuotesInlineImagesAndRemoteState(t *testing.T) {
 	}
 }
 
+// The date in a reply's quote is the one the reading pane shows: in the time
+// zone set in Settings, not in the server's, which is often UTC.
+func TestComposeSourceDatesTheQuoteInTheUsersTimeZone(t *testing.T) {
+	h, db := newAccountOwnershipTestHandler(t)
+	if _, err := db.Write().Exec(`INSERT INTO folders (id, account_id, remote_id, name, role) VALUES ('victim-inbox', 'victim-account', 'INBOX', 'Inbox', 'inbox')`); err != nil {
+		t.Fatalf("insert folder: %v", err)
+	}
+	bodyPath := filepath.Join(t.TempDir(), "body.txt")
+	if err := os.WriteFile(bodyPath, []byte("Lunch on Friday?"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO messages (id, account_id, internet_message_id, thread_id, subject, from_email, body_text_path, date_received) VALUES (7, 'victim-account', '<m7@example.com>', 't7', 'Lunch', 'alex@example.com', ?, '2026-12-31 20:26:00+00:00')`, bodyPath); err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	if _, err := db.Write().Exec(`INSERT INTO message_folder_state (message_id, folder_id, remote_uid) VALUES (7, 'victim-inbox', 7)`); err != nil {
+		t.Fatalf("insert folder state: %v", err)
+	}
+	// Two zones, so that the server running the test can't be in both.
+	for zone, want := range map[string]string{
+		"Asia/Tokyo":       "Fri, Jan 1, 2027, 5:26 AM",
+		"America/New_York": "Thu, Dec 31, 2026, 3:26 PM",
+	} {
+		if err := db.SetUISettings(t.Context(), "owner", map[string]string{"timezone": zone}); err != nil {
+			t.Fatal(err)
+		}
+		for _, query := range []string{"email_id=7", "account_id=victim-account&message_id=%3Cm7%40example.com%3E"} {
+			rec := httptest.NewRecorder()
+			h.handleComposeSource(rec, ownerRequest(httptest.NewRequest(http.MethodGet, "/api/compose/source?"+query, nil)))
+			var out map[string]any
+			if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+				t.Fatalf("decode source: %d %q", rec.Code, rec.Body.String())
+			}
+			if out["date"] != want {
+				t.Errorf("date in %s with %s = %q, want %q", zone, query, out["date"], want)
+			}
+		}
+	}
+}
+
 // A message sent to an address at one of the account's catch-all domains is
 // answered from that address, unless an identity has it or the account's
 // own address comes first. Those addresses are left out of a reply-all.

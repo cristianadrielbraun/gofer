@@ -6805,7 +6805,9 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 		localID = id
 	}
 	userID := h.userID(r.Context())
-	email, err := h.db.GetEmailByIDForUser(r.Context(), strconv.FormatInt(localID, 10), userID)
+	// The quote says when the message came, in the zone the reading pane uses.
+	emailCtx := h.contextWithUserTimezone(r.Context(), userID)
+	email, err := h.db.GetEmailByIDForUser(emailCtx, strconv.FormatInt(localID, 10), userID)
 	if err != nil || email == nil {
 		http.NotFound(w, r)
 		return
@@ -6814,7 +6816,7 @@ func (h *Handler) handleComposeSource(w http.ResponseWriter, r *http.Request) {
 	// body may not be downloaded yet; the reply quotes it.
 	if !h.db.IsBodyFetchedInternal(r.Context(), localID) {
 		h.ensureBodyFetched(r.Context(), localID, email.AccountID)
-		if fetched, err := h.db.GetEmailByIDForUser(r.Context(), email.ID, userID); err == nil && fetched != nil {
+		if fetched, err := h.db.GetEmailByIDForUser(emailCtx, email.ID, userID); err == nil && fetched != nil {
 			email = fetched
 		}
 	}
