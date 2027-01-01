@@ -85,6 +85,11 @@ func (h *Handler) mcpAllowed(ctx context.Context, userID string) (bool, error) {
 	return policy.AIAccessForUser(ctx, h.mailAllowlistDB(), userID)
 }
 
+// mcpMaxRequestBytes is the largest request the MCP endpoint reads: one
+// attachment of the largest size, as the base64 a call carries it in, and for
+// the rest of the message what the SDK would otherwise allow a whole request.
+const mcpMaxRequestBytes = (composeAttachmentMaxBytes+2)/3*4 + mcp.DefaultMaxRequestBodyBytes
+
 // registerMCPRoutes serves the MCP server at httpguard.MCPPath. A client
 // signs in with a bearer token (Settings > AI access) and may call the tools
 // its token's scopes allow.
@@ -109,6 +114,7 @@ func (h *Handler) registerMCPRoutes(mux *http.ServeMux) {
 		// Gofer, and the bearer token, not a cookie, proves who calls, so
 		// a cross-site page has nothing to ride on.
 		DisableLocalhostProtection: true,
+		MaxRequestBodyBytes:        mcpMaxRequestBytes,
 	})
 	protected := auth.RequireBearerToken(h.verifyMCPToken, &auth.RequireBearerTokenOptions{
 		AllowMissingExpiration: true,
