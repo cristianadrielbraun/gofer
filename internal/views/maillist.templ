@@ -111,6 +111,9 @@ templ MailListContextMenu() {
 				@mailContextItem("labels", i18n.T(ctx, "mail.actions.labels")) {
 					@icon.Tag(icon.Props{Class: "size-4"})
 				}
+				@mailContextItem("create-event", i18n.T(ctx, "calendar.create.submit_new")) {
+					@icon.CalendarPlus(icon.Props{Class: "size-4"})
+				}
 				// Several messages have nothing else for More, so spam shows here.
 				<div data-mail-context-group="spam">
 					@mailContextSpamItems()

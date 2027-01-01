@@ -3248,6 +3248,7 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       var replies = root.querySelector('[data-mail-context-group="reply"]')
       if (replies) replies.hidden = !single || row.dataset.isDraft === "true"
+      showMailContextItem(root, "create-event", single && row.dataset.isDraft !== "true")
       // One message gets More; for several it would only hold spam, which
       // then shows in the menu itself.
       var more = root.querySelector('[data-mail-context-group="more"]')
@@ -3299,6 +3300,18 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     function runMailContextAction(action, target) {
+      if (action === "create-event") {
+        if (!target || selectedMailIds.size !== 1 || !selectedMailIds.has(target.id) || !window.htmx) return
+        var calendarRow = mailRowById(target.id)
+        if (!calendarRow || !calendarRow.isConnected || calendarRow.dataset.isDraft === "true") return
+        window.htmx.ajax("GET", "/api/calendar/events/new", {
+          source: calendarRow,
+          target: "#app-pane-dialogs",
+          swap: "innerHTML",
+          values: { mail_id: target.id },
+        }).catch(function () {})
+        return
+      }
       if (action === "select" || action === "deselect") {
         if (target) pickListMessage(target, action === "select")
         return
@@ -16760,7 +16773,8 @@ var _calendarCreateDialogRequest = null
 var _calendarCreateRange = null
 
 function configureCalendarCreateDialog(event) {
-  if (event.detail.elt && event.detail.elt.hasAttribute("data-calendar-edit-trigger")) return
+  var trigger = event.detail.elt
+  if (trigger && (trigger.hasAttribute("data-calendar-edit-trigger") || trigger.hasAttribute("data-calendar-create-from-mail"))) return
   var calendar = document.getElementById("calendar-main")
   if (!calendar) return
   // A range picked in the week view opens the editor with its times.
@@ -16782,10 +16796,18 @@ document.body.addEventListener("htmx:configRequest", function (event) {
 
 document.body.addEventListener("htmx:beforeRequest", function (event) {
   var trigger = event.detail && event.detail.elt
-  if (!trigger || !trigger.hasAttribute("data-calendar-create-trigger")) return
+  if (!trigger) return
+  var fromList = event.detail.pathInfo && event.detail.pathInfo.requestPath === "/api/calendar/events/new" && trigger.matches("#mail-list-scroll .mail-list-item[data-email-id]")
+  if (!fromList && !trigger.hasAttribute("data-calendar-create-trigger")) return
   _calendarCreateDialogRequest = event.detail.xhr
   var calendar = document.getElementById("calendar-main")
   _calendarCreateDialogRequest.goferCalendarCreatePeriod = calendar ? calendar.dataset.calendarPeriod : ""
+  if (fromList) {
+    _calendarCreateDialogRequest.goferCalendarCreateMailScope = trigger
+    _calendarCreateDialogRequest.goferCalendarCreateMailID = trigger.dataset.emailId
+  } else if (trigger.hasAttribute("data-calendar-create-from-mail")) {
+    _calendarCreateDialogRequest.goferCalendarCreateMailScope = trigger.closest("[data-mail-message-scope]")
+  }
   _calendarCreateDialogRequest.goferCalendarEdit = trigger.hasAttribute("data-calendar-edit-trigger")
   if (_calendarCreateDialogRequest.goferCalendarEdit) closePopoverAround(trigger)
   _calendarCreateDialogRequest.goferCalendarEditDialog = (_calendarCreateDialogRequest.goferCalendarEdit && document.getElementById("calendar-event-details-dialog")) || null
@@ -16793,10 +16815,15 @@ document.body.addEventListener("htmx:beforeRequest", function (event) {
 })
 
 function calendarCreateDialogResponseCurrent(xhr) {
-  var calendar = document.getElementById("calendar-main")
+  if (xhr !== _calendarCreateDialogRequest) return false
+  var mailScope = xhr.goferCalendarCreateMailScope
+  if (mailScope) {
+    return mailScope.isConnected && (!xhr.goferCalendarCreateMailID || mailScope.dataset.emailId === xhr.goferCalendarCreateMailID)
+  }
   var details = xhr.goferCalendarEditDialog
   if (details && !dialogShown(details)) return false
-  return xhr === _calendarCreateDialogRequest && calendar && !calendar.hasAttribute("data-calendar-loading") && calendar.dataset.calendarPeriod === xhr.goferCalendarCreatePeriod
+  var calendar = document.getElementById("calendar-main")
+  return calendar && !calendar.hasAttribute("data-calendar-loading") && calendar.dataset.calendarPeriod === xhr.goferCalendarCreatePeriod
 }
 
 function transitionCalendarEditDialog(details, editor, from) {
@@ -17829,7 +17856,10 @@ function updateCalendarCreateForm(form) {
     goferT("js.calendar.create.end_adjusted") :
     goferT("js.calendar.create.end_included")
   var access = form.querySelector("[data-calendar-create-access]")
-  access.hidden = !!allowed
+  var choosingCalendar = form.hasAttribute("data-calendar-from-mail") && !selected && choices.some(function (choice) {
+    return choice.dataset.calendarSourceWritable === "true" && choice.dataset.calendarSourceAuthorized === "true"
+  })
+  access.hidden = !!allowed || choosingCalendar
   access.textContent = editing ? goferT("js.calendar.create.no_longer_writable") : !writable ?
     goferT("js.calendar.create.no_writable") :
     goferT("js.calendar.create.read_only")

@@ -64,7 +64,15 @@ function mail() {
   vm.runInContext(code('setupMailContextMenu', 'closeMailContextMenu', 'fillMailContextMenu', 'setMailContextItem',
     'showMailContextItem', 'runMailContextAction', 'pickListMessage', 'setMailSelected', 'mailThreadSelectionState',
     'dropMailThreadSubs') + '\nsetupMailContextMenu()', p.context)
-  const row = id => ({dataset: {emailId: id}})
+  const rows = new Map()
+  const row = id => {
+    if (!rows.has(id)) rows.set(id, {dataset: {emailId: id}, isConnected: true})
+    return rows.get(id)
+  }
+  p.row = row
+  p.requests = []
+  p.context.mailRowById = id => rows.get(id)
+  p.context.window.htmx = {ajax: (...args) => { p.requests.push(args); return Promise.resolve() }}
   p.rightClick = id => p.fire('contextmenu', {closest: selector => selector.startsWith('#mail-list-scroll') ? row(id) : null})
   p.choose = action => choose(p, 'mail-context-menu', 'mail', action)
   p.picked = () => [...p.context.selectedMailIds].sort()
@@ -120,6 +128,62 @@ test('Select takes a partly ticked thread whole', () => {
   p.choose('select')
   assert.deepEqual(p.picked(), ['a', 't'])
   assert.equal(p.context.mailThreadSelectionState('t'), 'all')
+})
+
+test('Create event uses the right-clicked message, even when another message is open', () => {
+  const p = mail()
+  p.context.selectedMailIds.add('open')
+  p.rightClick('clicked')
+  p.choose('create-event')
+  assert.equal(p.requests.length, 1)
+  const [method, path, options] = p.requests[0]
+  assert.equal(method, 'GET')
+  assert.equal(path, '/api/calendar/events/new')
+  assert.equal(options.values.mail_id, 'clicked')
+  assert.equal(options.source, p.row('clicked'))
+})
+
+test('Create event skips multiple selected messages, drafts and detached rows', () => {
+  const p = mail()
+  tick(p, ['a', 'b'])
+  p.rightClick('a')
+  assert.equal(p.items['create-event'].hidden, true)
+  p.row('draft').dataset.isDraft = 'true'
+  p.rightClick('draft')
+  assert.equal(p.items['create-event'].hidden, true)
+  p.rightClick('detached')
+  p.row('detached').isConnected = false
+  p.choose('create-event')
+  assert.equal(p.requests.length, 0)
+})
+
+test('Calendar editor ignores stale requests from the mail list', () => {
+  const listeners = {}
+  const context = vm.createContext({document: {
+    body: {addEventListener: (name, listener) => { listeners[name] = listener }},
+    getElementById: () => null,
+  }})
+  const start = source.indexOf('var _calendarCreateDialogRequest = null')
+  const end = source.indexOf('function transitionCalendarEditDialog(', start)
+  assert.ok(start >= 0 && end > start)
+  vm.runInContext(source.slice(start, end), context)
+  const row = {dataset: {emailId: 'first'}, isConnected: true, matches: () => true,
+    hasAttribute: () => false, setAttribute() {}}
+  const request = (xhr, requestPath = '/api/calendar/events/new') => listeners['htmx:beforeRequest']({
+    detail: {elt: row, xhr, pathInfo: {requestPath}},
+  })
+  const first = {}
+  request(first)
+  assert.equal(context.calendarCreateDialogResponseCurrent(first), true)
+  request({}, '/folder/inbox/first')
+  assert.equal(context.calendarCreateDialogResponseCurrent(first), true)
+  row.dataset.emailId = 'second'
+  assert.equal(context.calendarCreateDialogResponseCurrent(first), false)
+  const second = {}
+  request(second)
+  assert.equal(context.calendarCreateDialogResponseCurrent(second), true)
+  row.isConnected = false
+  assert.equal(context.calendarCreateDialogResponseCurrent(second), false)
 })
 
 function contacts() {

@@ -145,6 +145,7 @@ func (h *Handler) renderUserCalendarEvent(w http.ResponseWriter, r *http.Request
 
 func (h *Handler) handleUserNewCalendarEvent(w http.ResponseWriter, r *http.Request) {
 	var data views.CalendarCreateData
+	var mailDraft *calendarMailDraft
 	var formErr error
 	err := h.userIMAP.RunUserServiceWork(r.Context(), h.userID(r.Context()), func(ctx context.Context) error {
 		owner := h.userID(ctx)
@@ -153,6 +154,11 @@ func (h *Handler) handleUserNewCalendarEvent(w http.ResponseWriter, r *http.Requ
 		names := make(map[string]string)
 		var accounts []models.Account
 		if err := h.userAccounts.WithUser(ctx, owner, func(_ *config.AccountStore, db *storage.DB) error {
+			draft, err := readCalendarMailDraft(ctx, db, owner, r.URL.Query().Get("mail_id"))
+			if err != nil {
+				return err
+			}
+			mailDraft = draft
 			selected, err := db.ListSelectedCalendarSources(ctx, owner)
 			if err != nil {
 				return err
@@ -209,6 +215,7 @@ func (h *Handler) handleUserNewCalendarEvent(w http.ResponseWriter, r *http.Requ
 		http.Error(w, serverText(r.Context(), formErr.Error()), http.StatusBadRequest)
 		return
 	}
+	mailDraft.prefill(&data)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := views.CalendarCreateDialog(data).Render(r.Context(), w); err != nil {

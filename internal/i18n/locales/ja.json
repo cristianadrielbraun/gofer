@@ -2521,6 +2521,7 @@
   "calendar.create.ends": "終了",
   "calendar.create.from": "招待の送信元",
   "calendar.create.from_help": "参加者への招待や変更通知は、このアドレスから送信されます。",
+  "calendar.create.from_mail_note": "保存すると、タイトルと説明が選択したカレンダーにコピーされます。",
   "calendar.create.guests": "参加者",
   "calendar.create.guests_help": "参加者はカンマ『,』で区切ってください。保存すると招待や変更通知が送信されます。",
   "calendar.create.matching_contacts": "連絡先の候補",
