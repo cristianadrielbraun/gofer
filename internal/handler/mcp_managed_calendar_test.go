@@ -93,6 +93,14 @@ func newManagedDAV(t *testing.T) *managedDAV {
 			resource.version++
 			d.puts = append(d.puts, r.URL.Path)
 			w.WriteHeader(http.StatusNoContent)
+		case "DELETE":
+			if resource == nil || r.Header.Get("If-Match") != resource.etag() {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			delete(d.resources, r.URL.Path)
+			d.puts = append(d.puts, "DELETE "+r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -106,7 +114,8 @@ func newManagedDAV(t *testing.T) *managedDAV {
 
 func (r *managedDAVResource) etag() string { return `"v` + strconv.Itoa(r.version) + `"` }
 
-// written returns the paths written to since the last call, and forgets them.
+// written returns the paths written to since the last call, those deleted
+// after DELETE, and forgets them.
 func (d *managedDAV) written() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
