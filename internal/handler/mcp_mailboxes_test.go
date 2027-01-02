@@ -323,6 +323,12 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 	picnic, _ := db.GetMessageLocalIDByInternetIDInternal(ctx, "second-account", "<picnic@example.com>")
 
 	type args = map[string]any
+	folder := func(folderID, path, account string) args {
+		return args{"folder_id": folderID, "folder": path, "account": account, "confirm": true}
+	}
+	discard := func(accountID, draftID, subject, account string) args {
+		return args{"account_id": accountID, "draft_id": draftID, "subject": subject, "account": account}
+	}
 	compose := func(accountID, draftID string) args {
 		return args{"account_id": accountID, "draft_id": draftID, "to": []string{"alex@example.org"}, "subject": "Replaced", "body": "Not yours"}
 	}
@@ -338,9 +344,12 @@ func TestMCPLimitedTokenCannotTellOtherMailboxesIDsApart(t *testing.T) {
 		{"list_messages", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
 		{"search_messages", args{"folder_ids": []string{"no-such-folder"}}, []args{{"folder_ids": []string{"support-inbox"}}, {"folder_ids": []string{"second-inbox"}}}},
 		{"mark_folder_read", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-inbox"}, {"folder_id": "second-inbox"}}},
-		{"empty_folder", args{"folder_id": "no-such-folder"}, []args{{"folder_id": "support-trash"}, {"folder_id": "second-inbox"}}},
-		{"discard_draft", args{"account_id": "victim-account", "draft_id": "<none@example.com>"}, []args{
-			{"account_id": "victim-account", "draft_id": "<refund@example.com>"}, {"account_id": "second-account", "draft_id": "<picnic@example.com>"}, {"account_id": "second-account", "draft_id": "<none@example.com>"}}},
+		// A right name is answered like a wrong one: it confirms nothing.
+		{"empty_folder", folder("no-such-folder", "Trash", "owner@example.com"), []args{
+			folder("support-trash", "support@example.com/Trash", "owner@example.com"), folder("support-trash", "Trash", "owner@example.com"), folder("second-inbox", "Inbox", "club@example.com"), folder("second-inbox", "x", "x")}},
+		{"discard_draft", discard("victim-account", "<none@example.com>", "Refund", "owner@example.com"), []args{
+			discard("victim-account", "<refund@example.com>", "Refund", "owner@example.com"), discard("victim-account", "<refund@example.com>", "x", "x"), discard("second-account", "<picnic@example.com>", "Picnic", "club@example.com"),
+			discard("second-account", "<picnic@example.com>", "x", "x"), discard("second-account", "<none@example.com>", "Picnic", "club@example.com")}},
 		{"save_draft", compose("victim-account", "<none@example.com>"), []args{compose("victim-account", "<refund@example.com>")}},
 		{"save_draft", compose("no-such-account", ""), []args{compose("second-account", ""), compose("second-account", "<picnic@example.com>")}},
 		{"list_folders", args{"account_id": "no-such-account"}, []args{{"account_id": "second-account"}}},
@@ -406,7 +415,7 @@ func TestMCPLimitedTokenSpacesAroundAFolderID(t *testing.T) {
 			for _, id := range []string{space + try.folder, try.folder + space} {
 				args := map[string]any{"folder_id": id}
 				if try.tool == "empty_folder" {
-					args["confirm"] = true
+					args["folder"], args["account"], args["confirm"] = "support@example.com/Trash", "owner@example.com", true
 				}
 				if _, isErr, text := call(try.tool, args); !isErr || !strings.Contains(text, "mailboxes") {
 					t.Errorf("%s of %q: %v %s", try.tool, id, isErr, text)
@@ -510,6 +519,8 @@ func TestMCPLimitedTokenDraftMovedToAnotherMailbox(t *testing.T) {
 				args := map[string]any{"account_id": "victim-account", "draft_id": "<plan@example.com>"}
 				if tool != "discard_draft" {
 					args["from"], args["to"], args["subject"], args["body"] = tc.from, []string{"alex@example.org"}, "Changed plan", "New text"
+				} else {
+					args["subject"], args["account"] = "Team plan", "owner@example.com"
 				}
 				_, isErr, text := call(tool, args)
 				if tc.allowed {

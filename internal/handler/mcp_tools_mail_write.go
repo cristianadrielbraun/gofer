@@ -142,6 +142,8 @@ type mcpSendOut struct {
 type mcpDiscardDraftIn struct {
 	AccountID string `json:"account_id"`
 	DraftID   string `json:"draft_id"`
+	Subject   string `json:"subject" jsonschema:"the draft's subject, as list_messages or read_message shows it, or (no subject) for one without; nothing changes if it isn't this draft's"`
+	Account   string `json:"account" jsonschema:"the account's address, or its name when it has no address, as list_accounts shows them"`
 }
 
 type mcpSendStatusIn struct {
@@ -318,12 +320,7 @@ func (h *Handler) mcpForGoodTargets(ctx context.Context, userID string, messages
 
 // mcpShownSubject is a subject on one line, as clients show it. Some
 // providers' mail without one is saved with i18n.NoSubject, some with nothing.
-func mcpShownSubject(subject string) string {
-	if subject = strings.Join(strings.Fields(subject), " "); subject != "" {
-		return subject
-	}
-	return i18n.NoSubject
-}
+func mcpShownSubject(subject string) string { return mcpShownName(subject, i18n.NoSubject) }
 
 // mcpStillIn lists the folders that have the messages of targets.
 func (h *Handler) mcpStillIn(ctx context.Context, userID string, targets []messageBulkTarget) ([]mcpMessageFolder, error) {
@@ -600,13 +597,13 @@ func (h *Handler) addMCPMailWriteTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "discard_draft", Title: "Discard a draft", Annotations: destructive,
-		Description: "Delete a draft, here and on the server."},
+		Description: "Delete a draft, here and on the server. Give its subject and its account's address with the IDs: a wrong one deletes nothing."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDiscardDraftIn) (*mcp.CallToolResult, mcpChangeOut, error) {
-			ctx, _, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
+			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeMailSend)
 			if err != nil {
 				return nil, mcpChangeOut{}, err
 			}
-			if err := h.mcpCheckDraft(ctx, in.AccountID, in.DraftID); err != nil {
+			if err := h.mcpCheckDraftNames(ctx, userID, in); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			resp, err := h.mcpInvoke(ctx, mcpRequest{Path: "/compose/draft/discard", Form: url.Values{"account_id": {in.AccountID}, "draft_id": {in.DraftID}}})

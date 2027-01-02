@@ -57,10 +57,10 @@ func TestMCPContactsAddChangeFindAndDelete(t *testing.T) {
 		t.Fatal("read another user's contact")
 	}
 
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": id}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": id, "name": "Alex Example"}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
 		t.Fatalf("delete without confirm: %s", mcpResultText(r))
 	}
-	if out, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": id, "confirm": true}); r.IsError || out.Result["deleted"] != true {
+	if out, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": id, "name": "Alex Example", "confirm": true}); r.IsError || out.Result["deleted"] != true {
 		t.Fatalf("delete_contact = %+v %s", out, mcpResultText(r))
 	}
 	if trashed, err := db.ContactInTrash(ctx, "owner", id); err != nil || !trashed {
@@ -69,7 +69,7 @@ func TestMCPContactsAddChangeFindAndDelete(t *testing.T) {
 	if _, r := mcpCall[mcpContact](t, session, "read_contact", map[string]any{"contact_id": id}); !r.IsError {
 		t.Fatal("read a contact in the Trash")
 	}
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": theirs.ID, "confirm": true}); !r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_contact", map[string]any{"contact_id": theirs.ID, "name": "Alex Hidden", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), "no such contact") {
 		t.Fatal("deleted another user's contact")
 	}
 }

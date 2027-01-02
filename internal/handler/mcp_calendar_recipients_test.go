@@ -74,14 +74,14 @@ func TestMCPDeleteEventNamesWhoItEmails(t *testing.T) {
 	}
 
 	// An event without guests emails nobody, so it needs no recipients.
-	if isErr, text := call(map[string]any{"event_id": "untouched", "confirm": true}); isErr || deletes != 1 {
+	if isErr, text := call(map[string]any{"event_id": "untouched", "summary": "Keep me", "confirm": true}); isErr || deletes != 1 {
 		t.Fatalf("delete an event without guests: %s", text)
 	}
 
 	if _, err := h.db.Write().Exec(`UPDATE calendar_events SET etag = '"e1"', response_status = 'organizer', organizer_email = 'one@example.com', attendees_json = '[{"email":"one@example.com","organizer":true},{"email":"alex@example.com"}]' WHERE id = 'edit-event'`); err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]any{"event_id": "edit-event", "confirm": true}
+	args := map[string]any{"event_id": "edit-event", "summary": "Original", "confirm": true}
 	mcpRefusedRecipients(t, call, args, "alex@example.com")
 	if deletes != 1 {
 		t.Fatalf("a refused deletion reached the provider")

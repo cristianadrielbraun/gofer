@@ -27,6 +27,9 @@ type ManagedFolder struct {
 	ProviderRemoteID string
 	Name             string
 	Role             string
+	// Selectable says the folder can hold messages. One that can't is only
+	// there for the folders inside it, and folder lists leave it out.
+	Selectable bool
 	// SharedMailbox is the address of the shared mailbox the folder is in,
 	// and SharedRole its role there; "" for the account's own folders.
 	SharedMailbox string
@@ -54,14 +57,14 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 	var parentID sql.NullString
 	var provider string
 	err := db.Read().QueryRowContext(ctx, `
-		SELECT a.provider, f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role
+		SELECT a.provider, f.id, f.account_id, f.parent_id, COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, COALESCE(f.selectable, 1), f.shared_mailbox, f.shared_role
 		FROM folders f
 		JOIN accounts a ON a.id = f.account_id
 		WHERE f.id = ? AND a.user_id = ?
 		  AND COALESCE(f.discovery_state, 'active') = 'active'
 		  AND (a.provider!='outlook' OR f.shared_mailbox='' OR f.selectable=1)`,
 		strings.TrimSpace(folderID), strings.TrimSpace(userID),
-	).Scan(&provider, &folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role, &folder.SharedMailbox, &folder.SharedRole)
+	).Scan(&provider, &folder.ID, &folder.AccountID, &parentID, &folder.RemoteID, &folder.ProviderRemoteID, &folder.Name, &folder.Role, &folder.Selectable, &folder.SharedMailbox, &folder.SharedRole)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManagedFolder{}, ErrFolderNotManaged
 	}
@@ -97,7 +100,7 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 			SELECT f.id, tree.depth + 1 FROM folders f JOIN tree ON f.parent_id = tree.id
 			WHERE COALESCE(f.discovery_state, 'active') = 'active'
 		)
-		SELECT f.id, f.account_id, COALESCE(f.parent_id, ''), COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, f.shared_mailbox, f.shared_role,
+		SELECT f.id, f.account_id, COALESCE(f.parent_id, ''), COALESCE(f.remote_id, ''), COALESCE(f.provider_remote_id, ''), f.name, f.role, COALESCE(f.selectable, 1), f.shared_mailbox, f.shared_role,
 		       (SELECT COUNT(*) FROM message_folder_state s WHERE s.folder_id = f.id AND s.is_deleted = 0)
 		FROM tree JOIN folders f ON f.id = tree.id
 		ORDER BY tree.depth DESC, f.id`, folder.ID)
@@ -108,7 +111,7 @@ func (db *DB) ManagedFolderForUser(ctx context.Context, userID, folderID string)
 	for rows.Next() {
 		var entry ManagedFolder
 		var messages int
-		if err := rows.Scan(&entry.ID, &entry.AccountID, &entry.ParentID, &entry.RemoteID, &entry.ProviderRemoteID, &entry.Name, &entry.Role, &entry.SharedMailbox, &entry.SharedRole, &messages); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.AccountID, &entry.ParentID, &entry.RemoteID, &entry.ProviderRemoteID, &entry.Name, &entry.Role, &entry.Selectable, &entry.SharedMailbox, &entry.SharedRole, &messages); err != nil {
 			return ManagedFolder{}, err
 		}
 		folder.Messages += messages

@@ -54,7 +54,7 @@ func TestManagedMCPContactsAreTheUsersOwn(t *testing.T) {
 	}{
 		{"read_contact", map[string]any{"contact_id": blakeID}},
 		{"save_contact", map[string]any{"contact_id": blakeID, "name": "Sam was here"}},
-		{"delete_contact", map[string]any{"contact_id": blakeID, "confirm": true}},
+		{"delete_contact", map[string]any{"contact_id": blakeID, "name": "Blake Rivera", "confirm": true}},
 	} {
 		_, result := mcpCall[map[string]any](t, sam, tool.name, tool.args)
 		if !result.IsError || !strings.Contains(mcpResultText(result), "no such contact") {
@@ -82,10 +82,10 @@ func TestManagedMCPContactsAreTheUsersOwn(t *testing.T) {
 	if caseyID == "" {
 		t.Fatalf("save_contact gave no contact_id: %v", added.Result)
 	}
-	if _, result := mcpCall[mcpChangeOut](t, alex, "delete_contact", map[string]any{"contact_id": caseyID}); !result.IsError || !strings.Contains(mcpResultText(result), "confirm: true") {
+	if _, result := mcpCall[mcpChangeOut](t, alex, "delete_contact", map[string]any{"contact_id": caseyID, "name": "Casey Lee"}); !result.IsError || !strings.Contains(mcpResultText(result), "confirm: true") {
 		t.Fatalf("a delete without confirm: %s", mcpResultText(result))
 	}
-	if _, result := mcpCall[mcpChangeOut](t, alex, "delete_contact", map[string]any{"contact_id": caseyID, "confirm": true}); result.IsError {
+	if _, result := mcpCall[mcpChangeOut](t, alex, "delete_contact", map[string]any{"contact_id": caseyID, "name": "Casey Lee", "confirm": true}); result.IsError {
 		t.Fatal(mcpResultText(result))
 	}
 	f.inStore(t, managedMCPAlex, func(db *storage.DB) error {

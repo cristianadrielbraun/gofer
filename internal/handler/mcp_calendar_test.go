@@ -85,7 +85,7 @@ func TestMCPCalendarReadsOnlyReachableEvents(t *testing.T) {
 			t.Fatalf("accepted days %v", bad)
 		}
 	}
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), MCPScopeCalendarManage) {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "summary": "Original", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), MCPScopeCalendarManage) {
 		t.Fatalf("a read-only token deleted an event: %s", mcpResultText(r))
 	}
 
@@ -157,23 +157,23 @@ func TestMCPCalendarCreatesOnceAndDeletesWithConfirm(t *testing.T) {
 		t.Fatalf("a refused event reached the provider: %d writes", writes)
 	}
 
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched"}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "summary": "Keep me"}); !r.IsError || !strings.Contains(mcpResultText(r), "confirm") {
 		t.Fatalf("delete without confirm: %s", mcpResultText(r))
 	}
 	if _, err := h.db.GetCalendarEvent(t.Context(), "one", "untouched"); err != nil {
 		t.Fatal("delete without confirm removed the event")
 	}
 	// Gofer's own rule reaches the client: a guest can't delete an invitation.
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), "organizer") {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "edit-event", "summary": "Original", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), "organizer") {
 		t.Fatalf("a guest deleted an invitation: %s", mcpResultText(r))
 	}
-	if out, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "confirm": true}); r.IsError || out.Result["deleted"] != true {
+	if out, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "untouched", "summary": "Keep me", "confirm": true}); r.IsError || out.Result["deleted"] != true {
 		t.Fatalf("delete_event = %+v %s", out, mcpResultText(r))
 	}
 	if _, err := h.db.GetCalendarEvent(t.Context(), "one", "untouched"); err == nil {
 		t.Fatal("deleted event is still there")
 	}
-	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "two-event", "confirm": true}); !r.IsError {
+	if _, r := mcpCall[mcpChangeOut](t, session, "delete_event", map[string]any{"event_id": "two-event", "summary": "Not yours", "confirm": true}); !r.IsError || !strings.Contains(mcpResultText(r), errMCPNoEvent.Error()) {
 		t.Fatal("deleted another user's event")
 	}
 }

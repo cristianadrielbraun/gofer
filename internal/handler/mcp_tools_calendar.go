@@ -102,6 +102,7 @@ type mcpCreateEventOut struct {
 
 type mcpDeleteEventIn struct {
 	EventID    string   `json:"event_id"`
+	Summary    string   `json:"summary" jsonschema:"the event's title, as list_events or read_event shows it, or (no title) for one without; nothing changes if it isn't this event's"`
 	Series     bool     `json:"series,omitempty" jsonschema:"delete every date of a repeating event instead of this one"`
 	Confirm    bool     `json:"confirm,omitempty" jsonschema:"must be true: guests are told it is cancelled, and it cannot be undone"`
 	Recipients []string `json:"recipients,omitempty" jsonschema:"everyone told it is cancelled: the guests, of every date of a series; needed when there are guests, and the deletion is refused if they differ from the ones Gofer works out"`
@@ -473,7 +474,7 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 		})
 
 	mcp.AddTool(server, &mcp.Tool{Name: "delete_event", Title: "Delete an event", Annotations: destructive, Meta: mcpRecipientFields("recipients"),
-		Description: "Delete an event, or every date of a repeating one with series. Guests are told it is cancelled. Needs confirm: true."},
+		Description: "Delete an event, or every date of a repeating one with series. Give its title with its ID: a wrong one deletes nothing. Guests are told it is cancelled. Needs confirm: true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteEventIn) (*mcp.CallToolResult, mcpChangeOut, error) {
 			ctx, userID, err := h.mcpBegin(ctx, req, MCPScopeCalendarManage)
 			if err != nil {
@@ -481,6 +482,9 @@ func (h *Handler) addMCPCalendarTools(server *mcp.Server) {
 			}
 			event, source, err := h.mcpCalendarEvent(ctx, userID, in.EventID)
 			if err != nil {
+				return nil, mcpChangeOut{}, err
+			}
+			if err := mcpCheckEventTitle(in.Summary, event); err != nil {
 				return nil, mcpChangeOut{}, err
 			}
 			if ctx, err = h.mcpCalendarRecipients(ctx, userID, event, source, in.Recipients); err != nil {
